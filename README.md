@@ -4,6 +4,18 @@ A node-based audio editor for Linux, written in Rust with [egui](https://github.
 
 Early development: see [ROADMAP.md](ROADMAP.md).
 
+## Install
+
+Download the AppImage from the
+[releases](https://github.com/philouvb-oss/NodeSound/releases), then:
+
+```sh
+chmod +x NodeSound-*.AppImage
+./NodeSound-*.AppImage
+```
+
+It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
+
 ## Build
 
 The FFmpeg (6.1 or later) and ALSA development libraries are needed. On Debian or Ubuntu:

@@ -1,0 +1,97 @@
+name: Release
+
+# A tag v* publishes a release. Pull requests touching the packaging only build
+# and test the AppImage.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - packaging/**
+      - .github/workflows/release.yml
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg libasound2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libxkbcommon-x11-0
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: packaging/build-appimage.sh
+      - name: Create a test sound
+        run: ffmpeg -hide_banner -loglevel error -f lavfi -i sine=duration=2 dist/test-tone.wav
+      - uses: actions/upload-artifact@v7
+        with:
+          name: appimage
+          path: dist/
+          if-no-files-found: error
+
+  # On another distribution, without FFmpeg.
+  smoke-test:
+    needs: appimage
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: appimage
+      - name: Install what every desktop already has
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends libasound2t64 libfontconfig1 libfreetype6 \
+            libharfbuzz0b libfribidi0 libx11-6 libx11-xcb1 libxcb1 libxcb-dri3-0 libdrm2 libgpg-error0 libgmp10 libcom-err2 zlib1g libstdc++6
+      - name: Render with the AppImage
+        run: |
+          chmod +x NodeSound-*.AppImage
+          cat > project.nsound <<END
+          {"version":1,"graph":{"nodes":[
+          {"id":0,"kind":{"type":"file","path":"$PWD/test-tone.wav"},"pos":[0,0]},
+          {"id":1,"kind":{"type":"output"},"pos":[0,0]}],
+          "connections":[{"from":{"node":0,"port":0},"to":{"node":1,"port":0}}]}}
+          END
+          for format in wav flac mp3 ogg opus m4a aiff; do
+            ./NodeSound-*.AppImage --appimage-extract-and-run render project.nsound -o "out.$format"
+            test -s "out.$format"
+          done
+
+  publish:
+    needs: smoke-test
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check the tag
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main ||
+            { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version" ||
+            { echo "::error::the tag does not match version $version"; exit 1; }
+      - uses: actions/download-artifact@v8
+        with:
+          name: appimage
+          path: dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --notes "Download the AppImage, make it executable and run it. It needs x86_64 Linux with glibc 2.39 or later. It contains FFmpeg and other libraries from Ubuntu 24.04: bundled-packages.txt gives their versions, and their sources are available from https://launchpad.net/ubuntu." \
+            dist/*.AppImage dist/bundled-packages.txt

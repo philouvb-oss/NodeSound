@@ -7,7 +7,12 @@ use ns_core::{DEFAULT_SAMPLE_RATE, Plan};
 use ns_media::{Format, Settings};
 
 #[derive(Parser)]
-#[command(version, about, args_conflicts_with_subcommands = true)]
+#[command(
+    name = "nodesound",
+    version,
+    about,
+    args_conflicts_with_subcommands = true
+)]
 pub struct Arguments {
     /// Project to open in the editor
     pub project: Option<PathBuf>,

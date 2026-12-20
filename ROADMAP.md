@@ -5,7 +5,7 @@
 - [x] 2. Media import (any audio format, audio track of videos)
 - [x] 3. Playback engine and output node
 - [x] 4. File export and `nodesound render`
-- [ ] 5. AppImage releases (v0.1.0)
+- [x] 5. AppImage releases (v0.1.0)
 - [ ] 6. Editing nodes: gain, fade, trim, concatenate, mix, pan
 - [ ] 7. Visualisation: waveform, spectrum, spectrogram, meters
 - [ ] 8. Effects: filters, equalizer, compressor, delay, reverb

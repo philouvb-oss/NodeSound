@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=NodeSound
+GenericName=Audio editor
+GenericName[fr]=Éditeur audio
+Comment=Node-based audio editor
+Comment[fr]=Éditeur audio nodal
+Exec=nodesound %f
+Icon=nodesound
+Terminal=false
+Categories=AudioVideo;Audio;AudioVideoEditing;
+Keywords=sound;node;effect;mixer;
+StartupWMClass=nodesound
