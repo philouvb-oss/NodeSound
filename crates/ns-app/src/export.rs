@@ -1,0 +1,315 @@
+//! The export window, and the thread writing the file.
+
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
+    thread::{self, JoinHandle},
+};
+
+use eframe::egui;
+use ns_core::{DEFAULT_SAMPLE_RATE, Plan};
+use ns_media::{Format, MediaError, Report, Settings};
+use rust_i18n::t;
+
+/// A running export.
+struct Job {
+    path: PathBuf,
+    /// Fraction done, as the bits of an `f32`.
+    progress: Arc<AtomicU32>,
+    cancel: Arc<AtomicBool>,
+    /// Taken once the thread is waited for.
+    thread: Option<JoinHandle<Result<Report, MediaError>>>,
+}
+
+impl Job {
+    fn start(mut plan: Plan, settings: Settings, path: PathBuf, ctx: egui::Context) -> Self {
+        let progress = Arc::new(AtomicU32::new(0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (path, progress, cancel) = (path.clone(), progress.clone(), cancel.clone());
+            thread::spawn(move || {
+                let result = ns_media::export(
+                    &mut plan,
+                    DEFAULT_SAMPLE_RATE,
+                    settings,
+                    &path,
+                    &mut |done| {
+                        progress.store(done.to_bits(), Ordering::Relaxed);
+                        ctx.request_repaint();
+                        !cancel.load(Ordering::Relaxed)
+                    },
+                );
+                ctx.request_repaint();
+                result
+            })
+        };
+        Self {
+            path,
+            progress,
+            cancel,
+            thread: Some(thread),
+        }
+    }
+
+    fn finished(&self) -> bool {
+        self.thread.as_ref().is_some_and(JoinHandle::is_finished)
+    }
+
+    /// The message to show, or none after a cancellation.
+    fn outcome(&mut self) -> Option<String> {
+        let result = self.thread.take()?.join();
+        match result {
+            Ok(Ok(report)) => {
+                let mut message = format!("{}\n{}", t!("export.done"), self.path.display());
+                if report.clipped > 0 {
+                    message = format!("{message}\n\n{}", t!("export.clipped", n = report.clipped));
+                }
+                Some(message)
+            }
+            Ok(Err(MediaError::Cancelled)) => None,
+            Ok(Err(error)) => Some(format!("{}\n{error}", t!("export.failed"))),
+            Err(_) => Some(t!("export.failed").into_owned()),
+        }
+    }
+}
+
+impl Drop for Job {
+    /// Closing the window stops the export, leaving time to remove its file.
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() {
+            self.cancel.store(true, Ordering::Relaxed);
+            // Nobody is left to tell about the result.
+            let _ = thread.join();
+        }
+    }
+}
+
+enum Window {
+    Settings(Plan),
+    Running(Job),
+    Message(String),
+}
+
+#[derive(Default)]
+pub struct Export {
+    window: Option<Window>,
+    /// Remembered from one export to the next.
+    settings: Option<Settings>,
+}
+
+impl Export {
+    pub fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    /// Opens the settings for the sound as it is now.
+    pub fn open(&mut self, plan: Plan) {
+        self.window = Some(Window::Settings(plan));
+    }
+
+    /// Shows a message instead, when there is nothing to export yet.
+    pub fn refuse(&mut self, message: String) {
+        self.window = Some(Window::Message(message));
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, project: Option<&Path>) {
+        let Some(window) = self.window.take() else {
+            return;
+        };
+        let settings = self.settings.get_or_insert(Settings::new(Format::Flac));
+        let id = egui::Id::unique("export");
+        self.window = match window {
+            Window::Settings(plan) => {
+                let response = egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings));
+                match response.inner {
+                    Some(true) => match choose_file(settings.format, project) {
+                        Some(Ok(path)) => Some(Window::Running(Job::start(
+                            plan,
+                            *settings,
+                            path,
+                            ctx.clone(),
+                        ))),
+                        Some(Err(message)) => Some(Window::Message(message)),
+                        None => Some(Window::Settings(plan)),
+                    },
+                    Some(false) => None,
+                    None if response.should_close() => None,
+                    None => Some(Window::Settings(plan)),
+                }
+            }
+            Window::Running(mut job) => {
+                if job.finished() {
+                    ctx.request_repaint();
+                    job.outcome().map(Window::Message)
+                } else {
+                    egui::Modal::new(id).show(ctx, |ui| {
+                        ui.label(t!("export.running"));
+                        let done = f32::from_bits(job.progress.load(Ordering::Relaxed));
+                        ui.add(egui::ProgressBar::new(done).show_percentage());
+                        if ui.button(t!("dialog.cancel")).clicked() {
+                            job.cancel.store(true, Ordering::Relaxed);
+                        }
+                    });
+                    Some(Window::Running(job))
+                }
+            }
+            Window::Message(message) => {
+                let response = egui::Modal::new(id).show(ctx, |ui| {
+                    ui.label(&message);
+                    ui.button("OK").clicked()
+                });
+                let closed = response.inner || response.should_close();
+                (!closed).then_some(Window::Message(message))
+            }
+        };
+    }
+}
+
+/// Returns true to export, false to cancel.
+fn settings_form(ui: &mut egui::Ui, settings: &mut Settings) -> Option<bool> {
+    ui.heading(t!("export.title"));
+    egui::Grid::new("export_settings")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label(t!("export.format"));
+            egui::ComboBox::from_id_salt("format")
+                .selected_text(settings.format.extension())
+                .show_ui(ui, |ui| {
+                    for format in Format::ALL {
+                        ui.selectable_value(&mut settings.format, format, format.extension());
+                    }
+                });
+            ui.end_row();
+
+            ui.label(t!("export.rate"));
+            egui::ComboBox::from_id_salt("rate")
+                .selected_text(kilohertz(settings.sample_rate))
+                .show_ui(ui, |ui| {
+                    for &rate in settings.format.sample_rates() {
+                        ui.selectable_value(&mut settings.sample_rate, rate, kilohertz(rate));
+                    }
+                });
+            ui.end_row();
+
+            ui.label(t!("export.channels"));
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut settings.mono, false, t!("file.stereo"));
+                ui.radio_value(&mut settings.mono, true, t!("file.mono"));
+            });
+            ui.end_row();
+
+            if settings.format.lossy() {
+                ui.label(t!("export.bitrate"));
+                egui::ComboBox::from_id_salt("bitrate")
+                    .selected_text(format!("{} kbit/s", settings.bitrate))
+                    .show_ui(ui, |ui| {
+                        for &rate in settings.format.bit_rates(settings.mono) {
+                            let text = format!("{rate} kbit/s");
+                            ui.selectable_value(&mut settings.bitrate, rate, text);
+                        }
+                    });
+            } else {
+                ui.label(t!("export.bits"));
+                egui::ComboBox::from_id_salt("bits")
+                    .selected_text(settings.bits.to_string())
+                    .show_ui(ui, |ui| {
+                        for &bits in settings.format.bit_depths() {
+                            ui.selectable_value(&mut settings.bits, bits, bits.to_string());
+                        }
+                    });
+            }
+            ui.end_row();
+        });
+    adjust(settings);
+    let mut chosen = None;
+    ui.horizontal(|ui| {
+        if ui.button(t!("export.start")).clicked() {
+            chosen = Some(true);
+        }
+        if ui.button(t!("dialog.cancel")).clicked() {
+            chosen = Some(false);
+        }
+    });
+    chosen
+}
+
+/// Keeps the settings valid when the format changes.
+fn adjust(settings: &mut Settings) {
+    let format = settings.format;
+    if !format.sample_rates().contains(&settings.sample_rate) {
+        settings.sample_rate = 48_000;
+    }
+    if !format.bit_depths().is_empty() && !format.bit_depths().contains(&settings.bits) {
+        settings.bits = 24;
+    }
+    if format.lossy() && !format.bit_rates(settings.mono).contains(&settings.bitrate) {
+        settings.bitrate = 192;
+    }
+}
+
+fn kilohertz(rate: u32) -> String {
+    format!("{} kHz", f64::from(rate) / 1000.0)
+}
+
+fn choose_file(format: Format, project: Option<&Path>) -> Option<Result<PathBuf, String>> {
+    let extension = format.extension();
+    let stem = project
+        .and_then(Path::file_stem)
+        .map_or_else(|| "nodesound".into(), |s| s.to_string_lossy().into_owned());
+    let mut dialog = rfd::FileDialog::new()
+        .add_filter(extension, &[extension])
+        .set_file_name(format!("{stem}.{extension}"));
+    if let Some(directory) = project.and_then(Path::parent) {
+        dialog = dialog.set_directory(directory);
+    }
+    let chosen = dialog.save_file()?;
+    let path = with_extension(chosen.clone(), format);
+    // The dialog only asked about replacing the name that was typed.
+    Some(if path != chosen && path.exists() {
+        Err(t!("export.exists", path = path.display()).into_owned())
+    } else {
+        Ok(path)
+    })
+}
+
+/// Appends the extension of the format when the name does not have it.
+fn with_extension(path: PathBuf, format: Format) -> PathBuf {
+    if Format::from_path(&path).is_ok_and(|found| found == format) {
+        return path;
+    }
+    let mut name = path.into_os_string();
+    name.push(".");
+    name.push(format.extension());
+    name.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn completes_file_names() {
+        let complete = |name: &str| with_extension(name.into(), Format::Flac);
+        assert_eq!(complete("song"), PathBuf::from("song.flac"));
+        assert_eq!(complete("take.2"), PathBuf::from("take.2.flac"));
+        assert_eq!(complete("Song.FLAC"), PathBuf::from("Song.FLAC"));
+    }
+
+    #[test]
+    fn changing_format_keeps_settings_valid() {
+        let mut settings = Settings {
+            sample_rate: 96_000,
+            bits: 32,
+            ..Settings::new(Format::Wav)
+        };
+        settings.format = Format::Opus;
+        adjust(&mut settings);
+        assert_eq!(settings.sample_rate, 48_000);
+        settings.format = Format::Flac;
+        adjust(&mut settings);
+        assert_eq!(settings.bits, 24);
+    }
+}

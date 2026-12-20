@@ -1,20 +1,40 @@
 mod app;
+mod cli;
 mod convert;
+mod export;
 mod format;
 mod library;
 mod playback;
 mod viewer;
 
+use std::{path::PathBuf, process::ExitCode};
+
+use clap::Parser;
+
 rust_i18n::i18n!("locales", fallback = "en");
 
-fn main() -> eframe::Result {
+fn main() -> ExitCode {
+    let arguments = cli::Arguments::parse();
+    let result = match arguments.command {
+        Some(cli::Command::Render(render)) => cli::render(&render),
+        None => edit(arguments.project).map_err(Into::into),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn edit(project: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_app_id("nodesound")
             .with_inner_size([1200.0, 760.0]),
         ..Default::default()
     };
-    let project = std::env::args_os().nth(1).map(Into::into);
     eframe::run_native(
         "NodeSound",
         options,

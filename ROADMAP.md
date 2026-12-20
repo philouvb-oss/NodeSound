@@ -4,7 +4,7 @@
 - [x] 1. Node editor, French/English UI, project save and load
 - [x] 2. Media import (any audio format, audio track of videos)
 - [x] 3. Playback engine and output node
-- [ ] 4. File export and `nodesound render`
+- [x] 4. File export and `nodesound render`
 - [ ] 5. AppImage releases (v0.1.0)
 - [ ] 6. Editing nodes: gain, fade, trim, concatenate, mix, pan
 - [ ] 7. Visualisation: waveform, spectrum, spectrogram, meters
