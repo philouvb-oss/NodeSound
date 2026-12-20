@@ -1,5 +1,6 @@
 mod app;
 mod convert;
+mod library;
 mod viewer;
 
 rust_i18n::i18n!("locales", fallback = "en");

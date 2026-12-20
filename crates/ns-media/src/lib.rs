@@ -1,1 +1,188 @@
-//! Audio decoding and encoding through FFmpeg.
+//! Audio decoding through FFmpeg.
+
+use std::path::Path;
+
+use ffmpeg_next::{
+    self as ffmpeg, ChannelLayout, Dictionary, codec, format,
+    format::sample::{Sample, Type},
+    frame, media,
+    software::resampling,
+};
+use ns_core::AudioBuffer;
+
+/// About 2 GiB of decoded audio, since files are held in memory.
+const MAX_SAMPLES: usize = 1 << 29;
+
+const PLANAR_F32: Sample = Sample::F32(Type::Planar);
+
+/// A decoded file.
+#[derive(Debug)]
+pub struct Clip {
+    pub audio: AudioBuffer,
+    pub source: SourceInfo,
+}
+
+/// What the file contained, before conversion.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceInfo {
+    pub codec: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum MediaError {
+    #[error("{0}")]
+    Ffmpeg(#[from] ffmpeg::Error),
+    #[error("the path is not valid UTF-8")]
+    Path,
+    #[error("no audio track")]
+    NoAudio,
+    #[error("no audio could be decoded")]
+    Empty,
+    #[error("too long to be held in memory")]
+    TooLong,
+}
+
+/// Decodes the main audio track of any file FFmpeg can read, including videos.
+///
+/// The result is mono for a mono source and stereo otherwise, at `sample_rate`.
+pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
+    ffmpeg::init()?;
+    ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
+
+    // `file:` keeps names containing ':' from being read as URLs, and the
+    // whitelist keeps playlists from reaching the network.
+    let url = format!("file:{}", path.to_str().ok_or(MediaError::Path)?);
+    let mut options = Dictionary::new();
+    options.set("protocol_whitelist", "file");
+    let mut input = format::input_with_dictionary(&url, options)?;
+
+    let stream = input
+        .streams()
+        .best(media::Type::Audio)
+        .ok_or(MediaError::NoAudio)?;
+    let index = stream.index();
+    let mut decoder = codec::context::Context::from_parameters(stream.parameters())?
+        .decoder()
+        .audio()?;
+
+    let channels = decoder.channel_layout().channels().max(1) as u16;
+    let source = SourceInfo {
+        codec: decoder.id().name().to_owned(),
+        sample_rate: decoder.rate(),
+        channels,
+    };
+    let mut converter = Converter::new(channels.min(2), sample_rate);
+    let mut decoded = frame::Audio::empty();
+
+    for (stream, packet) in input.packets() {
+        if stream.index() != index {
+            continue;
+        }
+        match decoder.send_packet(&packet) {
+            // A damaged packet is skipped, the rest of the file is still usable.
+            Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
+            Err(error) => return Err(error.into()),
+        }
+        while decoder.receive_frame(&mut decoded).is_ok() {
+            converter.push(&mut decoded)?;
+        }
+    }
+    decoder.send_eof()?;
+    while decoder.receive_frame(&mut decoded).is_ok() {
+        converter.push(&mut decoded)?;
+    }
+
+    let audio = converter.finish()?;
+    if audio.frames() == 0 {
+        return Err(MediaError::Empty);
+    }
+    Ok(Clip { audio, source })
+}
+
+/// The format of the frames a resampler was built for.
+type InputFormat = (Sample, u16, u32);
+
+/// Converts decoded frames to planar `f32` and accumulates them.
+struct Converter {
+    layout: ChannelLayout,
+    audio: AudioBuffer,
+    resampler: Option<(InputFormat, resampling::Context)>,
+}
+
+impl Converter {
+    fn new(channels: u16, sample_rate: u32) -> Self {
+        let (layout, channels) = if channels == 1 {
+            (ChannelLayout::MONO, 1)
+        } else {
+            (ChannelLayout::STEREO, 2)
+        };
+        Self {
+            layout,
+            audio: AudioBuffer {
+                sample_rate,
+                channels: vec![Vec::new(); channels],
+            },
+            resampler: None,
+        }
+    }
+
+    fn push(&mut self, input: &mut frame::Audio) -> Result<(), MediaError> {
+        // Some formats (plain WAV for one) do not say which channel is which.
+        if input.channel_layout().is_empty() {
+            input.set_channel_layout(ChannelLayout::default(input.channels().into()));
+        }
+        let format = (input.format(), input.channels(), input.rate());
+        if self.resampler.as_ref().is_none_or(|(f, _)| *f != format) {
+            self.drain()?;
+            let resampler = resampling::Context::get(
+                input.format(),
+                input.channel_layout(),
+                input.rate(),
+                PLANAR_F32,
+                self.layout,
+                self.audio.sample_rate,
+            )?;
+            self.resampler = Some((format, resampler));
+        }
+        let Some((_, resampler)) = &mut self.resampler else {
+            unreachable!("set just above");
+        };
+        let ratio = f64::from(self.audio.sample_rate) / f64::from(input.rate().max(1));
+        let pending = resampler.delay().map_or(0, |delay| delay.output.max(0));
+        let capacity = (input.samples() as f64 * ratio).ceil() as usize + pending as usize + 32;
+        let mut output = frame::Audio::new(PLANAR_F32, capacity, self.layout);
+        resampler.run(input, &mut output)?;
+        self.append(&output)
+    }
+
+    /// Gets the samples the resampler is still holding.
+    fn drain(&mut self) -> Result<(), MediaError> {
+        while let Some((_, resampler)) = &mut self.resampler {
+            let mut output = frame::Audio::new(PLANAR_F32, 4096, self.layout);
+            resampler.flush(&mut output)?;
+            if output.samples() == 0 {
+                break;
+            }
+            self.append(&output)?;
+        }
+        Ok(())
+    }
+
+    fn append(&mut self, output: &frame::Audio) -> Result<(), MediaError> {
+        let total = (self.audio.frames() + output.samples()) * self.audio.channels.len();
+        if total > MAX_SAMPLES {
+            return Err(MediaError::TooLong);
+        }
+        for (index, channel) in self.audio.channels.iter_mut().enumerate() {
+            channel.extend_from_slice(&output.plane::<f32>(index)[..output.samples()]);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<AudioBuffer, MediaError> {
+        self.drain()?;
+        Ok(self.audio)
+    }
+}

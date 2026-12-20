@@ -1,12 +1,17 @@
 //! How nodes look and react in the editor.
 
+use std::path::Path;
+
 use eframe::egui::{self, Color32, Pos2, Ui};
 use egui_snarl::{
     InPin, NodeId, OutPin, Snarl,
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{NodeKind, creates_cycle};
+use ns_media::Clip;
 use rust_i18n::t;
+
+use crate::library::{Library, State};
 
 const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
 
@@ -40,13 +45,92 @@ fn name(kind: &NodeKind) -> String {
     .into_owned()
 }
 
+fn file_body(ui: &mut Ui, path: &mut String, library: &mut Library) {
+    ui.vertical(|ui| {
+        // The node grows to fit its text.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.horizontal(|ui| {
+            if path.is_empty() {
+                ui.label(t!("node.no_file"));
+            } else {
+                let name = Path::new(path)
+                    .file_name()
+                    .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+                ui.label(name).on_hover_text(path.as_str());
+            }
+            if ui.button(t!("node.browse")).clicked()
+                && let Some(chosen) = rfd::FileDialog::new()
+                    .add_filter(t!("dialog.media_files"), MEDIA_EXTENSIONS)
+                    .add_filter(t!("dialog.all_files"), &["*"])
+                    .pick_file()
+            {
+                *path = chosen.to_string_lossy().into_owned();
+                // Choosing a file again reloads it.
+                library.forget(path);
+            }
+        });
+        if path.is_empty() {
+            return;
+        }
+        match library.get(path, ui.ctx()) {
+            State::Loading => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(t!("file.loading"));
+                });
+            }
+            State::Ready(clip) => {
+                ui.weak(describe(clip));
+            }
+            State::Failed(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
+                    .on_hover_text(error.to_string());
+            }
+        }
+    });
+}
+
+/// Duration, then what the file contains: `1:05.2 · 44.1 kHz · stereo · flac`.
+fn describe(clip: &Clip) -> String {
+    let channels = match clip.source.channels {
+        1 => t!("file.mono").into_owned(),
+        2 => t!("file.stereo").into_owned(),
+        n => t!("file.channels", n = n).into_owned(),
+    };
+    format!(
+        "{} · {} kHz · {channels} · {}",
+        duration(clip.audio.seconds()),
+        f64::from(clip.source.sample_rate) / 1000.0,
+        clip.source.codec
+    )
+}
+
+fn duration(seconds: f64) -> String {
+    let tenths = (seconds * 10.0).round() as u64;
+    let (hours, minutes) = (tenths / 36_000, tenths / 600 % 60);
+    let seconds = (tenths % 600) as f64 / 10.0;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:04.1}")
+    } else {
+        format!("{minutes}:{seconds:04.1}")
+    }
+}
+
 fn pin() -> impl SnarlPin + 'static {
     PinInfo::circle().with_fill(AUDIO_PIN)
 }
 
-pub struct Viewer;
+/// Offered first in the file dialog; FFmpeg reads many more.
+const MEDIA_EXTENSIONS: &[&str] = &[
+    "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "aac", "aiff", "aif", "wma", "wv", "ape",
+    "ac3", "mka", "mp4", "mkv", "webm", "mov", "avi",
+];
 
-impl SnarlViewer<NodeKind> for Viewer {
+pub struct Viewer<'a> {
+    pub library: &'a mut Library,
+}
+
+impl SnarlViewer<NodeKind> for Viewer<'_> {
     fn title(&mut self, node: &NodeKind) -> String {
         name(node)
     }
@@ -96,18 +180,7 @@ impl SnarlViewer<NodeKind> for Viewer {
         snarl: &mut Snarl<NodeKind>,
     ) {
         match &mut snarl[node] {
-            NodeKind::File { path } => {
-                let label = std::path::Path::new(path).file_name().map_or_else(
-                    || t!("node.no_file").into_owned(),
-                    |name| name.to_string_lossy().into_owned(),
-                );
-                ui.label(label);
-                if ui.button(t!("node.browse")).clicked()
-                    && let Some(chosen) = rfd::FileDialog::new().pick_file()
-                {
-                    *path = chosen.to_string_lossy().into_owned();
-                }
-            }
+            NodeKind::File { path } => file_body(ui, path, self.library),
             NodeKind::Gain { db } => {
                 ui.add(egui::Slider::new(db, -60.0..=24.0).suffix(" dB"));
             }
@@ -153,5 +226,18 @@ impl SnarlViewer<NodeKind> for Viewer {
             snarl.remove_node(node);
             ui.close();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats_durations() {
+        assert_eq!(duration(0.0), "0:00.0");
+        assert_eq!(duration(65.25), "1:05.3");
+        assert_eq!(duration(59.96), "1:00.0");
+        assert_eq!(duration(3_725.0), "1:02:05.0");
     }
 }
