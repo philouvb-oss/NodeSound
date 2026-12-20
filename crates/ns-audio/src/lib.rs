@@ -17,6 +17,8 @@ use rtrb::{Consumer, Producer, RingBuffer};
 
 const COMMANDS: usize = 64;
 const CHANNELS: u16 = 2;
+/// Frames asked for at a time, about 20 ms: low enough to follow the settings.
+const BUFFER: u32 = 1024;
 
 enum Command {
     Plan(Box<Plan>),
@@ -53,13 +55,16 @@ pub struct Player {
 
 impl Player {
     pub fn new(sample_rate: u32) -> Result<Self, AudioError> {
+        // PulseAudio, also provided by PipeWire, when it runs: it follows the
+        // output chosen in the desktop settings. ALSA alone may open another
+        // sound card directly.
         let device = cpal::default_host()
             .default_output_device()
             .ok_or(AudioError::NoDevice)?;
         let config = StreamConfig {
             channels: CHANNELS,
             sample_rate,
-            buffer_size: BufferSize::Default,
+            buffer_size: BufferSize::Fixed(BUFFER),
         };
         let (commands, mut receiver) = RingBuffer::new(COMMANDS);
         // Twice as large, so it cannot fill up between two `collect` calls.
@@ -197,6 +202,8 @@ mod tests {
         let mut player = Player::new(RATE).unwrap();
         assert!(player.set_plan(Plan::new(&graph, &clips, RATE).unwrap()));
         player.play();
+        // Run with `--nocapture` to see which sound system is used.
+        println!("host: {}", cpal::default_host().id());
         let start = Instant::now();
         while player.position() < u64::from(RATE / 2) || player.playing() {
             assert!(start.elapsed() < Duration::from_secs(5), "stuck");
