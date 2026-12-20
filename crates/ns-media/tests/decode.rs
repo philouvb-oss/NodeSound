@@ -1,0 +1,118 @@
+//! Decodes files produced by the `ffmpeg` command line tool.
+
+use std::{fs, path::PathBuf, process::Command};
+
+use ns_media::{MediaError, load};
+
+const RATE: u32 = 48_000;
+
+/// A directory removed at the end of the test.
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("nodesound-{}-{name}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn generate(&self, name: &str, arguments: &[&str]) -> PathBuf {
+        let path = self.0.join(name);
+        let status = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(arguments)
+            .arg(&path)
+            .status()
+            .expect("the ffmpeg command is needed to run the tests");
+        assert!(status.success(), "ffmpeg could not create {name}");
+        path
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// One second of a 440 Hz tone.
+const TONE: [&str; 4] = [
+    "-f",
+    "lavfi",
+    "-i",
+    "sine=frequency=440:sample_rate=44100:duration=1",
+];
+
+fn frequency(samples: &[f32]) -> f64 {
+    let rising = samples
+        .windows(2)
+        .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+        .count();
+    rising as f64 * f64::from(RATE) / samples.len() as f64
+}
+
+#[test]
+fn reads_common_formats() {
+    let directory = Directory::new("formats");
+    let formats = [
+        "tone.wav",
+        "tone.flac",
+        "tone.mp3",
+        "tone.ogg",
+        "tone.opus",
+        "tone.m4a",
+        "tone.aiff",
+        "tone.wma",
+        "tone.wv",
+        // A name FFmpeg would read as a URL without the `file:` prefix.
+        "take:2.wav",
+    ];
+    for name in formats {
+        let clip = load(&directory.generate(name, &TONE), RATE)
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(clip.audio.channels.len(), 1, "{name}");
+        assert_eq!(clip.audio.sample_rate, RATE, "{name}");
+        let seconds = clip.audio.seconds();
+        assert!((seconds - 1.0).abs() < 0.1, "{name}: {seconds} s");
+        let hertz = frequency(&clip.audio.channels[0]);
+        assert!((hertz - 440.0).abs() < 25.0, "{name}: {hertz} Hz");
+    }
+}
+
+#[test]
+fn reads_the_audio_of_a_video() {
+    let directory = Directory::new("video");
+    let mut arguments = TONE.to_vec();
+    arguments.extend(["-f", "lavfi", "-i", "color=size=64x64:duration=1"]);
+    let path = directory.generate("clip.mkv", &arguments);
+    let clip = load(&path, RATE).unwrap();
+    assert!((clip.audio.seconds() - 1.0).abs() < 0.1);
+    assert_eq!(clip.source.sample_rate, 44_100);
+}
+
+#[test]
+fn downmixes_surround_to_stereo() {
+    let directory = Directory::new("surround");
+    let mut arguments = TONE.to_vec();
+    arguments.extend(["-ac", "6"]);
+    let clip = load(&directory.generate("surround.wav", &arguments), RATE).unwrap();
+    assert_eq!(clip.source.channels, 6);
+    assert_eq!(clip.audio.channels.len(), 2);
+    assert_eq!(clip.audio.channels[0].len(), clip.audio.channels[1].len());
+}
+
+#[test]
+fn reports_unusable_files() {
+    let directory = Directory::new("errors");
+    let video = directory.generate(
+        "silent.mkv",
+        &["-f", "lavfi", "-i", "color=size=64x64:duration=1"],
+    );
+    assert!(matches!(load(&video, RATE), Err(MediaError::NoAudio)));
+
+    let garbage = directory.0.join("garbage.wav");
+    fs::write(&garbage, b"not audio at all").unwrap();
+    assert!(load(&garbage, RATE).is_err());
+
+    assert!(load(&directory.0.join("missing.wav"), RATE).is_err());
+}

@@ -9,6 +9,7 @@ use rust_i18n::t;
 
 use crate::{
     convert::{from_graph, to_graph},
+    library::Library,
     viewer::{Viewer, add_node_menu},
 };
 
@@ -29,6 +30,7 @@ enum Action {
 
 pub struct App {
     snarl: Snarl<NodeKind>,
+    library: Library,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -53,6 +55,7 @@ impl App {
         });
         let mut app = Self {
             snarl: Snarl::new(),
+            library: Library::default(),
             path: None,
             saved: Graph::default(),
             pending: None,
@@ -83,6 +86,7 @@ impl App {
         match action {
             Action::New => {
                 self.snarl = Snarl::new();
+                self.library.clear();
                 self.path = None;
                 self.saved = Graph::default();
             }
@@ -102,6 +106,7 @@ impl App {
         match ns_core::load(&path) {
             Ok(graph) => {
                 self.snarl = from_graph(&graph);
+                self.library.clear();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
                 self.path = Some(path);
@@ -223,6 +228,19 @@ impl App {
         }
     }
 
+    /// Frees the audio of removed nodes.
+    fn release_unused_files(&mut self) {
+        let used = self
+            .snarl
+            .nodes()
+            .filter_map(|kind| match kind {
+                NodeKind::File { path } => Some(path.as_str()),
+                _ => None,
+            })
+            .collect();
+        self.library.retain(&used);
+    }
+
     fn title(&self) -> String {
         let name = self.path.as_deref().and_then(Path::file_name).map_or_else(
             || t!("project.untitled").into_owned(),
@@ -255,16 +273,22 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Action::Quit);
         }
+        self.library.poll();
         self.shortcuts(&ctx);
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| {
             if self.snarl.nodes().next().is_none() {
                 ui.weak(t!("editor.empty"));
             }
-            SnarlWidget::new()
-                .id_salt("editor")
-                .show(&mut self.snarl, &mut Viewer, ui);
+            SnarlWidget::new().id_salt("editor").show(
+                &mut self.snarl,
+                &mut Viewer {
+                    library: &mut self.library,
+                },
+                ui,
+            );
         });
+        self.release_unused_files();
         self.dialogs(&ctx);
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
     }

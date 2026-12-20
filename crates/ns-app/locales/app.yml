@@ -99,3 +99,31 @@ error.open:
 error.save:
   en: "Could not save the project"
   fr: "Impossible d’enregistrer le projet"
+
+dialog.media_files:
+  en: "Audio and video"
+  fr: "Audio et vidéo"
+
+dialog.all_files:
+  en: "All files"
+  fr: "Tous les fichiers"
+
+file.loading:
+  en: "Loading…"
+  fr: "Chargement…"
+
+file.unreadable:
+  en: "Unreadable file"
+  fr: "Fichier illisible"
+
+file.mono:
+  en: "mono"
+  fr: "mono"
+
+file.stereo:
+  en: "stereo"
+  fr: "stéréo"
+
+file.channels:
+  en: "%{n} channels"
+  fr: "%{n} canaux"

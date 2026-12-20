@@ -6,6 +6,13 @@ Early development: see [ROADMAP.md](ROADMAP.md).
 
 ## Build
 
+The FFmpeg development libraries are needed (6.1 or later). On Debian or Ubuntu:
+
+```sh
+sudo apt install clang libclang-dev pkg-config ffmpeg \
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+```
+
 ```sh
 cargo run --release -p ns-app
 # or open a project directly

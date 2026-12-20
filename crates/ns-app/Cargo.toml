@@ -14,6 +14,7 @@ path = "src/main.rs"
 eframe = { version = "0.37", features = ["persistence"] }
 egui-snarl = "0.13"
 ns-core = { version = "0.1.0", path = "../ns-core" }
+ns-media = { version = "0.1.0", path = "../ns-media" }
 rfd = "0.18.0"
 rust-i18n = "4.2.4"
 
