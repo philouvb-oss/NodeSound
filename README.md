@@ -8,7 +8,12 @@ Early development: see [ROADMAP.md](ROADMAP.md).
 
 ```sh
 cargo run --release -p ns-app
+# or open a project directly
+cargo run --release -p ns-app -- project.nsound
 ```
+
+Right-click on the canvas to add a node, drag between pins to wire them,
+right-click a node to remove it, right-click a pin to unplug it.
 
 ## Contributing
 

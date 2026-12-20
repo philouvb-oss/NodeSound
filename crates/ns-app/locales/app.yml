@@ -1,0 +1,101 @@
+_version: 2
+
+menu.file:
+  en: "File"
+  fr: "Fichier"
+
+menu.new:
+  en: "New"
+  fr: "Nouveau"
+
+menu.open:
+  en: "Open…"
+  fr: "Ouvrir…"
+
+menu.save:
+  en: "Save"
+  fr: "Enregistrer"
+
+menu.save_as:
+  en: "Save as…"
+  fr: "Enregistrer sous…"
+
+menu.quit:
+  en: "Quit"
+  fr: "Quitter"
+
+menu.add:
+  en: "Add node"
+  fr: "Ajouter un nœud"
+
+menu.remove_node:
+  en: "Remove node"
+  fr: "Supprimer le nœud"
+
+menu.language:
+  en: "Language"
+  fr: "Langue"
+
+node.file:
+  en: "Audio file"
+  fr: "Fichier audio"
+
+node.gain:
+  en: "Gain"
+  fr: "Gain"
+
+node.mixer:
+  en: "Mixer"
+  fr: "Mélangeur"
+
+node.output:
+  en: "Output"
+  fr: "Sortie"
+
+node.browse:
+  en: "Choose…"
+  fr: "Choisir…"
+
+node.no_file:
+  en: "No file"
+  fr: "Aucun fichier"
+
+pin.input:
+  en: "in"
+  fr: "entrée"
+
+pin.input_n:
+  en: "in %{n}"
+  fr: "entrée %{n}"
+
+pin.output:
+  en: "out"
+  fr: "sortie"
+
+editor.empty:
+  en: "Right-click to add a node"
+  fr: "Clic droit pour ajouter un nœud"
+
+project.untitled:
+  en: "Untitled"
+  fr: "Sans titre"
+
+dialog.unsaved:
+  en: "Unsaved changes will be lost."
+  fr: "Les modifications non enregistrées seront perdues."
+
+dialog.discard:
+  en: "Discard"
+  fr: "Abandonner"
+
+dialog.cancel:
+  en: "Cancel"
+  fr: "Annuler"
+
+error.open:
+  en: "Could not open the project"
+  fr: "Impossible d’ouvrir le projet"
+
+error.save:
+  en: "Could not save the project"
+  fr: "Impossible d’enregistrer le projet"

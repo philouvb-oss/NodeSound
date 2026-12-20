@@ -1,7 +1,7 @@
 # Roadmap
 
 - [x] 0. Repository, workspace and CI
-- [ ] 1. Node editor, French/English UI, project save and load
+- [x] 1. Node editor, French/English UI, project save and load
 - [ ] 2. Media import (any audio format, audio track of videos)
 - [ ] 3. Playback engine and output node
 - [ ] 4. File export and `nodesound render`
