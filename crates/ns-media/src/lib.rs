@@ -1,6 +1,10 @@
-//! Audio decoding through FFmpeg.
+//! Audio decoding and encoding through FFmpeg.
 
-use std::{path::Path, sync::Arc};
+mod export;
+
+use std::{collections::HashMap, path::Path, sync::Arc};
+
+pub use export::{Format, Report, Settings, export};
 
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, codec, format,
@@ -8,7 +12,7 @@ use ffmpeg_next::{
     frame, media,
     software::resampling,
 };
-use ns_core::AudioBuffer;
+use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 
 /// About 2 GiB of decoded audio, since files are held in memory.
 const MAX_SAMPLES: usize = 1 << 29;
@@ -43,6 +47,61 @@ pub enum MediaError {
     Empty,
     #[error("too long to be held in memory")]
     TooLong,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Graph(#[from] ns_core::GraphError),
+    #[error("{0} is not a supported export format")]
+    UnknownFormat(String),
+    #[error("these settings are not available for this format")]
+    Settings,
+    #[error("nothing to export: connect an audio file to an output node")]
+    Silent,
+    #[error("cancelled")]
+    Cancelled,
+}
+
+/// A file of the project that could not be loaded.
+#[derive(Debug, thiserror::Error)]
+#[error("{path}: {error}")]
+pub struct SourceError {
+    pub path: String,
+    pub error: MediaError,
+}
+
+/// Decodes the files of a graph that can be heard, by node id.
+pub fn load_sources(
+    graph: &Graph,
+    sample_rate: u32,
+) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+    let heard: Vec<u32> = match Plan::new(graph, &HashMap::new(), sample_rate) {
+        Ok(plan) => plan.sources().collect(),
+        // An invalid graph has nothing to load; building the plan reports it.
+        Err(_) => Vec::new(),
+    };
+    let mut clips = HashMap::new();
+    let mut loaded: HashMap<&str, Arc<AudioBuffer>> = HashMap::new();
+    for node in &graph.nodes {
+        let NodeKind::File { path } = &node.kind else {
+            continue;
+        };
+        if path.is_empty() || !heard.contains(&node.id) {
+            continue;
+        }
+        let audio = match loaded.get(path.as_str()) {
+            Some(audio) => audio.clone(),
+            None => {
+                let clip = load(Path::new(path), sample_rate).map_err(|error| SourceError {
+                    path: path.clone(),
+                    error,
+                })?;
+                loaded.insert(path, clip.audio.clone());
+                clip.audio
+            }
+        };
+        clips.insert(node.id, audio);
+    }
+    Ok(clips)
 }
 
 /// Decodes the main audio track of any file FFmpeg can read, including videos.

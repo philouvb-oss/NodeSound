@@ -11,6 +11,7 @@ name = "nodesound"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.37", features = ["persistence"] }
 egui-snarl = "0.13"
 ns-audio = { version = "0.1.0", path = "../ns-audio" }

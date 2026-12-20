@@ -151,3 +151,63 @@ error.device:
 error.device_lost:
   en: "The audio output was disconnected"
   fr: "La sortie audio a été déconnectée"
+
+menu.export:
+  en: "Export…"
+  fr: "Exporter…"
+
+export.title:
+  en: "Export"
+  fr: "Exporter"
+
+export.format:
+  en: "Format"
+  fr: "Format"
+
+export.rate:
+  en: "Sample rate"
+  fr: "Fréquence"
+
+export.channels:
+  en: "Channels"
+  fr: "Canaux"
+
+export.bitrate:
+  en: "Bit rate"
+  fr: "Débit"
+
+export.bits:
+  en: "Bits per sample"
+  fr: "Bits par échantillon"
+
+export.start:
+  en: "Export…"
+  fr: "Exporter…"
+
+export.running:
+  en: "Exporting…"
+  fr: "Export en cours…"
+
+export.done:
+  en: "Exported to"
+  fr: "Exporté vers"
+
+export.failed:
+  en: "The export failed"
+  fr: "L’export a échoué"
+
+export.clipped:
+  en: "Warning: %{n} samples were too loud and were cut off. Lower the gain."
+  fr: "Attention : %{n} échantillons trop forts ont été écrêtés. Baissez le gain."
+
+export.exists:
+  en: "%{path} already exists. Type its full name to replace it."
+  fr: "%{path} existe déjà. Saisissez son nom complet pour le remplacer."
+
+export.nothing:
+  en: "Nothing to export: wire an audio file to an output node."
+  fr: "Rien à exporter : reliez un fichier audio à un nœud Sortie."
+
+export.not_loaded:
+  en: "A connected file is still loading or unreadable."
+  fr: "Un fichier relié est encore en chargement ou illisible."

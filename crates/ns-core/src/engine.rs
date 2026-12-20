@@ -144,6 +144,14 @@ impl Plan {
         self.frames
     }
 
+    /// The file nodes that can be heard.
+    pub fn sources(&self) -> impl Iterator<Item = u32> + '_ {
+        self.steps
+            .iter()
+            .filter(|step| matches!(step.operation, Operation::Source(_)))
+            .map(|step| step.node)
+    }
+
     /// Continues the level changes of the plan this one replaces.
     pub fn take_over(&mut self, previous: &Plan) {
         for step in &mut self.steps {

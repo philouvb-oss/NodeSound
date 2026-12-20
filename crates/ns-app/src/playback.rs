@@ -10,7 +10,7 @@ use rust_i18n::t;
 
 use crate::format::duration;
 
-type Clips = HashMap<u32, Arc<AudioBuffer>>;
+pub type Clips = HashMap<u32, Arc<AudioBuffer>>;
 
 /// What the sound depends on: moving a node changes nothing.
 struct Sound {

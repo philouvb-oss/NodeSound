@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand, pos2};
 use egui_snarl::{Snarl, ui::SnarlWidget};
-use ns_core::{Graph, NodeKind};
+use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use rust_i18n::t;
 
 use crate::{
     convert::{from_graph, to_graph},
+    export::Export,
     library::{Library, State},
-    playback::Playback,
+    playback::{Clips, Playback},
     viewer::{Viewer, add_node_menu},
 };
 
@@ -20,6 +21,7 @@ const EXTENSION: &str = "nsound";
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
+const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 
 /// What the user asked to do with the current project.
 #[derive(Clone, Copy)]
@@ -33,6 +35,7 @@ pub struct App {
     snarl: Snarl<NodeKind>,
     library: Library,
     playback: Playback,
+    export: Export,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -59,6 +62,7 @@ impl App {
             snarl: Snarl::new(),
             library: Library::default(),
             playback: Playback::default(),
+            export: Export::default(),
             path: None,
             saved: Graph::default(),
             pending: None,
@@ -144,7 +148,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.pending.is_some() || self.error.is_some() {
+        if self.modal_open() {
             return;
         }
         if ctx.input_mut(|input| input.consume_shortcut(&NEW)) {
@@ -155,6 +159,9 @@ impl App {
         }
         if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
             self.save(false);
+        }
+        if ctx.input_mut(|input| input.consume_shortcut(&EXPORT)) {
+            self.start_export(ctx);
         }
     }
 
@@ -178,6 +185,10 @@ impl App {
                 }
                 if ui.button(t!("menu.save_as")).clicked() {
                     self.save(true);
+                }
+                ui.separator();
+                if item(ui, "menu.export", &EXPORT) {
+                    self.start_export(&ctx);
                 }
                 ui.separator();
                 if ui.button(t!("menu.quit")).clicked() {
@@ -246,10 +257,35 @@ impl App {
         self.library.retain(&used);
     }
 
-    /// Loads the files of the graph and passes it on to the audio output.
-    fn update_sound(&mut self, ctx: &egui::Context) {
+    fn modal_open(&self) -> bool {
+        self.pending.is_some() || self.error.is_some() || self.export.is_open()
+    }
+
+    /// Exports what is heard, once all its files are loaded.
+    fn start_export(&mut self, ctx: &egui::Context) {
         let graph = to_graph(&self.snarl);
-        let mut clips = std::collections::HashMap::new();
+        let clips = self.clips(&graph, ctx);
+        let Ok(plan) = Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) else {
+            return;
+        };
+        let heard: Vec<u32> = plan.sources().collect();
+        let missing = graph.nodes.iter().any(|node| {
+            matches!(&node.kind, NodeKind::File { path } if !path.is_empty())
+                && heard.contains(&node.id)
+                && !clips.contains_key(&node.id)
+        });
+        if missing {
+            self.export.refuse(t!("export.not_loaded").into_owned());
+        } else if plan.frames() == 0 {
+            self.export.refuse(t!("export.nothing").into_owned());
+        } else {
+            self.export.open(plan);
+        }
+    }
+
+    /// The decoded audio of the file nodes, loading what is not yet.
+    fn clips(&mut self, graph: &Graph, ctx: &egui::Context) -> Clips {
+        let mut clips = Clips::new();
         for node in &graph.nodes {
             if let NodeKind::File { path } = &node.kind
                 && !path.is_empty()
@@ -258,6 +294,13 @@ impl App {
                 clips.insert(node.id, clip.audio.clone());
             }
         }
+        clips
+    }
+
+    /// Loads the files of the graph and passes it on to the audio output.
+    fn update_sound(&mut self, ctx: &egui::Context) {
+        let graph = to_graph(&self.snarl);
+        let clips = self.clips(&graph, ctx);
         if let Some(error) = self.playback.update(&graph, clips) {
             self.error = Some(error);
         }
@@ -297,8 +340,7 @@ impl eframe::App for App {
         }
         self.library.poll();
         self.shortcuts(&ctx);
-        if self.pending.is_none()
-            && self.error.is_none()
+        if !self.modal_open()
             && let Err(error) = self.playback.shortcuts(&ctx)
         {
             self.error = Some(error);
@@ -324,6 +366,7 @@ impl eframe::App for App {
         self.release_unused_files();
         self.update_sound(&ctx);
         self.dialogs(&ctx);
+        self.export.show(&ctx, self.path.as_deref());
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
     }
 
