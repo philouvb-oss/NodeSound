@@ -20,7 +20,7 @@ jobs:
       - name: Install FFmpeg
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg \
+          sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg libasound2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable

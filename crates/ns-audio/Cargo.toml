@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cpal = "0.18"
+ns-core = { version = "0.1.0", path = "../ns-core" }
+rtrb = "0.4.1"
+thiserror = "2.0.21"
 
 [lints]
 workspace = true

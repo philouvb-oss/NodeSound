@@ -127,3 +127,27 @@ file.stereo:
 file.channels:
   en: "%{n} channels"
   fr: "%{n} canaux"
+
+transport.play:
+  en: "Play (space)"
+  fr: "Lecture (espace)"
+
+transport.pause:
+  en: "Pause (space)"
+  fr: "Pause (espace)"
+
+transport.stop:
+  en: "Stop"
+  fr: "Arrêt"
+
+transport.nothing:
+  en: "Wire an audio file to an output node"
+  fr: "Reliez un fichier audio à un nœud Sortie"
+
+error.device:
+  en: "Could not open the audio output"
+  fr: "Impossible d’ouvrir la sortie audio"
+
+error.device_lost:
+  en: "The audio output was disconnected"
+  fr: "La sortie audio a été déconnectée"

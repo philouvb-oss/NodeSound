@@ -1,6 +1,8 @@
 mod app;
 mod convert;
+mod format;
 mod library;
+mod playback;
 mod viewer;
 
 rust_i18n::i18n!("locales", fallback = "en");

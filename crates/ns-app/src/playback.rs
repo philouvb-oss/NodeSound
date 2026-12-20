@@ -1,0 +1,232 @@
+//! Keeps the audio output in step with the edited graph, and shows the
+//! transport bar.
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+use eframe::egui::{self, Key, Modifiers};
+use ns_audio::Player;
+use ns_core::{AudioBuffer, Connection, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
+use rust_i18n::t;
+
+use crate::format::duration;
+
+type Clips = HashMap<u32, Arc<AudioBuffer>>;
+
+/// What the sound depends on: moving a node changes nothing.
+struct Sound {
+    nodes: Vec<(u32, NodeKind)>,
+    connections: Vec<Connection>,
+    clips: Clips,
+}
+
+impl Sound {
+    fn matches(&self, graph: &Graph, clips: &Clips) -> bool {
+        self.connections == graph.connections
+            && self.nodes.len() == graph.nodes.len()
+            && self
+                .nodes
+                .iter()
+                .zip(&graph.nodes)
+                .all(|((id, kind), node)| *id == node.id && *kind == node.kind)
+            && self.clips.len() == clips.len()
+            && self
+                .clips
+                .iter()
+                .all(|(id, clip)| clips.get(id).is_some_and(|other| Arc::ptr_eq(clip, other)))
+    }
+}
+
+#[derive(Default)]
+pub struct Playback {
+    /// Opened on first use, so the program starts without a sound card.
+    player: Option<Player>,
+    sound: Option<Sound>,
+    /// Not sent to the player yet.
+    plan: Option<Plan>,
+    frames: u64,
+    /// Position while there is no player.
+    position: u64,
+}
+
+impl Playback {
+    /// Sends the graph to the player if the sound changed. Returns a message if
+    /// the device was lost.
+    pub fn update(&mut self, graph: &Graph, clips: Clips) -> Option<String> {
+        if !self
+            .sound
+            .as_ref()
+            .is_some_and(|sound| sound.matches(graph, &clips))
+        {
+            // The editor only builds valid graphs.
+            if let Ok(plan) = Plan::new(graph, &clips, DEFAULT_SAMPLE_RATE) {
+                self.frames = plan.frames();
+                self.plan = Some(plan);
+            }
+            self.sound = Some(Sound {
+                nodes: graph
+                    .nodes
+                    .iter()
+                    .map(|node| (node.id, node.kind.clone()))
+                    .collect(),
+                connections: graph.connections.clone(),
+                clips,
+            });
+        }
+        if self.player.as_ref().is_some_and(Player::failed) {
+            self.position = self.position();
+            self.player = None;
+            self.sound = None;
+            return Some(t!("error.device_lost").into_owned());
+        }
+        self.send();
+        None
+    }
+
+    fn send(&mut self) {
+        if let Some(player) = &mut self.player {
+            player.collect();
+            if let Some(plan) = self.plan.take()
+                && !player.set_plan(plan)
+            {
+                // Build it again on the next frame.
+                self.sound = None;
+            }
+        }
+    }
+
+    fn open(&mut self) -> Result<(), String> {
+        if self.player.is_none() {
+            let mut player = Player::new(DEFAULT_SAMPLE_RATE)
+                .map_err(|error| format!("{}\n{error}", t!("error.device")))?;
+            player.seek(self.position);
+            self.player = Some(player);
+            self.send();
+        }
+        Ok(())
+    }
+
+    fn playing(&self) -> bool {
+        self.player.as_ref().is_some_and(Player::playing)
+    }
+
+    fn position(&self) -> u64 {
+        self.player
+            .as_ref()
+            .map_or(self.position, Player::position)
+            .min(self.frames)
+    }
+
+    fn seek(&mut self, position: u64) {
+        self.position = position;
+        if let Some(player) = &mut self.player {
+            player.seek(position);
+        }
+    }
+
+    fn toggle(&mut self) -> Result<(), String> {
+        if self.frames == 0 {
+            return Ok(());
+        }
+        let playing = self.playing();
+        self.open()?;
+        if let Some(player) = &mut self.player {
+            if playing {
+                player.pause();
+            } else {
+                player.play();
+            }
+        }
+        Ok(())
+    }
+
+    /// Back to the start, silent.
+    pub fn stop(&mut self) {
+        self.position = 0;
+        if let Some(player) = &mut self.player {
+            player.stop();
+        }
+    }
+
+    /// The space bar plays and pauses, unless a text is being typed.
+    pub fn shortcuts(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        // Consumed before the widgets, so a focused button is not also pressed.
+        if !ctx.text_edit_focused()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Space))
+        {
+            self.toggle()?;
+        }
+        Ok(())
+    }
+
+    pub fn transport_bar(&mut self, ui: &mut egui::Ui) -> Result<(), String> {
+        let playing = self.playing();
+        if playing {
+            ui.ctx().request_repaint();
+        } else if self.player.is_some() {
+            // The callback may report a change a little after the last frame.
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
+        }
+        let ready = self.frames > 0;
+        let mut result = Ok(());
+        ui.horizontal(|ui| {
+            ui.add_enabled_ui(ready, |ui| {
+                let (icon, hint) = if playing {
+                    ("⏸", t!("transport.pause"))
+                } else {
+                    ("▶", t!("transport.play"))
+                };
+                if ui.button(icon).on_hover_text(hint).clicked() {
+                    result = self.toggle();
+                }
+                if ui.button("⏹").on_hover_text(t!("transport.stop")).clicked() {
+                    self.stop();
+                }
+            });
+            let rate = f64::from(DEFAULT_SAMPLE_RATE);
+            let mut position = self.position();
+            ui.monospace(format!(
+                "{} / {}",
+                duration(position as f64 / rate),
+                duration(self.frames as f64 / rate)
+            ));
+            if ready {
+                ui.spacing_mut().slider_width = ui.available_width() - 8.0;
+                let slider = egui::Slider::new(&mut position, 0..=self.frames).show_value(false);
+                if ui.add(slider).changed() {
+                    self.seek(position);
+                }
+            } else {
+                ui.weak(t!("transport.nothing"));
+            }
+        });
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ns_core::Node;
+
+    use super::*;
+
+    #[test]
+    fn moving_a_node_does_not_change_the_sound() {
+        let mut playback = Playback::default();
+        let mut graph = Graph {
+            nodes: vec![Node {
+                id: 0,
+                kind: NodeKind::Gain { db: 0.0 },
+                pos: [0.0, 0.0],
+            }],
+            connections: vec![],
+        };
+        playback.update(&graph, Clips::new());
+        playback.plan = None;
+        graph.nodes[0].pos = [50.0, 0.0];
+        playback.update(&graph, Clips::new());
+        assert!(playback.plan.is_none());
+        graph.nodes[0].kind = NodeKind::Gain { db: -3.0 };
+        playback.update(&graph, Clips::new());
+        assert!(playback.plan.is_some());
+    }
+}

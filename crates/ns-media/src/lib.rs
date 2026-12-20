@@ -1,6 +1,6 @@
 //! Audio decoding through FFmpeg.
 
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, codec, format,
@@ -18,7 +18,8 @@ const PLANAR_F32: Sample = Sample::F32(Type::Planar);
 /// A decoded file.
 #[derive(Debug)]
 pub struct Clip {
-    pub audio: AudioBuffer,
+    /// Shared with the playback engine.
+    pub audio: Arc<AudioBuffer>,
     pub source: SourceInfo,
 }
 
@@ -98,7 +99,10 @@ pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     if audio.frames() == 0 {
         return Err(MediaError::Empty);
     }
-    Ok(Clip { audio, source })
+    Ok(Clip {
+        audio: Arc::new(audio),
+        source,
+    })
 }
 
 /// The format of the frames a resampler was built for.

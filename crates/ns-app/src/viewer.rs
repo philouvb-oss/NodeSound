@@ -11,7 +11,10 @@ use ns_core::{NodeKind, creates_cycle};
 use ns_media::Clip;
 use rust_i18n::t;
 
-use crate::library::{Library, State};
+use crate::{
+    format::duration,
+    library::{Library, State},
+};
 
 const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
 
@@ -103,17 +106,6 @@ fn describe(clip: &Clip) -> String {
         f64::from(clip.source.sample_rate) / 1000.0,
         clip.source.codec
     )
-}
-
-fn duration(seconds: f64) -> String {
-    let tenths = (seconds * 10.0).round() as u64;
-    let (hours, minutes) = (tenths / 36_000, tenths / 600 % 60);
-    let seconds = (tenths % 600) as f64 / 10.0;
-    if hours > 0 {
-        format!("{hours}:{minutes:02}:{seconds:04.1}")
-    } else {
-        format!("{minutes}:{seconds:04.1}")
-    }
 }
 
 fn pin() -> impl SnarlPin + 'static {
@@ -226,18 +218,5 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
             snarl.remove_node(node);
             ui.close();
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn formats_durations() {
-        assert_eq!(duration(0.0), "0:00.0");
-        assert_eq!(duration(65.25), "1:05.3");
-        assert_eq!(duration(59.96), "1:00.0");
-        assert_eq!(duration(3_725.0), "1:02:05.0");
     }
 }

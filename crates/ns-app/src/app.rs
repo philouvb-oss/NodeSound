@@ -9,7 +9,8 @@ use rust_i18n::t;
 
 use crate::{
     convert::{from_graph, to_graph},
-    library::Library,
+    library::{Library, State},
+    playback::Playback,
     viewer::{Viewer, add_node_menu},
 };
 
@@ -31,6 +32,7 @@ enum Action {
 pub struct App {
     snarl: Snarl<NodeKind>,
     library: Library,
+    playback: Playback,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -56,6 +58,7 @@ impl App {
         let mut app = Self {
             snarl: Snarl::new(),
             library: Library::default(),
+            playback: Playback::default(),
             path: None,
             saved: Graph::default(),
             pending: None,
@@ -87,6 +90,7 @@ impl App {
             Action::New => {
                 self.snarl = Snarl::new();
                 self.library.clear();
+                self.playback.stop();
                 self.path = None;
                 self.saved = Graph::default();
             }
@@ -107,6 +111,7 @@ impl App {
             Ok(graph) => {
                 self.snarl = from_graph(&graph);
                 self.library.clear();
+                self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
                 self.path = Some(path);
@@ -241,6 +246,23 @@ impl App {
         self.library.retain(&used);
     }
 
+    /// Loads the files of the graph and passes it on to the audio output.
+    fn update_sound(&mut self, ctx: &egui::Context) {
+        let graph = to_graph(&self.snarl);
+        let mut clips = std::collections::HashMap::new();
+        for node in &graph.nodes {
+            if let NodeKind::File { path } = &node.kind
+                && !path.is_empty()
+                && let State::Ready(clip) = self.library.get(path, ctx)
+            {
+                clips.insert(node.id, clip.audio.clone());
+            }
+        }
+        if let Some(error) = self.playback.update(&graph, clips) {
+            self.error = Some(error);
+        }
+    }
+
     fn title(&self) -> String {
         let name = self.path.as_deref().and_then(Path::file_name).map_or_else(
             || t!("project.untitled").into_owned(),
@@ -275,7 +297,18 @@ impl eframe::App for App {
         }
         self.library.poll();
         self.shortcuts(&ctx);
+        if self.pending.is_none()
+            && self.error.is_none()
+            && let Err(error) = self.playback.shortcuts(&ctx)
+        {
+            self.error = Some(error);
+        }
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::bottom("transport").show(ui, |ui| {
+            if let Err(error) = self.playback.transport_bar(ui) {
+                self.error = Some(error);
+            }
+        });
         egui::CentralPanel::default().show(ui, |ui| {
             if self.snarl.nodes().next().is_none() {
                 ui.weak(t!("editor.empty"));
@@ -289,6 +322,7 @@ impl eframe::App for App {
             );
         });
         self.release_unused_files();
+        self.update_sound(&ctx);
         self.dialogs(&ctx);
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
     }
