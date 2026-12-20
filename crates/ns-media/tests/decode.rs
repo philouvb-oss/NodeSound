@@ -90,6 +90,29 @@ fn reads_the_audio_of_a_video() {
     assert_eq!(clip.source.sample_rate, 44_100);
 }
 
+/// A 16-bit WAV does not name its channels.
+#[test]
+fn keeps_both_sides_of_a_plain_stereo_file() {
+    let directory = Directory::new("stereo");
+    let path = directory.generate(
+        "stereo.wav",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc=0.5*sin(2*PI*440*t)|0:s=44100:d=1",
+        ],
+    );
+    let clip = load(&path, RATE).unwrap();
+    assert_eq!(clip.source.channels, 2);
+    let [left, right] = &clip.audio.channels[..] else {
+        panic!("{} channels", clip.audio.channels.len());
+    };
+    let peak = |samples: &[f32]| samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+    assert!(peak(left) > 0.4, "left {}", peak(left));
+    assert!(peak(right) < 0.01, "right {}", peak(right));
+}
+
 #[test]
 fn downmixes_surround_to_stereo() {
     let directory = Directory::new("surround");

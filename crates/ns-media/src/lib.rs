@@ -127,7 +127,8 @@ pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
         .decoder()
         .audio()?;
 
-    let channels = decoder.channel_layout().channels().max(1) as u16;
+    // Not from the channel layout: before FFmpeg 7 it may be left empty.
+    let channels = decoder.channels().max(1);
     let source = SourceInfo {
         codec: decoder.id().name().to_owned(),
         sample_rate: decoder.rate(),
@@ -193,7 +194,8 @@ impl Converter {
 
     fn push(&mut self, input: &mut frame::Audio) -> Result<(), MediaError> {
         // Some formats (plain WAV for one) do not say which channel is which.
-        if input.channel_layout().is_empty() {
+        let layout = input.channel_layout();
+        if layout.is_empty() || layout.channels() != i32::from(input.channels()) {
             input.set_channel_layout(ChannelLayout::default(input.channels().into()));
         }
         let format = (input.format(), input.channels(), input.rate());
