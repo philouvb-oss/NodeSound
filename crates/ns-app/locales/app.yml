@@ -1,0 +1,213 @@
+_version: 2
+
+menu.file:
+  en: "File"
+  fr: "Fichier"
+
+menu.new:
+  en: "New"
+  fr: "Nouveau"
+
+menu.open:
+  en: "Open…"
+  fr: "Ouvrir…"
+
+menu.save:
+  en: "Save"
+  fr: "Enregistrer"
+
+menu.save_as:
+  en: "Save as…"
+  fr: "Enregistrer sous…"
+
+menu.quit:
+  en: "Quit"
+  fr: "Quitter"
+
+menu.add:
+  en: "Add node"
+  fr: "Ajouter un nœud"
+
+menu.remove_node:
+  en: "Remove node"
+  fr: "Supprimer le nœud"
+
+menu.language:
+  en: "Language"
+  fr: "Langue"
+
+node.file:
+  en: "Audio file"
+  fr: "Fichier audio"
+
+node.gain:
+  en: "Gain"
+  fr: "Gain"
+
+node.mixer:
+  en: "Mixer"
+  fr: "Mélangeur"
+
+node.output:
+  en: "Output"
+  fr: "Sortie"
+
+node.browse:
+  en: "Choose…"
+  fr: "Choisir…"
+
+node.no_file:
+  en: "No file"
+  fr: "Aucun fichier"
+
+pin.input:
+  en: "in"
+  fr: "entrée"
+
+pin.input_n:
+  en: "in %{n}"
+  fr: "entrée %{n}"
+
+pin.output:
+  en: "out"
+  fr: "sortie"
+
+editor.empty:
+  en: "Right-click to add a node"
+  fr: "Clic droit pour ajouter un nœud"
+
+project.untitled:
+  en: "Untitled"
+  fr: "Sans titre"
+
+dialog.unsaved:
+  en: "Unsaved changes will be lost."
+  fr: "Les modifications non enregistrées seront perdues."
+
+dialog.discard:
+  en: "Discard"
+  fr: "Abandonner"
+
+dialog.cancel:
+  en: "Cancel"
+  fr: "Annuler"
+
+error.open:
+  en: "Could not open the project"
+  fr: "Impossible d’ouvrir le projet"
+
+error.save:
+  en: "Could not save the project"
+  fr: "Impossible d’enregistrer le projet"
+
+dialog.media_files:
+  en: "Audio and video"
+  fr: "Audio et vidéo"
+
+dialog.all_files:
+  en: "All files"
+  fr: "Tous les fichiers"
+
+file.loading:
+  en: "Loading…"
+  fr: "Chargement…"
+
+file.unreadable:
+  en: "Unreadable file"
+  fr: "Fichier illisible"
+
+file.mono:
+  en: "mono"
+  fr: "mono"
+
+file.stereo:
+  en: "stereo"
+  fr: "stéréo"
+
+file.channels:
+  en: "%{n} channels"
+  fr: "%{n} canaux"
+
+transport.play:
+  en: "Play (space)"
+  fr: "Lecture (espace)"
+
+transport.pause:
+  en: "Pause (space)"
+  fr: "Pause (espace)"
+
+transport.stop:
+  en: "Stop"
+  fr: "Arrêt"
+
+transport.nothing:
+  en: "Wire an audio file to an output node"
+  fr: "Reliez un fichier audio à un nœud Sortie"
+
+error.device:
+  en: "Could not open the audio output"
+  fr: "Impossible d’ouvrir la sortie audio"
+
+error.device_lost:
+  en: "The audio output was disconnected"
+  fr: "La sortie audio a été déconnectée"
+
+menu.export:
+  en: "Export…"
+  fr: "Exporter…"
+
+export.title:
+  en: "Export"
+  fr: "Exporter"
+
+export.format:
+  en: "Format"
+  fr: "Format"
+
+export.rate:
+  en: "Sample rate"
+  fr: "Fréquence"
+
+export.channels:
+  en: "Channels"
+  fr: "Canaux"
+
+export.bitrate:
+  en: "Bit rate"
+  fr: "Débit"
+
+export.bits:
+  en: "Bits per sample"
+  fr: "Bits par échantillon"
+
+export.start:
+  en: "Export…"
+  fr: "Exporter…"
+
+export.running:
+  en: "Exporting…"
+  fr: "Export en cours…"
+
+export.done:
+  en: "Exported to"
+  fr: "Exporté vers"
+
+export.failed:
+  en: "The export failed"
+  fr: "L’export a échoué"
+
+export.clipped:
+  en: "Warning: %{n} samples were too loud and were cut off. Lower the gain."
+  fr: "Attention : %{n} échantillons trop forts ont été écrêtés. Baissez le gain."
+
+export.exists:
+  en: "%{path} already exists. Type its full name to replace it."
+  fr: "%{path} existe déjà. Saisissez son nom complet pour le remplacer."
+
+export.nothing:
+  en: "Nothing to export: wire an audio file to an output node."
+  fr: "Rien à exporter : reliez un fichier audio à un nœud Sortie."
+
+export.not_loaded:
+  en: "A connected file is still loading or unreadable."
+  fr: "Un fichier relié est encore en chargement ou illisible."

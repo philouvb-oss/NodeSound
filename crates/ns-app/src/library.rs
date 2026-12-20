@@ -1,0 +1,133 @@
+//! The audio files used by the project, decoded in background threads.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::mpsc::{Receiver, Sender, channel},
+    thread,
+};
+
+use eframe::egui;
+use ns_core::DEFAULT_SAMPLE_RATE;
+use ns_media::{Clip, MediaError};
+
+pub enum State {
+    Loading,
+    Ready(Clip),
+    Failed(MediaError),
+}
+
+struct Entry {
+    /// Tells apart successive loads of the same path.
+    generation: u64,
+    state: State,
+}
+
+struct Loaded {
+    path: String,
+    generation: u64,
+    result: Result<Clip, MediaError>,
+}
+
+pub struct Library {
+    entries: HashMap<String, Entry>,
+    generation: u64,
+    sender: Sender<Loaded>,
+    receiver: Receiver<Loaded>,
+}
+
+impl Default for Library {
+    fn default() -> Self {
+        let (sender, receiver) = channel();
+        Self {
+            entries: HashMap::new(),
+            generation: 0,
+            sender,
+            receiver,
+        }
+    }
+}
+
+impl Library {
+    /// The state of a file, starting to load it if it is new.
+    pub fn get(&mut self, path: &str, ctx: &egui::Context) -> &State {
+        if !self.entries.contains_key(path) {
+            self.load(path, ctx.clone());
+        }
+        &self.entries[path].state
+    }
+
+    fn load(&mut self, path: &str, ctx: egui::Context) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.entries.insert(
+            path.to_owned(),
+            Entry {
+                generation,
+                state: State::Loading,
+            },
+        );
+        let sender = self.sender.clone();
+        let path = path.to_owned();
+        thread::spawn(move || {
+            let result = ns_media::load(Path::new(&path), DEFAULT_SAMPLE_RATE);
+            // Failing to send only means the window is closing.
+            let _ = sender.send(Loaded {
+                path,
+                generation,
+                result,
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    /// Collects the files that finished loading.
+    pub fn poll(&mut self) {
+        while let Ok(loaded) = self.receiver.try_recv() {
+            if let Some(entry) = self.entries.get_mut(&loaded.path)
+                && entry.generation == loaded.generation
+            {
+                entry.state = match loaded.result {
+                    Ok(clip) => State::Ready(clip),
+                    Err(error) => State::Failed(error),
+                };
+            }
+        }
+    }
+
+    /// Makes the next `get` read the file again.
+    pub fn forget(&mut self, path: &str) {
+        self.entries.remove(path);
+    }
+
+    /// Releases the files no node uses any more.
+    pub fn retain(&mut self, used: &HashSet<&str>) {
+        self.entries.retain(|path, _| used.contains(path.as_str()));
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    #[test]
+    fn reports_the_result_of_a_load() {
+        let mut library = Library::default();
+        let ctx = egui::Context::default();
+        let path = "/nonexistent/sound.wav";
+        assert!(matches!(library.get(path, &ctx), State::Loading));
+        let start = Instant::now();
+        while matches!(library.get(path, &ctx), State::Loading) {
+            assert!(start.elapsed() < Duration::from_secs(10), "never loaded");
+            thread::yield_now();
+            library.poll();
+        }
+        assert!(matches!(library.get(path, &ctx), State::Failed(_)));
+    }
+}

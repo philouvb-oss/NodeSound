@@ -4,10 +4,52 @@ A node-based audio editor for Linux, written in Rust with [egui](https://github.
 
 Early development: see [ROADMAP.md](ROADMAP.md).
 
+## Install
+
+Download the AppImage from the
+[releases](https://github.com/philouvb-oss/NodeSound/releases), then:
+
+```sh
+chmod +x NodeSound-*.AppImage
+./NodeSound-*.AppImage
+```
+
+It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
+
 ## Build
+
+The FFmpeg (6.1 or later) and ALSA development libraries are needed. On Debian or Ubuntu:
+
+```sh
+sudo apt install clang libclang-dev pkg-config ffmpeg libasound2-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+```
 
 ```sh
 cargo run --release -p ns-app
+# or open a project directly
+cargo run --release -p ns-app -- project.nsound
+```
+
+Right-click on the canvas to add a node, drag between pins to wire them,
+right-click a node to remove it, right-click a pin to unplug it.
+What reaches an output node is heard: the space bar plays and pauses.
+
+## Export
+
+*File > Export…* (Ctrl+E) writes WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (`.m4a`)
+or AIFF. A project can also be rendered without the editor:
+
+```sh
+nodesound render project.nsound -o song.flac
+nodesound render --help
+```
+
+## Tests
+
+```sh
+cargo test --workspace
+cargo test -p ns-audio -- --ignored  # needs a sound card
 ```
 
 ## Contributing
