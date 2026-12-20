@@ -52,7 +52,7 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends libasound2t64 libfontconfig1 libfreetype6 \
-            libharfbuzz0b libfribidi0 libx11-6 libx11-xcb1 libxcb1 libexpat1 libgmp10
+            libharfbuzz0b libfribidi0 libx11-6 libx11-xcb1 libxcb1 libxcb-dri3-0 libdrm2 libgpg-error0 libgmp10
       - name: Render with the AppImage
         run: |
           chmod +x NodeSound-*.AppImage
