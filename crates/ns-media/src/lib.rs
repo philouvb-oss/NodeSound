@@ -80,7 +80,7 @@ pub fn load_sources(
     graph: &Graph,
     sample_rate: u32,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
-    let heard: Vec<u32> = match Plan::new(graph, &HashMap::new(), sample_rate) {
+    let heard: Vec<u32> = match Plan::audio(graph, &HashMap::new(), sample_rate) {
         Ok(plan) => plan.sources().collect(),
         // An invalid graph has nothing to load; building the plan reports it.
         Err(_) => Vec::new(),

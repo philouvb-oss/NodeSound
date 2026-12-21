@@ -175,8 +175,11 @@ pub enum NodeKind {
     Waveform,
     Spectrum,
     Spectrogram,
-    /// What is heard and exported.
+    /// What is heard and exported as audio.
     Output,
+    /// Pictures on its first input and their sound on its second. When it has
+    /// pictures, it is what is heard, instead of the outputs.
+    VideoOutput,
 }
 
 impl NodeKind {
@@ -202,13 +205,14 @@ impl NodeKind {
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
             // Pitch and volume controls.
             Self::Oscillator { .. } => 2,
+            Self::VideoOutput => 2,
             Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
         }
     }
 
     pub fn outputs(&self) -> usize {
         match self {
-            Self::Output => 0,
+            Self::Output | Self::VideoOutput => 0,
             Self::Video { .. } => 2,
             _ => 1,
         }
@@ -225,6 +229,9 @@ impl NodeKind {
     }
 
     pub fn input_kind(&self, port: usize) -> PortKind {
+        if *self == Self::VideoOutput && port == 0 {
+            return PortKind::Video;
+        }
         match self.control(port) {
             Some(_) => PortKind::Control,
             None => PortKind::Audio,
@@ -289,6 +296,21 @@ pub enum GraphError {
 }
 
 impl Graph {
+    /// The video output in use: the first one that pictures are wired to.
+    /// Returns it with the node the pictures come from.
+    pub fn video_output(&self) -> Option<(u32, u32)> {
+        self.connections
+            .iter()
+            .filter(|wire| wire.to.port == 0)
+            .filter(|wire| {
+                self.nodes
+                    .iter()
+                    .any(|n| n.id == wire.to.node && n.kind == NodeKind::VideoOutput)
+            })
+            .map(|wire| (wire.to.node, wire.from.node))
+            .min()
+    }
+
     /// The part of the graph that node `id` depends on, itself included.
     pub fn upstream(&self, id: u32) -> Graph {
         let mut kept = HashSet::from([id]);
@@ -474,6 +496,11 @@ mod tests {
             }],
         };
         assert_eq!(wired(0).validate(), Err(GraphError::PortKind));
+        let mut shown = wired(0);
+        assert_eq!(shown.video_output(), None);
+        shown.nodes[1].kind = NodeKind::VideoOutput;
+        assert_eq!(shown.validate(), Ok(()));
+        assert_eq!(shown.video_output(), Some((1, 0)));
         assert_eq!(wired(1).validate(), Ok(()));
     }
 

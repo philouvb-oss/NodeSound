@@ -669,3 +669,8 @@ video.silent:
   en: "no sound"
   fr: "sans son"
   nl: "zonder geluid"
+
+node.video_output:
+  en: "Video output"
+  fr: "Sortie vidéo"
+  nl: "Video-uitgang"

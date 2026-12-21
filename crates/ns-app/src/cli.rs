@@ -58,7 +58,7 @@ pub fn render(arguments: &Render) -> Result<(), Box<dyn std::error::Error>> {
     };
     let graph = load_project(&arguments.project)?;
     let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)?;
-    let mut plan = Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
+    let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
     let report = ns_media::export(
         &mut plan,
         DEFAULT_SAMPLE_RATE,
