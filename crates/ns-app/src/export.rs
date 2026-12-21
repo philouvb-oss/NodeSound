@@ -16,6 +16,8 @@ use ns_media::{
 };
 use rust_i18n::t;
 
+use crate::format::duration;
+
 /// A running export.
 struct Job {
     path: PathBuf,
@@ -93,7 +95,9 @@ impl Drop for Job {
 
 enum Window {
     Settings(Plan),
-    Video(VideoJob),
+    /// The job, and where a copy of the pictures would start, once asked:
+    /// none inside if it cannot be found.
+    Video(VideoJob, Option<Option<f64>>),
     Running(Job),
     Message(String),
 }
@@ -118,7 +122,7 @@ impl Export {
 
     /// Opens the settings for the video as it is now.
     pub fn open_video(&mut self, job: VideoJob) {
-        self.window = Some(Window::Video(job));
+        self.window = Some(Window::Video(job, None));
     }
 
     /// Shows a message instead, when there is nothing to export yet.
@@ -159,12 +163,21 @@ impl Export {
                     None => Some(Window::Settings(plan)),
                 }
             }
-            Window::Video(mut job) => {
+            Window::Video(mut job, mut key) => {
                 let settings = self.video_settings.get_or_insert(VideoSettings {
                     format: VideoFormat::Mp4,
                     quality: Quality::default(),
+                    copy: false,
                 });
-                let response = egui::Modal::new(id).show(ctx, |ui| video_form(ui, settings));
+                if settings.copy {
+                    key.get_or_insert_with(|| job.key_picture().ok());
+                }
+                let copy_formats = job.copy_formats();
+                // What was chosen for another video may not do for this one.
+                keep_format_possible(settings, &copy_formats);
+                let response = egui::Modal::new(id).show(ctx, |ui| {
+                    video_form(ui, settings, &copy_formats, key.flatten())
+                });
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
@@ -177,12 +190,12 @@ impl Export {
                                 },
                             ))),
                             Some(Err(message)) => Some(Window::Message(message)),
-                            None => Some(Window::Video(job)),
+                            None => Some(Window::Video(job, key)),
                         }
                     }
                     Some(false) => None,
                     None if response.should_close() => None,
-                    None => Some(Window::Video(job)),
+                    None => Some(Window::Video(job, key)),
                 }
             }
             Window::Running(mut job) => {
@@ -273,32 +286,63 @@ fn settings_form(ui: &mut egui::Ui, settings: &mut Settings) -> Option<bool> {
 }
 
 /// Returns true to export, false to cancel.
-fn video_form(ui: &mut egui::Ui, settings: &mut VideoSettings) -> Option<bool> {
+fn video_form(
+    ui: &mut egui::Ui,
+    settings: &mut VideoSettings,
+    copy_formats: &[VideoFormat],
+    key_picture: Option<f64>,
+) -> Option<bool> {
     ui.heading(t!("export.video_title"));
     egui::Grid::new("video_export_settings")
         .num_columns(2)
         .show(ui, |ui| {
             ui.label(t!("export.format"));
             ui.horizontal(|ui| {
-                for format in VideoFormat::ALL {
+                let formats = if settings.copy {
+                    copy_formats
+                } else {
+                    &VideoFormat::ENCODED
+                };
+                for &format in formats {
                     ui.radio_value(&mut settings.format, format, format.extension());
                 }
             });
             ui.end_row();
 
-            ui.label(t!("export.quality"));
-            ui.horizontal(|ui| {
-                for (quality, label) in [
-                    (Quality::High, "export.high"),
-                    (Quality::Medium, "export.medium"),
-                    (Quality::Low, "export.low"),
-                ] {
-                    ui.radio_value(&mut settings.quality, quality, t!(label));
-                }
-            });
-            ui.end_row();
+            if !settings.copy {
+                ui.label(t!("export.quality"));
+                ui.horizontal(|ui| {
+                    for (quality, label) in [
+                        (Quality::High, "export.high"),
+                        (Quality::Medium, "export.medium"),
+                        (Quality::Low, "export.low"),
+                    ] {
+                        ui.radio_value(&mut settings.quality, quality, t!(label));
+                    }
+                });
+                ui.end_row();
+            }
         });
+    ui.checkbox(&mut settings.copy, t!("export.copy"));
+    if settings.copy
+        && let Some(time) = key_picture
+    {
+        ui.label(t!("export.copy_start", time = duration(time)));
+    }
+    keep_format_possible(settings, copy_formats);
     buttons(ui)
+}
+
+/// Keeps the container valid for the way pictures are written.
+fn keep_format_possible(settings: &mut VideoSettings, copy_formats: &[VideoFormat]) {
+    let formats = if settings.copy {
+        copy_formats
+    } else {
+        &VideoFormat::ENCODED
+    };
+    if !formats.contains(&settings.format) {
+        settings.format = formats.first().copied().unwrap_or(VideoFormat::Mp4);
+    }
 }
 
 fn buttons(ui: &mut egui::Ui) -> Option<bool> {
@@ -400,6 +444,21 @@ mod tests {
         assert_eq!(complete("Song.FLAC"), PathBuf::from("Song.FLAC"));
         let video = with_extension("clip.mov".into(), Target::Video(VideoFormat::Mp4));
         assert_eq!(video, PathBuf::from("clip.mov.mp4"));
+    }
+
+    #[test]
+    fn copying_offers_the_formats_of_the_source() {
+        let mut settings = VideoSettings {
+            format: VideoFormat::Mp4,
+            quality: Quality::High,
+            copy: true,
+        };
+        keep_format_possible(&mut settings, &[VideoFormat::Webm, VideoFormat::Mkv]);
+        assert_eq!(settings.format, VideoFormat::Webm);
+        settings.format = VideoFormat::Mkv;
+        settings.copy = false;
+        keep_format_possible(&mut settings, &[VideoFormat::Webm, VideoFormat::Mkv]);
+        assert_eq!(settings.format, VideoFormat::Mp4);
     }
 
     #[test]

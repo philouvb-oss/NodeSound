@@ -63,7 +63,9 @@ impl Picture {
 }
 
 /// The video track of a file: not a cover picture attached to music.
-fn video_stream(input: &format::context::Input) -> Result<format::stream::Stream<'_>, MediaError> {
+pub(crate) fn video_stream(
+    input: &format::context::Input,
+) -> Result<format::stream::Stream<'_>, MediaError> {
     input
         .streams()
         .best(media::Type::Video)
@@ -75,7 +77,7 @@ fn video_stream(input: &format::context::Input) -> Result<format::stream::Stream
 }
 
 /// When a stream starts, in seconds.
-fn start_of(stream: &format::stream::Stream) -> f64 {
+pub(crate) fn start_of(stream: &format::stream::Stream) -> f64 {
     match stream.start_time() {
         ffmpeg::ffi::AV_NOPTS_VALUE => 0.0,
         start => start as f64 * f64::from(stream.time_base()),

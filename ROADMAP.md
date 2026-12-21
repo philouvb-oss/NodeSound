@@ -15,4 +15,4 @@
 - [x] 12. Video node: preview, start and end cursors
 - [x] 13. Video output and playback
 - [x] 14. Video export
-- [ ] 15. Video export without re-encoding (v0.3.0)
+- [x] 15. Video export without re-encoding (v0.3.0)

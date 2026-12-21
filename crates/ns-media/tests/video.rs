@@ -218,6 +218,14 @@ fn settings(format: VideoFormat) -> VideoSettings {
     VideoSettings {
         format,
         quality: Quality::Medium,
+        copy: false,
+    }
+}
+
+fn copy_to(format: VideoFormat) -> VideoSettings {
+    VideoSettings {
+        copy: true,
+        ..settings(format)
     }
 }
 
@@ -371,4 +379,97 @@ fn a_cancelled_or_refused_export_loses_nothing() {
         VideoJob::new(&nothing, &Default::default(), RATE),
         Err(MediaError::NoVideoOutput)
     ));
+}
+
+#[test]
+fn copies_pictures_from_the_key_picture_before_the_start() {
+    let directory = Directory::new("copy");
+    // A key picture each second, and pictures out of decoding order.
+    let source = ["-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE];
+    for (name, codec, formats) in [
+        ("h264.mp4", "libx264", &["mp4", "mkv"][..]),
+        ("h264.mkv", "libx264", &["mkv"][..]),
+        ("hevc.mp4", "libx265", &["mp4", "mkv"][..]),
+        ("vp9.webm", "libvpx-vp9", &["webm", "mkv"][..]),
+        ("mpeg4.mov", "mpeg4", &["mov", "mkv"][..]),
+    ] {
+        let mut arguments = source.to_vec();
+        arguments.extend(["-c:v", codec, "-g", "10", "-keyint_min", "10"]);
+        let path = directory.generate(name, &arguments);
+        let graph = project(&path, 1.5, Some(2.5));
+        let mut job = job(&graph);
+        assert!((job.key_picture().unwrap() - 1.0).abs() < 0.01, "{name}");
+        let offered: Vec<_> = job.copy_formats().iter().map(|f| f.extension()).collect();
+        assert_eq!(offered, formats, "{name}");
+        for format in job.copy_formats() {
+            let out = directory.0.join(format!("{name}.{}", format.extension()));
+            export_video(&mut job, copy_to(format), &out, &mut |_| true)
+                .unwrap_or_else(|error| panic!("{name} to {format:?}: {error}"));
+            let what = format!("{name} to {format:?}");
+            assert_eq!(
+                probe(&out, "v:0", "codec_name"),
+                probe(&path, "v:0", "codec_name"),
+                "{what}"
+            );
+            // From 1.0 to 2.5 seconds: blue, then green.
+            assert_eq!(probe(&out, "v:0", "nb_read_frames"), "15", "{what}");
+            assert_eq!(colours_at(&out, &[0.0, 0.9, 1.0, 1.4]), "bbgg", "{what}");
+            let clip = load_video(&out, RATE).unwrap();
+            let seconds = clip.video.unwrap().duration;
+            assert!((seconds - 1.5).abs() < 0.1, "{what}: {seconds} s");
+        }
+    }
+}
+
+#[test]
+fn a_copy_keeps_sound_in_step_and_the_rotation() {
+    let directory = Directory::new("copyturned");
+    let halves = "color=red:s=64x32:r=10:d=3[a];color=blue:s=64x32:r=10:d=3[b];[a][b]hstack";
+    let flat = directory.generate(
+        "flat.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            halves,
+            // Sound in the second second only.
+            "-itsoffset",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-g",
+            "5",
+            "-keyint_min",
+            "5",
+        ],
+    );
+    let turned = directory.generate(
+        "turned.mp4",
+        &[
+            "-display_rotation",
+            "90",
+            "-i",
+            flat.to_str().unwrap(),
+            "-c",
+            "copy",
+        ],
+    );
+    let out = directory.0.join("out.mp4");
+    // Starts on the key picture at 0.5 seconds.
+    let graph = project(&turned, 0.7, None);
+    let mp4 = copy_to(VideoFormat::Mp4);
+    export_video(&mut job(&graph), mp4, &out, &mut |_| true).unwrap();
+    let mut reader = Reader::open(&out).unwrap();
+    assert_eq!(reader.info().quarter_turns, 3);
+    let picture = reader.picture(0.0, 320, 240).unwrap();
+    assert_eq!(colour(&picture, 8, 8), 'b');
+    let clip = load_video(&out, RATE).unwrap();
+    let first_loud = clip.audio.channels[0]
+        .iter()
+        .position(|s| s.abs() > 0.05)
+        .unwrap();
+    let seconds = first_loud as f64 / f64::from(RATE);
+    assert!((seconds - 0.5).abs() < 0.06, "{seconds} s");
 }
