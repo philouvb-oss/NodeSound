@@ -6,6 +6,7 @@ mod format;
 mod library;
 mod playback;
 mod viewer;
+mod views;
 
 use std::{path::PathBuf, process::ExitCode};
 

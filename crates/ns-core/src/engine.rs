@@ -67,16 +67,11 @@ pub struct Plan {
 /// The nodes feeding each node, in the order of its inputs.
 type Feeds = HashMap<u32, Vec<(usize, u32)>>;
 
-/// The nodes leading to an output, each after the ones that feed it.
-fn processing_order(graph: &Graph, feeds: &Feeds) -> Vec<u32> {
+/// The nodes leading to the roots, each after the ones that feed it.
+fn processing_order(roots: &[u32], feeds: &Feeds) -> Vec<u32> {
     let mut order = Vec::new();
     let mut done = HashSet::new();
-    let mut stack: Vec<(u32, bool)> = graph
-        .nodes
-        .iter()
-        .filter(|n| n.kind == NodeKind::Output)
-        .map(|n| (n.id, false))
-        .collect();
+    let mut stack: Vec<(u32, bool)> = roots.iter().map(|&n| (n, false)).collect();
     while let Some((node, inputs_done)) = stack.pop() {
         if done.contains(&node) {
             continue;
@@ -100,6 +95,35 @@ impl Plan {
         clips: &HashMap<u32, Arc<AudioBuffer>>,
         sample_rate: u32,
     ) -> Result<Self, GraphError> {
+        let outputs: Vec<u32> = graph
+            .nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::Output)
+            .map(|n| n.id)
+            .collect();
+        Self::compile(graph, clips, sample_rate, &outputs)
+    }
+
+    /// Prepares what comes out of node `node` instead of the outputs, to show
+    /// it in the editor.
+    pub fn probe(
+        graph: &Graph,
+        clips: &HashMap<u32, Arc<AudioBuffer>>,
+        sample_rate: u32,
+        node: u32,
+    ) -> Result<Self, GraphError> {
+        if !graph.nodes.iter().any(|n| n.id == node) {
+            return Err(GraphError::UnknownNode(node));
+        }
+        Self::compile(graph, clips, sample_rate, &[node])
+    }
+
+    fn compile(
+        graph: &Graph,
+        clips: &HashMap<u32, Arc<AudioBuffer>>,
+        sample_rate: u32,
+        roots: &[u32],
+    ) -> Result<Self, GraphError> {
         graph.validate()?;
         let kinds: HashMap<_, _> = graph.nodes.iter().map(|n| (n.id, &n.kind)).collect();
         let mut feeds = Feeds::new();
@@ -115,7 +139,7 @@ impl Plan {
         let frames_in =
             |seconds: f64| (seconds.clamp(0.0, 1e6) * f64::from(sample_rate)).round() as u64;
 
-        let order = processing_order(graph, &feeds);
+        let order = processing_order(roots, &feeds);
         let mut lengths: HashMap<u32, u64> = HashMap::new();
         for &node in &order {
             let mut inputs = feeding(node).iter().map(|f| lengths[&f.1]);
@@ -156,12 +180,7 @@ impl Plan {
         let mut indices: HashMap<(u32, i64), usize> = HashMap::new();
         let mut outputs = Vec::new();
         let mut frames = 0;
-        let mut stack: Vec<(u32, i64, bool)> = graph
-            .nodes
-            .iter()
-            .filter(|n| n.kind == NodeKind::Output)
-            .map(|n| (n.id, 0, false))
-            .collect();
+        let mut stack: Vec<(u32, i64, bool)> = roots.iter().map(|&n| (n, 0, false)).collect();
         while let Some((node, offset, inputs_done)) = stack.pop() {
             if indices.contains_key(&(node, offset)) {
                 continue;
@@ -207,13 +226,18 @@ impl Plan {
                 NodeKind::Trim { .. } => Operation::Trim {
                     length: lengths[&node],
                 },
-                NodeKind::Concat { .. } | NodeKind::Mixer { .. } => Operation::Sum,
-                NodeKind::Output => {
-                    outputs.push(steps.len());
-                    frames = frames.max(lengths[&node]);
-                    Operation::Sum
-                }
+                NodeKind::Concat { .. }
+                | NodeKind::Mixer { .. }
+                | NodeKind::Meter
+                | NodeKind::Waveform
+                | NodeKind::Spectrum
+                | NodeKind::Spectrogram
+                | NodeKind::Output => Operation::Sum,
             };
+            if offset == 0 && roots.contains(&node) {
+                outputs.push(steps.len());
+                frames = frames.max(lengths[&node]);
+            }
             let inputs = read(node)
                 .into_iter()
                 .map(|(source, shift)| indices[&(source, offset + shift)])
@@ -237,6 +261,32 @@ impl Plan {
             outputs,
             frames,
             ramp: 1.0 / (RAMP_SECONDS * sample_rate as f32),
+        })
+    }
+
+    /// Every node heard, with the time it is read at: the transport position
+    /// plus the offset. A node read at two times appears twice.
+    pub fn offsets(&self) -> impl Iterator<Item = (u32, i64)> + '_ {
+        self.steps.iter().map(|step| (step.node, step.offset))
+    }
+
+    /// The whole sound, or none if it is longer than `max_frames`.
+    pub fn render_all(&mut self, sample_rate: u32, max_frames: u64) -> Option<AudioBuffer> {
+        if self.frames > max_frames {
+            return None;
+        }
+        let frames = self.frames as usize;
+        let mut channels = vec![vec![0.0; frames], vec![0.0; frames]];
+        let [left, right] = &mut channels[..] else {
+            unreachable!("two channels were just created");
+        };
+        let blocks = left.chunks_mut(MAX_BLOCK).zip(right.chunks_mut(MAX_BLOCK));
+        for (index, (left, right)) in blocks.enumerate() {
+            self.render((index * MAX_BLOCK) as u64, left, right);
+        }
+        Some(AudioBuffer {
+            sample_rate,
+            channels,
         })
     }
 
@@ -602,6 +652,23 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, constant(0.25, 8))]);
         let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
         assert_eq!(render(&mut plan, 0).0, vec![0.75; 8]);
+    }
+
+    #[test]
+    fn probes_what_comes_out_of_a_node() {
+        let graph = graph(
+            &[file(), trim(2, 0), NodeKind::Waveform],
+            &[(0, 1, 0), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, counting(0, 5))]);
+        // Nothing reaches an output.
+        assert_eq!(Plan::new(&graph, &clips, RATE).unwrap().frames(), 0);
+        let mut probe = Plan::probe(&graph.upstream(2), &clips, RATE, 2).unwrap();
+        let sound = probe.render_all(RATE, 100).unwrap();
+        assert_eq!(sound.channels[0], [2.0, 3.0, 4.0]);
+        assert!(probe.render_all(RATE, 2).is_none());
+        assert_eq!(graph.upstream(1).nodes.len(), 2);
+        assert_eq!(graph.upstream(1).connections.len(), 1);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use crate::{
     library::{Library, State},
     playback::{Clips, Playback},
     viewer::{Viewer, add_node_menu},
+    views::Views,
 };
 
 const LANGUAGE_KEY: &str = "language";
@@ -36,6 +37,7 @@ pub struct App {
     library: Library,
     playback: Playback,
     export: Export,
+    views: Views,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -63,6 +65,7 @@ impl App {
             library: Library::default(),
             playback: Playback::default(),
             export: Export::default(),
+            views: Views::default(),
             path: None,
             saved: Graph::default(),
             pending: None,
@@ -94,6 +97,7 @@ impl App {
             Action::New => {
                 self.snarl = Snarl::new();
                 self.library.clear();
+                self.views.clear();
                 self.playback.stop();
                 self.path = None;
                 self.saved = Graph::default();
@@ -115,6 +119,7 @@ impl App {
             Ok(graph) => {
                 self.snarl = from_graph(&graph);
                 self.library.clear();
+                self.views.clear();
                 self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
@@ -306,6 +311,7 @@ impl App {
     fn update_sound(&mut self, ctx: &egui::Context) {
         let graph = to_graph(&self.snarl);
         let clips = self.clips(&graph, ctx);
+        self.views.update(&graph, &clips, ctx);
         if let Some(error) = self.playback.update(&graph, clips) {
             self.error = Some(error);
         }
@@ -360,13 +366,18 @@ impl eframe::App for App {
             if self.snarl.nodes().next().is_none() {
                 ui.weak(t!("editor.empty"));
             }
-            SnarlWidget::new().id_salt("editor").show(
-                &mut self.snarl,
-                &mut Viewer {
-                    library: &mut self.library,
-                },
-                ui,
-            );
+            let mut viewer = Viewer {
+                library: &mut self.library,
+                views: &mut self.views,
+                playback: &self.playback,
+                seek: None,
+            };
+            SnarlWidget::new()
+                .id_salt("editor")
+                .show(&mut self.snarl, &mut viewer, ui);
+            if let Some(position) = viewer.seek {
+                self.playback.seek(position);
+            }
         });
         self.release_unused_files();
         self.update_sound(&ctx);

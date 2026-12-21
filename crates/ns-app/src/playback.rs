@@ -13,14 +13,26 @@ use crate::format::duration;
 pub type Clips = HashMap<u32, Arc<AudioBuffer>>;
 
 /// What the sound depends on: moving a node changes nothing.
-struct Sound {
+pub struct Sound {
     nodes: Vec<(u32, NodeKind)>,
     connections: Vec<Connection>,
     clips: Clips,
 }
 
 impl Sound {
-    fn matches(&self, graph: &Graph, clips: &Clips) -> bool {
+    pub fn new(graph: &Graph, clips: Clips) -> Self {
+        Self {
+            nodes: graph
+                .nodes
+                .iter()
+                .map(|node| (node.id, node.kind.clone()))
+                .collect(),
+            connections: graph.connections.clone(),
+            clips,
+        }
+    }
+
+    pub fn matches(&self, graph: &Graph, clips: &Clips) -> bool {
         self.connections == graph.connections
             && self.nodes.len() == graph.nodes.len()
             && self
@@ -44,6 +56,8 @@ pub struct Playback {
     /// Not sent to the player yet.
     plan: Option<Plan>,
     frames: u64,
+    /// When each node heard is read, the first time.
+    offsets: HashMap<u32, i64>,
     /// Position while there is no player.
     position: u64,
 }
@@ -62,19 +76,15 @@ impl Playback {
             match Plan::new(graph, &clips, DEFAULT_SAMPLE_RATE) {
                 Ok(plan) => {
                     self.frames = plan.frames();
+                    self.offsets.clear();
+                    for (node, offset) in plan.offsets() {
+                        self.offsets.entry(node).or_insert(offset);
+                    }
                     self.plan = Some(plan);
                 }
                 Err(error) => failure = Some(format!("{}\n{error}", t!("error.graph"))),
             }
-            self.sound = Some(Sound {
-                nodes: graph
-                    .nodes
-                    .iter()
-                    .map(|node| (node.id, node.kind.clone()))
-                    .collect(),
-                connections: graph.connections.clone(),
-                clips,
-            });
+            self.sound = Some(Sound::new(graph, clips));
             if failure.is_some() {
                 return failure;
             }
@@ -116,14 +126,21 @@ impl Playback {
         self.player.as_ref().is_some_and(Player::playing)
     }
 
-    fn position(&self) -> u64 {
+    /// What to add to the position to get the time of a node. Zero for nodes
+    /// that are not heard.
+    pub fn offset(&self, node: u32) -> i64 {
+        self.offsets.get(&node).copied().unwrap_or(0)
+    }
+
+    pub fn position(&self) -> u64 {
         self.player
             .as_ref()
             .map_or(self.position, Player::position)
             .min(self.frames)
     }
 
-    fn seek(&mut self, position: u64) {
+    pub fn seek(&mut self, position: u64) {
+        let position = position.min(self.frames);
         self.position = position;
         if let Some(player) = &mut self.player {
             player.seek(position);

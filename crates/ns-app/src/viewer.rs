@@ -14,6 +14,8 @@ use rust_i18n::t;
 use crate::{
     format::duration,
     library::{Library, State},
+    playback::Playback,
+    views::Views,
 };
 
 const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
@@ -36,10 +38,17 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
         NodeKind::Pan { pan: 0.0 },
         NodeKind::Mixer { inputs: 2 },
         NodeKind::Concat { inputs: 2 },
+        NodeKind::Meter,
+        NodeKind::Waveform,
+        NodeKind::Spectrum,
+        NodeKind::Spectrogram,
         NodeKind::Output,
     ];
     let mut chosen = None;
     for kind in kinds {
+        if matches!(kind, NodeKind::Meter | NodeKind::Output) {
+            ui.separator();
+        }
         if ui.button(name(&kind)).clicked() {
             chosen = Some(kind);
             ui.close();
@@ -57,6 +66,10 @@ fn name(kind: &NodeKind) -> String {
         NodeKind::Pan { .. } => t!("node.pan"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
         NodeKind::Concat { .. } => t!("node.concat"),
+        NodeKind::Meter => t!("node.meter"),
+        NodeKind::Waveform => t!("node.waveform"),
+        NodeKind::Spectrum => t!("node.spectrum"),
+        NodeKind::Spectrogram => t!("node.spectrogram"),
         NodeKind::Output => t!("node.output"),
     }
     .into_owned()
@@ -179,6 +192,10 @@ const MEDIA_EXTENSIONS: &[&str] = &[
 
 pub struct Viewer<'a> {
     pub library: &'a mut Library,
+    pub views: &'a mut Views,
+    pub playback: &'a Playback,
+    /// Position chosen by clicking in a view.
+    pub seek: Option<u64>,
 }
 
 impl SnarlViewer<NodeKind> for Viewer<'_> {
@@ -231,6 +248,7 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         snarl: &mut Snarl<NodeKind>,
     ) {
         let before = snarl[node].inputs();
+        let id = u32::try_from(node.0).expect("node id fits in u32");
         match &mut snarl[node] {
             NodeKind::File { path } => file_body(ui, path, self.library),
             NodeKind::Gain { db } => {
@@ -246,6 +264,16 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                 ui.add(egui::Slider::new(pan, -1.0..=1.0).custom_formatter(|v, _| balance(v)));
             }
             NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
+            kind @ (NodeKind::Meter
+            | NodeKind::Waveform
+            | NodeKind::Spectrum
+            | NodeKind::Spectrogram) => {
+                let offset = self.playback.offset(id);
+                let time = self.playback.position() as i64 + offset;
+                if let Some(chosen) = self.views.show(ui, id, kind, time) {
+                    self.seek = Some(u64::try_from(chosen - offset).unwrap_or(0));
+                }
+            }
             NodeKind::Output => {}
         }
         // Unplug the wires of removed inputs.

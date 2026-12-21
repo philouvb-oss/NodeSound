@@ -267,3 +267,31 @@ pan.right:
 error.graph:
   en: "This graph cannot be processed"
   fr: "Ce graphe ne peut pas être traité"
+
+node.meter:
+  en: "Meters"
+  fr: "Vumètres"
+
+node.waveform:
+  en: "Waveform"
+  fr: "Forme d’onde"
+
+node.spectrum:
+  en: "Spectrum"
+  fr: "Spectre"
+
+node.spectrogram:
+  en: "Spectrogram"
+  fr: "Spectrogramme"
+
+view.computing:
+  en: "Computing…"
+  fr: "Calcul…"
+
+view.too_long:
+  en: "Too long to be shown"
+  fr: "Trop long pour être affiché"
+
+view.no_sound:
+  en: "No sound"
+  fr: "Aucun son"
