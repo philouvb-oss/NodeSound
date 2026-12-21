@@ -317,7 +317,7 @@ impl App {
     fn start_export(&mut self, ctx: &egui::Context) {
         let graph = to_graph(&self.snarl);
         let clips = self.clips(&graph, ctx);
-        let plan = match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+        let plan = match Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE) {
             Ok(plan) => plan,
             Err(error) => {
                 self.export

@@ -29,6 +29,12 @@ enum Handle {
     Cursor,
 }
 
+/// How playback and a video node relate.
+pub struct Clock {
+    /// Seconds played since the selected part began.
+    pub time: f64,
+}
+
 /// Puts a handle at `time`, keeping the selection inside the video. Returns
 /// where the handle ended up.
 fn place(handle: Handle, time: f64, start: &mut f64, end: &mut Option<f64>, length: f64) -> f64 {
@@ -68,6 +74,8 @@ struct Entry {
     /// Time of the picture to show.
     cursor: f64,
     held: Option<Handle>,
+    /// The playback time last followed.
+    followed: Option<f64>,
 }
 
 impl Entry {
@@ -102,6 +110,7 @@ impl Entry {
             asked: None,
             cursor: 0.0,
             held: None,
+            followed: None,
         }
     }
 
@@ -147,22 +156,23 @@ impl Videos {
         self.entries.clear();
     }
 
-    /// The picture, the timeline and the two times of a video node.
+    /// The picture, the timeline and the two times of a video node. `clock` is
+    /// given if the node is heard: the picture then follows playback. Returns
+    /// where to move playback, in seconds from the start of the selected part.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         id: u32,
         path: &str,
         info: &VideoInfo,
-        start: &mut f64,
-        end: &mut Option<f64>,
-    ) {
+        (start, end): (&mut f64, &mut Option<f64>),
+        clock: Option<Clock>,
+    ) -> Option<f64> {
         if self.entries.get(&id).is_none_or(|e| e.path != path) {
             self.entries.insert(id, Entry::new(path, ui.ctx().clone()));
         }
-        let Some(entry) = self.entries.get_mut(&id) else {
-            return;
-        };
+        let entry = self.entries.get_mut(&id)?;
+        let mut seek = None;
         let length = info.duration;
 
         // The picture first, though the timeline below may move the cursor:
@@ -176,8 +186,23 @@ impl Videos {
         } else {
             SHORTEST
         };
+        // Playback moves the cursor when it moves; while it rests, the cursor
+        // stays where it was put.
+        let played = clock.map(|c| c.time);
+        if played != entry.followed && entry.held.is_none() {
+            entry.followed = played;
+            if let Some(time) = played {
+                entry.cursor = from + time;
+            }
+        }
         let shown = entry.cursor.clamp(from, (stop - step).max(from));
-        entry.want(shown, ui.ctx());
+        // One request per picture, not per moment.
+        let wanted = if info.frame_rate > 0.0 {
+            (shown * info.frame_rate + 1e-3).floor() / info.frame_rate
+        } else {
+            shown
+        };
+        entry.want(wanted, ui.ctx());
         ui.painter().rect_filled(screen, 2.0, Color32::BLACK);
         if let Some(texture) = &entry.texture {
             let size = texture.size_vec2();
@@ -215,6 +240,10 @@ impl Videos {
             });
             let time = f64::from((pointer.x - bar.left()) / bar.width()) * length;
             entry.cursor = place(handle, time, start, end, length);
+            // Outside of the selected part, there is nothing to play.
+            if handle == Handle::Cursor && (from..=stop).contains(&entry.cursor) {
+                seek = Some(entry.cursor - from);
+            }
         }
         if !response.is_pointer_button_down_on() {
             entry.held = None;
@@ -244,6 +273,7 @@ impl Videos {
             }
         });
         ui.weak(t!("video.selected", n = duration(stop - from)));
+        seek
     }
 }
 
@@ -283,20 +313,26 @@ mod tests {
         let (mut start, mut end) = (0.0, None);
         let mut origin = egui::Pos2::ZERO;
         let mut spacing = 0.0;
-        let mut frame = |events: Vec<egui::Event>, origin: &mut egui::Pos2, spacing: &mut f32| {
+        // One frame: returns the selection and where playback should go.
+        let mut frame = |events: Vec<egui::Event>, played: f64| {
             let input = egui::RawInput {
                 events,
                 ..Default::default()
             };
+            let mut seek = None;
             let mut output = ctx.run_ui(input, |ui| {
-                *origin = ui.cursor().min;
-                *spacing = ui.spacing().item_spacing.y;
-                videos.show(ui, 0, "/nonexistent.mp4", &info, &mut start, &mut end);
+                origin = ui.cursor().min;
+                spacing = ui.spacing().item_spacing.y;
+                let clock = Some(Clock { time: played });
+                let part = (&mut start, &mut end);
+                let chosen = videos.show(ui, 0, "/nonexistent.mp4", &info, part, clock);
+                seek = seek.or(chosen);
             });
             output.textures_delta.clear();
-            (start, end)
+            let cursor = videos.entries[&0].cursor;
+            (start, end, seek, cursor, origin, spacing)
         };
-        frame(vec![], &mut origin, &mut spacing);
+        let (.., origin, spacing) = frame(vec![], 0.0);
         // The point of the timeline at a time.
         let at = |time: f32| {
             let y = origin.y + HEIGHT + spacing + TIMELINE / 2.0;
@@ -310,23 +346,29 @@ mod tests {
             modifiers: egui::Modifiers::NONE,
         };
         let mut drag = |from: f32, to: f32| {
-            let mut ignored = (egui::Pos2::ZERO, 0.0);
-            let mut send = |event| frame(vec![event], &mut ignored.0, &mut ignored.1);
-            send(moved(from));
-            send(button(from, true));
-            send(moved(to));
-            send(button(to, false))
+            frame(vec![moved(from)], 0.0);
+            let (.., pressed, _, _, _) = frame(vec![button(from, true)], 0.0);
+            let (.., moving, _, _, _) = frame(vec![moved(to)], 0.0);
+            let (start, end, ..) = frame(vec![button(to, false)], 0.0);
+            (start, end, moving.or(pressed))
         };
         let near = |value: f64, expected: f64| (value - expected).abs() < 0.05;
 
-        let (start, end) = drag(0.0, 2.0);
+        let (start, end, seek) = drag(0.0, 2.0);
         assert!(near(start, 2.0) && end.is_none(), "{start} {end:?}");
-        let (start, end) = drag(8.0, 6.0);
+        // Handles do not move playback.
+        assert_eq!(seek, None);
+        let (start, end, _) = drag(8.0, 6.0);
         assert!(
             near(start, 2.0) && near(end.unwrap(), 6.0),
             "{start} {end:?}"
         );
-        // Between the handles, only the picture changes.
-        assert_eq!(drag(4.0, 5.0), (start, end));
+        // Between the handles, the selection stays and playback moves there.
+        let (same_start, same_end, seek) = drag(4.0, 5.0);
+        assert_eq!((same_start, same_end), (start, end));
+        assert!(near(seek.unwrap(), 3.0), "{seek:?}");
+        // The cursor stays there until playback moves, then follows it.
+        assert!(near(frame(vec![], 0.0).3, 5.0));
+        assert!(near(frame(vec![], 1.5).3, 3.5));
     }
 }

@@ -13,6 +13,6 @@
 - [x] 10. Undo and redo (v0.2.0)
 - [x] 11. Dutch interface
 - [x] 12. Video node: preview, start and end cursors
-- [ ] 13. Video output and playback
+- [x] 13. Video output and playback
 - [ ] 14. Video export
 - [ ] 15. Video export without re-encoding (v0.3.0)

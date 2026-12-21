@@ -41,7 +41,7 @@ What reaches an output node is heard: the space bar plays and pauses.
 | Node | What it does |
 |---|---|
 | Audio file | Any audio file, or the sound of a video |
-| Video | A video file: choose where it starts and ends, and use its sound (video output and export to come) |
+| Video | A video file: choose where it starts and ends, and use its sound |
 | Gain | Changes the level |
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
@@ -58,7 +58,8 @@ What reaches an output node is heard: the space bar plays and pauses.
 | LFO | A slow wave that drives a setting |
 | Envelope | Attack, decay, sustain and release, to drive a setting |
 | Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
-| Output | What is heard and exported |
+| Output | What is heard and exported as audio |
+| Video output | A video and its mixed sound: heard instead of the outputs, and as long as the pictures (export to come) |
 
 Green wires carry sound, orange wires carry controls. An LFO or an envelope
 drives the volume of a gain or an oscillator, the pitch of an oscillator, the

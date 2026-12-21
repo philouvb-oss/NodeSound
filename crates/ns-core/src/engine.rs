@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind,
+    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind, PortKind,
     effects::{self, Effect},
     synth::{self, Generator},
 };
@@ -118,9 +118,22 @@ fn processing_order(roots: &[u32], feeds: &Feeds) -> Vec<u32> {
 }
 
 impl Plan {
-    /// Prepares the nodes that lead to an output. `clips` gives the decoded
-    /// audio of file nodes; a file node without one is silent and empty.
+    /// Prepares what is heard: the video output if pictures are wired to one,
+    /// else the outputs. `clips` gives the decoded audio of file and video
+    /// nodes; such a node without one is silent and empty.
     pub fn new(
+        graph: &Graph,
+        clips: &HashMap<u32, Arc<AudioBuffer>>,
+        sample_rate: u32,
+    ) -> Result<Self, GraphError> {
+        match graph.video_output() {
+            Some((output, _)) => Self::compile(graph, clips, sample_rate, &[output]),
+            None => Self::audio(graph, clips, sample_rate),
+        }
+    }
+
+    /// Prepares what the outputs give, to export it as an audio file.
+    pub fn audio(
         graph: &Graph,
         clips: &HashMap<u32, Arc<AudioBuffer>>,
         sample_rate: u32,
@@ -188,6 +201,11 @@ impl Plan {
             let length = match kinds[&node] {
                 NodeKind::File { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
+                // As long as its pictures, whatever its sound lasts.
+                NodeKind::VideoOutput => feeding(node)
+                    .iter()
+                    .find(|f| f.0 == 0)
+                    .map_or(0, |f| lengths[&f.1]),
                 NodeKind::Trim { head, tail } => inputs
                     .next()
                     .unwrap_or(0)
@@ -296,7 +314,7 @@ impl Plan {
                     fade_out: frames_in(fade_out),
                     length: lengths[&node],
                 },
-                NodeKind::Trim { .. } => Operation::Trim {
+                NodeKind::Trim { .. } | NodeKind::VideoOutput => Operation::Trim {
                     length: lengths[&node],
                 },
                 NodeKind::Concat { .. }
@@ -328,6 +346,8 @@ impl Plan {
                 let index = indices[&(source, offset + shift)];
                 match kinds[&node].control(port) {
                     Some(slot) => controls[slot] = Some(index),
+                    // Pictures add no sound.
+                    None if kinds[&node].input_kind(port) == PortKind::Video => {}
                     None => inputs.push(index),
                 }
             }
@@ -956,6 +976,45 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, Arc::new(clip))]);
         let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
         assert_eq!(whole(&mut plan), [2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_video_output_sets_the_length_and_is_what_is_heard() {
+        let video = NodeKind::Video {
+            path: String::new(),
+            start: 0.0,
+            end: Some(seconds(4)),
+        };
+        let mut graph = graph(
+            &[
+                video,
+                file(),
+                NodeKind::VideoOutput,
+                file(),
+                NodeKind::Output,
+            ],
+            &[(0, 2, 0), (1, 2, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([
+            (0, constant(1.0, 8)),
+            // Longer than the pictures, and shorter.
+            (1, constant(0.5, 9)),
+            (3, constant(0.25, 2)),
+        ]);
+        let heard = |graph: &Graph| whole(&mut Plan::new(graph, &clips, RATE).unwrap());
+        assert_eq!(heard(&graph), [0.5; 4]);
+        // The audio file keeps to the outputs.
+        let mut exported = Plan::audio(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut exported), [0.25; 2]);
+        // A shorter sound, then silence.
+        graph.connections[1].from.node = 3;
+        assert_eq!(heard(&graph), [0.25, 0.25, 0.0, 0.0]);
+        // No sound at all, the video is still as long.
+        graph.connections.remove(1);
+        assert_eq!(heard(&graph), [0.0; 4]);
+        // Without pictures, the outputs are heard.
+        graph.connections.remove(0);
+        assert_eq!(heard(&graph), [0.25; 2]);
     }
 
     #[test]
