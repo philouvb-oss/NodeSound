@@ -1,0 +1,460 @@
+//! The visualisation nodes: what comes into them is rendered in the background,
+//! then drawn at the playback position.
+
+use std::{
+    collections::HashMap,
+    sync::mpsc::{Receiver, TryRecvError, channel},
+    thread,
+};
+
+use eframe::egui::{
+    self, Align2, Color32, ColorImage, FontId, Pos2, Rect, Sense, Shape, Stroke, TextureHandle,
+    TextureOptions, Ui, pos2, vec2,
+};
+use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, analysis};
+use rust_i18n::t;
+
+use crate::playback::{Clips, Sound};
+
+/// An hour: longer sounds are not shown.
+const MAX_FRAMES: u64 = 3600 * DEFAULT_SAMPLE_RATE as u64;
+const WIDTH: f32 = 320.0;
+const WAVEFORM_COLUMNS: usize = 640;
+const SPECTROGRAM_SIZE: [usize; 2] = [640, 128];
+/// Samples measured by the meters: 50 ms.
+const METER_WINDOW: usize = DEFAULT_SAMPLE_RATE as usize / 20;
+
+const BACKGROUND: Color32 = Color32::from_rgb(16, 18, 22);
+const SIGNAL: Color32 = Color32::from_rgb(80, 200, 140);
+const TOO_LOUD: Color32 = Color32::from_rgb(235, 80, 70);
+const GRID: Color32 = Color32::from_gray(60);
+const PLAYHEAD: Color32 = Color32::from_gray(230);
+
+/// What a background thread computes for one node.
+enum Data {
+    Waveform {
+        peaks: Vec<Vec<(f32, f32)>>,
+        frames: usize,
+    },
+    Spectrogram {
+        image: ColorImage,
+        frames: usize,
+    },
+    /// Meters and spectra are measured while drawing.
+    Sound {
+        audio: AudioBuffer,
+        /// Highest sample of the whole sound.
+        peak: f32,
+    },
+    TooLong,
+}
+
+enum Shown {
+    Data(Data),
+    Spectrogram {
+        texture: TextureHandle,
+        frames: usize,
+    },
+}
+
+struct Entry {
+    kind: NodeKind,
+    /// The input of the newest computation.
+    sound: Sound,
+    job: Option<Receiver<Data>>,
+    shown: Option<Shown>,
+}
+
+#[derive(Default)]
+pub struct Views {
+    entries: HashMap<u32, Entry>,
+    analyzer: analysis::Analyzer,
+}
+
+fn is_view(kind: &NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::Meter | NodeKind::Waveform | NodeKind::Spectrum | NodeKind::Spectrogram
+    )
+}
+
+fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind) -> Option<Data> {
+    let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
+    let Some(audio) = plan.render_all(DEFAULT_SAMPLE_RATE, MAX_FRAMES) else {
+        return Some(Data::TooLong);
+    };
+    let frames = audio.frames();
+    Some(match kind {
+        NodeKind::Waveform => Data::Waveform {
+            peaks: analysis::peaks(&audio, WAVEFORM_COLUMNS),
+            frames,
+        },
+        NodeKind::Spectrogram => {
+            let [columns, rows] = SPECTROGRAM_SIZE;
+            let levels = analysis::spectrogram(&audio, columns, rows);
+            // Images start at the top, frequencies at the bottom.
+            let pixels = (0..rows)
+                .rev()
+                .flat_map(|row| {
+                    let levels = &levels;
+                    (0..columns).map(move |column| heat(levels[column * rows + row]))
+                })
+                .collect();
+            Data::Spectrogram {
+                image: ColorImage::new(SPECTROGRAM_SIZE, pixels),
+                frames,
+            }
+        }
+        _ => {
+            let peak = audio
+                .channels
+                .iter()
+                .flatten()
+                .fold(0.0f32, |peak, s| peak.max(s.abs()));
+            Data::Sound { audio, peak }
+        }
+    })
+}
+
+impl Views {
+    /// Recomputes the views whose input changed, one computation per node at a
+    /// time.
+    pub fn update(&mut self, graph: &Graph, clips: &Clips, ctx: &egui::Context) {
+        self.entries
+            .retain(|id, _| graph.nodes.iter().any(|n| n.id == *id && is_view(&n.kind)));
+        for node in graph.nodes.iter().filter(|n| is_view(&n.kind)) {
+            if let Some(entry) = self.entries.get_mut(&node.id) {
+                poll(entry, node.id, ctx);
+            }
+            let upstream = graph.upstream(node.id);
+            let used: Clips = clips
+                .iter()
+                .filter(|(id, _)| upstream.nodes.iter().any(|n| n.id == **id))
+                .map(|(&id, clip)| (id, clip.clone()))
+                .collect();
+            let previous = self.entries.get(&node.id);
+            let stale = previous.is_none_or(|entry| {
+                entry.job.is_none()
+                    && (entry.kind != node.kind || !entry.sound.matches(&upstream, &used))
+            });
+            if !stale {
+                continue;
+            }
+            let (sender, job) = channel();
+            let shown = self.entries.remove(&node.id).and_then(|entry| entry.shown);
+            self.entries.insert(
+                node.id,
+                Entry {
+                    kind: node.kind.clone(),
+                    sound: Sound::new(&upstream, used.clone()),
+                    job: Some(job),
+                    shown,
+                },
+            );
+            let (id, kind, ctx) = (node.id, node.kind.clone(), ctx.clone());
+            thread::spawn(move || {
+                if let Some(data) = compute(&upstream, &used, id, &kind) {
+                    // Failing to send only means the node is gone.
+                    let _ = sender.send(data);
+                }
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Draws the view of node `id`, `time` being the playback position in the
+    /// time of that node. Returns the time clicked on, to move there.
+    pub fn show(&mut self, ui: &mut Ui, id: u32, kind: &NodeKind, time: i64) -> Option<i64> {
+        let height = match kind {
+            NodeKind::Meter => 52.0,
+            NodeKind::Waveform => 100.0,
+            _ => 140.0,
+        };
+        let (response, painter) = ui.allocate_painter(vec2(WIDTH, height), Sense::click_and_drag());
+        let rect = response.rect;
+        painter.rect_filled(rect, 3.0, BACKGROUND);
+        let message = |text: std::borrow::Cow<'_, str>| {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                text,
+                FontId::proportional(11.0),
+                Color32::GRAY,
+            );
+        };
+        let entry = self.entries.get(&id);
+        let Some(shown) = entry.and_then(|e| e.shown.as_ref()) else {
+            message(t!("view.computing"));
+            return None;
+        };
+        let now = usize::try_from(time).ok();
+        // Frames of the views that show the whole sound over their width.
+        let mut timeline = None;
+        match shown {
+            Shown::Data(Data::TooLong) => message(t!("view.too_long")),
+            Shown::Data(Data::Waveform { peaks, frames }) => {
+                if *frames == 0 {
+                    message(t!("view.no_sound"));
+                } else {
+                    waveform(&painter, rect, peaks);
+                    timeline = Some(*frames);
+                }
+            }
+            Shown::Spectrogram { texture, frames } => {
+                if *frames == 0 {
+                    message(t!("view.no_sound"));
+                } else {
+                    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    painter.image(texture.id(), rect, whole, Color32::WHITE);
+                    timeline = Some(*frames);
+                }
+            }
+            Shown::Data(Data::Sound { audio, peak }) => {
+                if matches!(kind, NodeKind::Meter) {
+                    // Silent before the start and after the end.
+                    let end = now.filter(|&t| t <= audio.frames()).unwrap_or(0);
+                    meters(
+                        &painter,
+                        rect,
+                        &analysis::levels(audio, end, METER_WINDOW),
+                        *peak,
+                    );
+                } else {
+                    let levels = now
+                        .filter(|&t| t < audio.frames())
+                        .map(|t| self.analyzer.spectrum(audio, t));
+                    spectrum(&painter, rect, levels.as_deref().unwrap_or(&[]));
+                }
+            }
+            // Turned into a texture when received.
+            Shown::Data(Data::Spectrogram { .. }) => {}
+        }
+        let frames = timeline?;
+        if let Some(now) = now.filter(|&t| t <= frames) {
+            let x = rect.left() + rect.width() * now as f32 / frames as f32;
+            painter.line_segment(
+                [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                Stroke::new(1.0, PLAYHEAD),
+            );
+        }
+        let pointer = response.interact_pointer_pos()?;
+        (response.clicked() || response.dragged()).then(|| {
+            let fraction = ((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+            (f64::from(fraction) * frames as f64) as i64
+        })
+    }
+}
+
+fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
+    let Some(job) = &entry.job else {
+        return;
+    };
+    match job.try_recv() {
+        Ok(Data::Spectrogram { image, frames }) => {
+            let texture =
+                ctx.load_texture(format!("spectrogram {id}"), image, TextureOptions::LINEAR);
+            entry.shown = Some(Shown::Spectrogram { texture, frames });
+            entry.job = None;
+        }
+        Ok(data) => {
+            entry.shown = Some(Shown::Data(data));
+            entry.job = None;
+        }
+        Err(TryRecvError::Disconnected) => entry.job = None,
+        Err(TryRecvError::Empty) => {}
+    }
+}
+
+/// From silence (dark) through blue and green to loud (yellow).
+fn heat(decibels: f32) -> Color32 {
+    const STOPS: [[u8; 3]; 5] = [
+        [16, 18, 22],
+        [35, 45, 110],
+        [30, 120, 130],
+        [80, 200, 110],
+        [250, 230, 80],
+    ];
+    let position = ((decibels + 90.0) / 90.0).clamp(0.0, 1.0) * (STOPS.len() - 1) as f32;
+    let index = (position as usize).min(STOPS.len() - 2);
+    let mix = position - index as f32;
+    let channel = |c: usize| {
+        let (a, b) = (f32::from(STOPS[index][c]), f32::from(STOPS[index + 1][c]));
+        (a + (b - a) * mix) as u8
+    };
+    Color32::from_rgb(channel(0), channel(1), channel(2))
+}
+
+/// One lane per channel, with what exceeds full scale in red.
+fn waveform(painter: &egui::Painter, rect: Rect, channels: &[Vec<(f32, f32)>]) {
+    let lane = rect.height() / channels.len().max(1) as f32;
+    for (index, peaks) in channels.iter().enumerate() {
+        let middle = rect.top() + lane * (index as f32 + 0.5);
+        painter.line_segment(
+            [pos2(rect.left(), middle), pos2(rect.right(), middle)],
+            Stroke::new(1.0, GRID),
+        );
+        let step = rect.width() / peaks.len().max(1) as f32;
+        for (column, &(low, high)) in peaks.iter().enumerate() {
+            let x = rect.left() + step * (column as f32 + 0.5);
+            let y = |sample: f32| middle - sample.clamp(-1.0, 1.0) * lane * 0.48;
+            let color = if low < -1.0 || high > 1.0 {
+                TOO_LOUD
+            } else {
+                SIGNAL
+            };
+            painter.line_segment(
+                [pos2(x, y(high)), pos2(x, y(low) + 0.5)],
+                Stroke::new(step.max(1.0), color),
+            );
+        }
+    }
+}
+
+/// A bar per channel: RMS filled, peak as a line, from -60 to 0 dB.
+fn meters(painter: &egui::Painter, rect: Rect, levels: &[(f32, f32)], overall: f32) {
+    let text = |at: Pos2, anchor, text: String, color| {
+        painter.text(at, anchor, text, FontId::monospace(10.0), color);
+    };
+    let bars = rect.width() - 8.0;
+    let x = |level: f32| {
+        rect.left() + 4.0 + bars * ((analysis::decibels(level) + 60.0) / 60.0).clamp(0.0, 1.0)
+    };
+    for (index, &(peak, rms)) in levels.iter().enumerate() {
+        let top = rect.top() + 6.0 + 14.0 * index as f32;
+        let color = if peak > 1.0 { TOO_LOUD } else { SIGNAL };
+        let bar = Rect::from_min_max(pos2(rect.left() + 4.0, top), pos2(x(rms), top + 10.0));
+        painter.rect_filled(bar, 1.0, color);
+        painter.line_segment(
+            [pos2(x(peak), top), pos2(x(peak), top + 10.0)],
+            Stroke::new(2.0, color),
+        );
+    }
+    let color = if overall > 1.0 {
+        TOO_LOUD
+    } else {
+        Color32::GRAY
+    };
+    let maximum = if overall > 0.0 {
+        format!("max {:+.1} dB", analysis::decibels(overall))
+    } else {
+        "max −∞".to_owned()
+    };
+    text(
+        rect.right_bottom() - vec2(4.0, 2.0),
+        Align2::RIGHT_BOTTOM,
+        maximum,
+        color,
+    );
+    text(
+        rect.left_bottom() + vec2(4.0, -2.0),
+        Align2::LEFT_BOTTOM,
+        "-60 dB".to_owned(),
+        Color32::DARK_GRAY,
+    );
+}
+
+/// Level over a logarithmic frequency axis, from -90 to 0 dB.
+fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32]) {
+    let decade = (analysis::HIGHEST_HERTZ / analysis::LOWEST_HERTZ).ln();
+    for (hertz, label) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
+        let fraction: f32 = f32::ln(hertz / analysis::LOWEST_HERTZ) / decade;
+        let x = rect.left() + rect.width() * fraction;
+        painter.line_segment(
+            [pos2(x, rect.top()), pos2(x, rect.bottom())],
+            Stroke::new(1.0, GRID),
+        );
+        painter.text(
+            pos2(x + 2.0, rect.bottom() - 2.0),
+            Align2::LEFT_BOTTOM,
+            label,
+            FontId::monospace(9.0),
+            Color32::GRAY,
+        );
+    }
+    if levels.is_empty() {
+        return;
+    }
+    let columns = rect.width() as usize;
+    let points = (0..columns)
+        .map(|column| {
+            let low = analysis::frequency_at(column as f32 / columns as f32);
+            let high = analysis::frequency_at((column + 1) as f32 / columns as f32);
+            let level = analysis::band(levels, DEFAULT_SAMPLE_RATE, low, high);
+            let height = ((level + 90.0) / 90.0).clamp(0.0, 1.0) * rect.height();
+            pos2(rect.left() + column as f32, rect.bottom() - height)
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(1.0, SIGNAL)));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::Arc,
+        time::{Duration, Instant},
+    };
+
+    use ns_core::{Connection, Node, Port};
+
+    use super::*;
+
+    /// A file into a node of the given kind.
+    fn graph(kind: NodeKind) -> (Graph, Clips) {
+        let node = |id, kind| Node {
+            id,
+            kind,
+            pos: [0.0; 2],
+        };
+        let file = NodeKind::File {
+            path: String::new(),
+        };
+        let graph = Graph {
+            nodes: vec![node(0, file), node(1, kind)],
+            connections: vec![Connection {
+                from: Port { node: 0, port: 0 },
+                to: Port { node: 1, port: 0 },
+            }],
+        };
+        let clip = Arc::new(AudioBuffer {
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            channels: vec![vec![0.5; 9600]],
+        });
+        (graph, Clips::from([(0, clip)]))
+    }
+
+    fn wait(views: &mut Views, graph: &Graph, clips: &Clips, ctx: &egui::Context) {
+        let start = Instant::now();
+        loop {
+            views.update(graph, clips, ctx);
+            if views.entries[&1].job.is_none() {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(10), "never computed");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn computes_every_view_and_follows_changes() {
+        let ctx = egui::Context::default();
+        let mut views = Views::default();
+        for kind in [NodeKind::Meter, NodeKind::Waveform, NodeKind::Spectrogram] {
+            let (graph, clips) = graph(kind);
+            wait(&mut views, &graph, &clips, &ctx);
+            assert!(views.entries[&1].shown.is_some());
+        }
+        // Without its file, the sound of the node is empty.
+        let (graph, _) = graph(NodeKind::Waveform);
+        wait(&mut views, &graph, &Clips::new(), &ctx);
+        assert!(matches!(
+            views.entries[&1].shown,
+            Some(Shown::Data(Data::Waveform { frames: 0, .. }))
+        ));
+        views.update(&Graph::default(), &Clips::new(), &ctx);
+        assert!(views.entries.is_empty());
+    }
+}

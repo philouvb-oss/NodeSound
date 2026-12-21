@@ -1,5 +1,6 @@
 //! Graph model, nodes, engine and DSP. No UI and no FFmpeg here.
 
+pub mod analysis;
 pub mod audio;
 pub mod engine;
 pub mod graph;

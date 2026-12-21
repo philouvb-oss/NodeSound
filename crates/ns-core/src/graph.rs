@@ -16,15 +16,27 @@ fn two() -> usize {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeKind {
     /// Plays an audio file.
-    File { path: String },
+    File {
+        path: String,
+    },
     /// Changes the level, in decibels.
-    Gain { db: f32 },
+    Gain {
+        db: f32,
+    },
     /// Raises the level from silence at the start, lowers it at the end.
-    Fade { fade_in: f64, fade_out: f64 },
+    Fade {
+        fade_in: f64,
+        fade_out: f64,
+    },
     /// Removes the start and the end.
-    Trim { head: f64, tail: f64 },
+    Trim {
+        head: f64,
+        tail: f64,
+    },
     /// Moves the sound to the left (-1) or to the right (1).
-    Pan { pan: f32 },
+    Pan {
+        pan: f32,
+    },
     /// Plays its inputs one after the other.
     Concat {
         #[serde(default = "two")]
@@ -35,6 +47,11 @@ pub enum NodeKind {
         #[serde(default = "two")]
         inputs: usize,
     },
+    /// The next four pass the sound through and show it.
+    Meter,
+    Waveform,
+    Spectrum,
+    Spectrogram,
     /// What is heard and exported.
     Output,
 }
@@ -47,6 +64,10 @@ impl NodeKind {
             | Self::Fade { .. }
             | Self::Trim { .. }
             | Self::Pan { .. }
+            | Self::Meter
+            | Self::Waveform
+            | Self::Spectrum
+            | Self::Spectrogram
             | Self::Output => 1,
             Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
         }
@@ -107,6 +128,33 @@ pub enum GraphError {
 }
 
 impl Graph {
+    /// The part of the graph that node `id` depends on, itself included.
+    pub fn upstream(&self, id: u32) -> Graph {
+        let mut kept = HashSet::from([id]);
+        let mut stack = vec![id];
+        while let Some(node) = stack.pop() {
+            for wire in self.connections.iter().filter(|w| w.to.node == node) {
+                if kept.insert(wire.from.node) {
+                    stack.push(wire.from.node);
+                }
+            }
+        }
+        Graph {
+            nodes: self
+                .nodes
+                .iter()
+                .filter(|n| kept.contains(&n.id))
+                .cloned()
+                .collect(),
+            connections: self
+                .connections
+                .iter()
+                .filter(|w| kept.contains(&w.to.node))
+                .copied()
+                .collect(),
+        }
+    }
+
     /// Checks that the graph can be processed.
     pub fn validate(&self) -> Result<(), GraphError> {
         let mut kinds = HashMap::new();
