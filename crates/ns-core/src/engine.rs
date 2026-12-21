@@ -11,6 +11,7 @@ use std::{
 use crate::{
     AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind,
     effects::{self, Effect},
+    synth::{self, Generator},
 };
 
 /// Longest block rendered at once.
@@ -33,7 +34,10 @@ enum Operation {
     Level {
         current: [f32; 2],
         target: [f32; 2],
+        modulation: Modulation,
     },
+    /// Makes its own signal: oscillator, noise, LFO and envelope.
+    Generator(Generator),
     Fade {
         fade_in: u64,
         fade_out: u64,
@@ -53,13 +57,29 @@ enum Operation {
     Sum,
 }
 
+/// How a control changes the levels of a gain or a pan.
+#[derive(Clone, Copy)]
+enum Modulation {
+    Volume { depth: f32 },
+    Balance { pan: f32, depth: f32 },
+}
+
+/// The level of each side for a pan position: the far side is lowered, the
+/// near one kept.
+fn balance(pan: f32) -> [f32; 2] {
+    let pan = pan.clamp(-1.0, 1.0);
+    [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+}
+
 struct Step {
     node: u32,
     /// The time of the node is the transport position plus this.
     offset: i64,
     operation: Operation,
-    /// Indices of earlier steps.
+    /// Earlier steps giving the sound.
     inputs: Vec<usize>,
+    /// Earlier steps giving the controls.
+    controls: [Option<usize>; 2],
 }
 
 pub struct Plan {
@@ -152,7 +172,11 @@ impl Plan {
         let order = processing_order(roots, &feeds);
         let mut lengths: HashMap<u32, u64> = HashMap::new();
         for &node in &order {
-            let mut inputs = feeding(node).iter().map(|f| lengths[&f.1]);
+            // Controls do not make a sound longer.
+            let mut inputs = feeding(node)
+                .iter()
+                .filter(|f| kinds[&node].control(f.0).is_none())
+                .map(|f| lengths[&f.1]);
             let length = match kinds[&node] {
                 NodeKind::File { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
                 NodeKind::Trim { head, tail } => inputs
@@ -160,6 +184,10 @@ impl Plan {
                     .unwrap_or(0)
                     .saturating_sub(frames_in(*head) + frames_in(*tail)),
                 NodeKind::Concat { .. } => inputs.fold(0, u64::saturating_add),
+                kind @ (NodeKind::Oscillator { .. }
+                | NodeKind::Noise { .. }
+                | NodeKind::Lfo { .. }
+                | NodeKind::Envelope { .. }) => frames_in(synth::duration(kind).unwrap_or(0.0)),
                 kind => match inputs.max().unwrap_or(0) {
                     // Nothing comes out of nothing.
                     0 => 0,
@@ -169,12 +197,13 @@ impl Plan {
             lengths.insert(node, length);
         }
 
-        // Where each input of a node is read, relative to the node itself.
-        let read = |node: u32| -> Vec<(u32, i64)> {
+        // Where each input of a node is read, relative to the node itself,
+        // with the port it goes to.
+        let read = |node: u32| -> Vec<(usize, u32, i64)> {
             let mut before = 0;
             feeding(node)
                 .iter()
-                .map(|&(_, source)| {
+                .map(|&(port, source)| {
                     let shift = match kinds[&node] {
                         NodeKind::Trim { head, .. } => frames_in(*head) as i64,
                         NodeKind::Concat { .. } => {
@@ -184,7 +213,7 @@ impl Plan {
                         }
                         _ => 0,
                     };
-                    (source, shift)
+                    (port, source, shift)
                 })
                 .collect()
         };
@@ -204,7 +233,7 @@ impl Plan {
                 stack.extend(
                     read(node)
                         .into_iter()
-                        .map(|(source, shift)| (source, offset + shift, false)),
+                        .map(|(_, source, shift)| (source, offset + shift, false)),
                 );
                 if stack.len() > MAX_STEPS * MAX_INPUTS {
                     return Err(GraphError::TooComplex);
@@ -216,22 +245,34 @@ impl Plan {
             }
             let operation = match *kinds[&node] {
                 NodeKind::File { .. } => Operation::Source(clips.get(&node).cloned()),
-                NodeKind::Gain { db } => {
+                NodeKind::Gain { db, depth } => {
                     let level = [10f32.powf(db / 20.0); 2];
                     Operation::Level {
                         current: level,
                         target: level,
+                        modulation: Modulation::Volume {
+                            depth: depth.clamp(0.0, 1.0),
+                        },
                     }
                 }
-                NodeKind::Pan { pan } => {
-                    // A balance: the far side is lowered, the near one kept.
-                    let pan = pan.clamp(-1.0, 1.0);
-                    let level = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
+                NodeKind::Pan { pan, depth } => {
+                    let level = balance(pan);
                     Operation::Level {
                         current: level,
                         target: level,
+                        modulation: Modulation::Balance {
+                            pan,
+                            depth: depth.clamp(-1.0, 1.0),
+                        },
                     }
                 }
+                NodeKind::Oscillator { .. }
+                | NodeKind::Noise { .. }
+                | NodeKind::Lfo { .. }
+                | NodeKind::Envelope { .. } => match Generator::new(kinds[&node], sample_rate) {
+                    Some(generator) => Operation::Generator(generator),
+                    None => Operation::Sum,
+                },
                 NodeKind::Fade { fade_in, fade_out } => Operation::Fade {
                     fade_in: frames_in(fade_in),
                     fade_out: frames_in(fade_out),
@@ -263,16 +304,22 @@ impl Plan {
                 outputs.push(steps.len());
                 frames = frames.max(lengths[&node]);
             }
-            let inputs = read(node)
-                .into_iter()
-                .map(|(source, shift)| indices[&(source, offset + shift)])
-                .collect();
+            let mut inputs = Vec::new();
+            let mut controls = [None; 2];
+            for (port, source, shift) in read(node) {
+                let index = indices[&(source, offset + shift)];
+                match kinds[&node].control(port) {
+                    Some(slot) => controls[slot] = Some(index),
+                    None => inputs.push(index),
+                }
+            }
             indices.insert((node, offset), steps.len());
             steps.push(Step {
                 node,
                 offset,
                 operation,
                 inputs,
+                controls,
             });
         }
 
@@ -348,6 +395,7 @@ impl Plan {
                 (Operation::Level { current, .. }, Operation::Level { current: level, .. }) => {
                     *current = *level;
                 }
+                (Operation::Generator(new), Operation::Generator(old)) => new.take_memory(old),
                 (Operation::Effect { effect, .. }, Operation::Effect { effect: old, .. }) => {
                     effect.take_memory(old);
                 }
@@ -364,8 +412,10 @@ impl Plan {
         let ramp = self.ramp;
         if self.next != Some(position) {
             for step in &mut self.steps {
-                if let Operation::Effect { effect, .. } = &mut step.operation {
-                    effect.reset();
+                match &mut step.operation {
+                    Operation::Effect { effect, .. } => effect.reset(),
+                    Operation::Generator(generator) => generator.reset(),
+                    _ => {}
                 }
             }
         }
@@ -385,13 +435,21 @@ impl Plan {
             // The time of this node at the first sample of the block.
             let start = position as i64 + step.offset;
             let [first, second] = output;
+            let [control, other] = step
+                .controls
+                .map(|c| c.map(|index| &earlier[index][0][..length]));
+            if let Operation::Generator(generator) = &mut step.operation {
+                generator.render(start, &mut first[..length], control, other);
+                second[..length].copy_from_slice(&first[..length]);
+                continue;
+            }
             if let Operation::Effect {
                 effect,
                 length: sounding,
             } = &mut step.operation
             {
                 let (first, second) = (&mut first[..length], &mut second[..length]);
-                effect.process(first, second);
+                effect.process(first, second, control);
                 for ((a, b), time) in first.iter_mut().zip(second).zip(start..) {
                     if u64::try_from(time).map_or(true, |time| time >= *sounding) {
                         *a = 0.0;
@@ -416,13 +474,27 @@ impl Plan {
                         *b = clip.channels[1.min(clip.channels.len() - 1)][time];
                     }
                 }
-                Operation::Level { current, target } => {
-                    for ((a, b), _) in frames {
+                Operation::Level {
+                    current,
+                    target,
+                    modulation,
+                } => {
+                    for (index, ((a, b), _)) in frames.enumerate() {
                         for (level, target) in current.iter_mut().zip(target.iter()) {
                             *level += (*target - *level).clamp(-ramp, ramp);
                         }
-                        *a *= current[0];
-                        *b *= current[1];
+                        let [left, right] = match (control, *modulation) {
+                            (None, _) => *current,
+                            (Some(control), Modulation::Volume { depth }) => {
+                                let factor = synth::volume_factor(control[index], depth);
+                                current.map(|level| level * factor)
+                            }
+                            (Some(control), Modulation::Balance { pan, depth }) => {
+                                balance(pan + control[index] * depth)
+                            }
+                        };
+                        *a *= left;
+                        *b *= right;
                     }
                 }
                 Operation::Fade {
@@ -456,7 +528,10 @@ impl Plan {
                     }
                 }
                 // Effects are handled above.
-                Operation::Source(None) | Operation::Sum | Operation::Effect { .. } => {}
+                Operation::Source(None)
+                | Operation::Sum
+                | Operation::Effect { .. }
+                | Operation::Generator(_) => {}
             }
         }
         left.fill(0.0);
@@ -477,7 +552,7 @@ impl Plan {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{Connection, Node, Port};
+    use crate::{Connection, Node, Port, Waveshape};
 
     pub(crate) const RATE: u32 = 48_000;
 
@@ -530,7 +605,10 @@ pub(crate) mod tests {
             &[
                 file(),
                 file(),
-                NodeKind::Gain { db: -20.0 },
+                NodeKind::Gain {
+                    db: -20.0,
+                    depth: 1.0,
+                },
                 NodeKind::Mixer { inputs: 2 },
                 NodeKind::Output,
             ],
@@ -573,7 +651,7 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, constant(1.0, 4096))]);
         let plan = |db| {
             let graph = graph(
-                &[file(), NodeKind::Gain { db }, NodeKind::Output],
+                &[file(), NodeKind::Gain { db, depth: 1.0 }, NodeKind::Output],
                 &[(0, 1, 0), (1, 2, 0)],
             );
             Plan::new(&graph, &clips, RATE).unwrap()
@@ -696,7 +774,7 @@ pub(crate) mod tests {
     fn pan_lowers_the_far_side() {
         let sides = |pan| {
             let graph = graph(
-                &[file(), NodeKind::Pan { pan }, NodeKind::Output],
+                &[file(), NodeKind::Pan { pan, depth: 1.0 }, NodeKind::Output],
                 &[(0, 1, 0), (1, 2, 0)],
             );
             let clips = HashMap::from([(0, constant(0.5, 8))]);
@@ -775,6 +853,67 @@ pub(crate) mod tests {
         // Jumping back forgets the echo.
         assert_eq!(render(&mut new, 0).0, vec![0.5; 8]);
         assert_eq!(render(&mut plan(), 16).0, vec![0.0; 8]);
+    }
+
+    fn oscillator(frames: u32) -> NodeKind {
+        NodeKind::Oscillator {
+            wave: Waveshape::Square,
+            frequency: 1.0,
+            level: 0.0,
+            duration: seconds(frames),
+            pitch: 1.0,
+            depth: 1.0,
+        }
+    }
+
+    /// Rises over four frames, then stays at its top.
+    fn envelope() -> NodeKind {
+        NodeKind::Envelope {
+            attack: seconds(4) as f32,
+            decay: 0.0,
+            sustain: 1.0,
+            hold: 1.0,
+            release: 0.0,
+        }
+    }
+
+    #[test]
+    fn an_oscillator_sounds_without_any_file() {
+        let graph = graph(&[oscillator(6), NodeKind::Output], &[(0, 1, 0)]);
+        let mut plan = Plan::new(&graph, &HashMap::new(), RATE).unwrap();
+        assert_eq!(plan.frames(), 6);
+        let sound = whole(&mut plan);
+        assert!(
+            sound[1..].iter().all(|&s| (s - 1.0).abs() < 1e-3),
+            "{sound:?}"
+        );
+    }
+
+    #[test]
+    fn a_control_drives_a_volume_without_lengthening() {
+        let gain = NodeKind::Gain {
+            db: 0.0,
+            depth: 1.0,
+        };
+        let graph = graph(
+            &[file(), envelope(), gain, NodeKind::Output],
+            &[(0, 2, 0), (1, 2, 1), (2, 3, 0)],
+        );
+        let clips = HashMap::from([(0, constant(1.0, 6))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_control_alone_makes_no_sound() {
+        let graph = graph(
+            &[envelope(), oscillator(0), NodeKind::Output],
+            &[(0, 1, 1), (1, 2, 0)],
+        );
+        assert_eq!(
+            Plan::new(&graph, &HashMap::new(), RATE).unwrap().frames(),
+            0
+        );
     }
 
     #[test]

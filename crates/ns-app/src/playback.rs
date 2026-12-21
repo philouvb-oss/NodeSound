@@ -239,7 +239,10 @@ mod tests {
         let mut graph = Graph {
             nodes: vec![Node {
                 id: 0,
-                kind: NodeKind::Gain { db: 0.0 },
+                kind: NodeKind::Gain {
+                    db: 0.0,
+                    depth: 1.0,
+                },
                 pos: [0.0, 0.0],
             }],
             connections: vec![],
@@ -249,7 +252,10 @@ mod tests {
         graph.nodes[0].pos = [50.0, 0.0];
         playback.update(&graph, Clips::new());
         assert!(playback.plan.is_none());
-        graph.nodes[0].kind = NodeKind::Gain { db: -3.0 };
+        graph.nodes[0].kind = NodeKind::Gain {
+            db: -3.0,
+            depth: 1.0,
+        };
         playback.update(&graph, Clips::new());
         assert!(playback.plan.is_some());
     }

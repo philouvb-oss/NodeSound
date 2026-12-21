@@ -3,7 +3,7 @@
 
 use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
-use crate::{FilterMode, NodeKind};
+use crate::{FilterMode, NodeKind, synth::MAX_OCTAVES};
 
 /// Longest delay between two echoes, in seconds.
 pub const MAX_DELAY: f32 = 5.0;
@@ -274,9 +274,26 @@ impl Reverb {
     }
 }
 
+/// What is needed to move the frequency of a filter.
+pub struct Sweep {
+    mode: FilterMode,
+    hertz: f32,
+    q: f32,
+    /// Octaves per unit of the control.
+    octaves: f32,
+    sample_rate: u32,
+}
+
+impl Sweep {
+    /// Samples between two changes of frequency.
+    const STEP: usize = 32;
+}
+
 pub enum Effect {
-    /// One or several bands in series: filter and equalizer.
+    /// Several bands in series: the equalizer.
     Bands(Vec<Biquad>),
+    /// A filter and how its control moves it.
+    Filter(Biquad, Sweep),
     Compressor(Compressor),
     Delay(Delay),
     Reverb(Box<Reverb>),
@@ -287,12 +304,21 @@ impl Effect {
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = sample_rate as f32;
         Some(match *kind {
-            NodeKind::Filter { mode, frequency, q } => Self::Bands(vec![Biquad::new(
-                Band::Filter(mode),
+            NodeKind::Filter {
+                mode,
                 frequency,
                 q,
-                sample_rate,
-            )]),
+                octaves,
+            } => Self::Filter(
+                Biquad::new(Band::Filter(mode), frequency, q, sample_rate),
+                Sweep {
+                    mode,
+                    hertz: frequency,
+                    q,
+                    octaves: octaves.clamp(-MAX_OCTAVES, MAX_OCTAVES),
+                    sample_rate,
+                },
+            ),
             NodeKind::Equalizer {
                 low,
                 mid,
@@ -349,9 +375,29 @@ impl Effect {
         })
     }
 
-    /// Processes the next samples of both channels.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// Processes the next samples of both channels. `control` moves the
+    /// frequency of a filter.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], control: Option<&[f32]>) {
         match self {
+            Self::Filter(band, sweep) => {
+                let Some(control) = control else {
+                    band.process(0, left);
+                    band.process(1, right);
+                    return;
+                };
+                let blocks = left
+                    .chunks_mut(Sweep::STEP)
+                    .zip(right.chunks_mut(Sweep::STEP))
+                    .zip(control.chunks(Sweep::STEP));
+                for ((left, right), control) in blocks {
+                    let hertz = sweep.hertz * 2f32.powf(control[0] * sweep.octaves);
+                    let moved =
+                        Biquad::new(Band::Filter(sweep.mode), hertz, sweep.q, sweep.sample_rate);
+                    band.coefficients = moved.coefficients;
+                    band.process(0, left);
+                    band.process(1, right);
+                }
+            }
             Self::Bands(bands) => {
                 for band in bands {
                     band.process(0, left);
@@ -374,6 +420,7 @@ impl Effect {
     pub fn reset(&mut self) {
         match self {
             Self::Bands(bands) => bands.iter_mut().for_each(|b| b.state = [[0.0; 2]; 2]),
+            Self::Filter(band, _) => band.state = [[0.0; 2]; 2],
             Self::Compressor(compressor) => compressor.envelope = 0.0,
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
             Self::Reverb(reverb) => {
@@ -397,6 +444,7 @@ impl Effect {
                     new.state = old.state;
                 }
             }
+            (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
             (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
             (Self::Delay(new), Self::Delay(old)) => {
                 for (new, old) in new.lines.iter_mut().zip(&mut old.lines) {
@@ -460,7 +508,7 @@ mod tests {
         let mut effect = Effect::new(kind, RATE).unwrap();
         let (mut left, mut right) = (input.to_vec(), input.to_vec());
         for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
-            effect.process(left, right);
+            effect.process(left, right, None);
         }
         left
     }
@@ -485,6 +533,7 @@ mod tests {
             mode,
             frequency: 1_000.0,
             q: FRAC_1_SQRT_2,
+            octaves: 2.0,
         }
     }
 

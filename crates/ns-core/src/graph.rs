@@ -20,6 +20,38 @@ pub enum FilterMode {
     Notch,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waveshape {
+    Sine,
+    Square,
+    Saw,
+    Triangle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoiseColor {
+    White,
+    Pink,
+}
+
+/// What a wire carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortKind {
+    Audio,
+    /// A signal that changes a setting.
+    Control,
+}
+
+fn full() -> f32 {
+    1.0
+}
+
+fn two_octaves() -> f32 {
+    2.0
+}
+
 /// What a node does, with its settings. Times are in seconds, frequencies in
 /// hertz and levels in decibels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,6 +64,9 @@ pub enum NodeKind {
     /// Changes the level, in decibels.
     Gain {
         db: f32,
+        /// How much the volume follows its control.
+        #[serde(default = "full")]
+        depth: f32,
     },
     /// Raises the level from silence at the start, lowers it at the end.
     Fade {
@@ -46,6 +81,8 @@ pub enum NodeKind {
     /// Moves the sound to the left (-1) or to the right (1).
     Pan {
         pan: f32,
+        #[serde(default = "full")]
+        depth: f32,
     },
     /// Plays its inputs one after the other.
     Concat {
@@ -61,6 +98,9 @@ pub enum NodeKind {
         mode: FilterMode,
         frequency: f32,
         q: f32,
+        /// How far the control moves the frequency.
+        #[serde(default = "two_octaves")]
+        octaves: f32,
     },
     /// Three bands: bass, a movable middle and treble.
     Equalizer {
@@ -90,6 +130,35 @@ pub enum NodeKind {
         damping: f32,
         mix: f32,
     },
+    /// A periodic wave. `pitch` is in octaves per unit of its control.
+    Oscillator {
+        wave: Waveshape,
+        frequency: f32,
+        level: f32,
+        duration: f64,
+        pitch: f32,
+        depth: f32,
+    },
+    Noise {
+        color: NoiseColor,
+        level: f32,
+        duration: f64,
+    },
+    /// A slow wave from -1 to 1, to drive settings.
+    Lfo {
+        wave: Waveshape,
+        rate: f32,
+    },
+    /// A level from 0 to 1 over time, to drive settings: it rises during
+    /// `attack`, falls to `sustain` during `decay`, stays for `hold`, then
+    /// falls to silence during `release`.
+    Envelope {
+        attack: f32,
+        decay: f32,
+        sustain: f32,
+        hold: f32,
+        release: f32,
+    },
     /// The next four pass the sound through and show it.
     Meter,
     Waveform,
@@ -102,12 +171,9 @@ pub enum NodeKind {
 impl NodeKind {
     pub fn inputs(&self) -> usize {
         match self {
-            Self::File { .. } => 0,
-            Self::Gain { .. }
-            | Self::Fade { .. }
+            Self::File { .. } | Self::Noise { .. } | Self::Lfo { .. } | Self::Envelope { .. } => 0,
+            Self::Fade { .. }
             | Self::Trim { .. }
-            | Self::Pan { .. }
-            | Self::Filter { .. }
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
             | Self::Delay { .. }
@@ -117,6 +183,10 @@ impl NodeKind {
             | Self::Spectrum
             | Self::Spectrogram
             | Self::Output => 1,
+            // Sound and control.
+            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
+            // Pitch and volume controls.
+            Self::Oscillator { .. } => 2,
             Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
         }
     }
@@ -125,6 +195,30 @@ impl NodeKind {
         match self {
             Self::Output => 0,
             _ => 1,
+        }
+    }
+
+    /// The place of input `port` among the controls of the node, or none for
+    /// a sound input.
+    pub fn control(&self, port: usize) -> Option<usize> {
+        match self {
+            Self::Oscillator { .. } => Some(port),
+            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => port.checked_sub(1),
+            _ => None,
+        }
+    }
+
+    pub fn input_kind(&self, port: usize) -> PortKind {
+        match self.control(port) {
+            Some(_) => PortKind::Control,
+            None => PortKind::Audio,
+        }
+    }
+
+    pub fn output_kind(&self) -> PortKind {
+        match self {
+            Self::Lfo { .. } | Self::Envelope { .. } => PortKind::Control,
+            _ => PortKind::Audio,
         }
     }
 }
@@ -171,6 +265,8 @@ pub enum GraphError {
     Cycle,
     #[error("node {0} has an invalid number of inputs")]
     InputCount(u32),
+    #[error("a sound and a control cannot be wired together")]
+    PortKind,
     #[error("the graph is too complex to be processed")]
     TooComplex,
 }
@@ -225,6 +321,9 @@ impl Graph {
             }
             if to.port >= kind(to.node)?.inputs() {
                 return Err(GraphError::UnknownPort(to));
+            }
+            if kind(from.node)?.output_kind() != kind(to.node)?.input_kind(to.port) {
+                return Err(GraphError::PortKind);
             }
             if !taken.insert(to) {
                 return Err(GraphError::InputTaken(to));
@@ -285,7 +384,15 @@ mod tests {
 
     fn gains(connections: Vec<Connection>) -> Graph {
         let nodes = (0..3)
-            .map(|id| node(id, NodeKind::Gain { db: 0.0 }))
+            .map(|id| {
+                node(
+                    id,
+                    NodeKind::Gain {
+                        db: 0.0,
+                        depth: 1.0,
+                    },
+                )
+            })
             .collect();
         Graph { nodes, connections }
     }
@@ -309,7 +416,7 @@ mod tests {
             Err(GraphError::UnknownNode(9))
         );
         assert!(matches!(
-            gains(vec![wire(0, 1, 1)]).validate(),
+            gains(vec![wire(0, 1, 2)]).validate(),
             Err(GraphError::UnknownPort(_))
         ));
         assert!(matches!(
@@ -327,6 +434,27 @@ mod tests {
             connections: vec![],
         };
         assert_eq!(graph.validate(), Err(GraphError::InputCount(0)));
+    }
+
+    #[test]
+    fn sound_and_control_do_not_mix() {
+        // The second input of a gain is a control.
+        assert_eq!(
+            gains(vec![wire(0, 1, 1)]).validate(),
+            Err(GraphError::PortKind)
+        );
+    }
+
+    #[test]
+    fn older_settings_get_defaults() {
+        let gain: NodeKind = serde_json::from_str(r#"{"type": "gain", "db": -3}"#).unwrap();
+        assert_eq!(
+            gain,
+            NodeKind::Gain {
+                db: -3.0,
+                depth: 1.0
+            }
+        );
     }
 
     #[test]

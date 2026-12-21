@@ -51,8 +51,16 @@ What reaches an output node is heard: the space bar plays and pauses.
 | Compressor | Turns down what is loud |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
+| Oscillator | Sine, square, saw or triangle wave |
+| Noise | White or pink noise |
+| LFO | A slow wave that drives a setting |
+| Envelope | Attack, decay, sustain and release, to drive a setting |
 | Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
 | Output | What is heard and exported |
+
+Green wires carry sound, orange wires carry controls. An LFO or an envelope
+drives the volume of a gain or an oscillator, the pitch of an oscillator, the
+frequency of a filter or the panning.
 
 ## Export
 

@@ -9,5 +9,5 @@
 - [x] 6. Editing nodes: gain, fade, trim, concatenate, mix, pan
 - [x] 7. Visualisation: waveform, spectrum, spectrogram, meters
 - [x] 8. Effects: filters, equalizer, compressor, delay, reverb
-- [ ] 9. Synthesis: oscillators, noise, envelope, LFO, modulation
+- [x] 9. Synthesis: oscillators, noise, envelope, LFO, modulation
 - [ ] 10. Undo and redo (v0.2.0)
