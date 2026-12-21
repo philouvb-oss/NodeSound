@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand, pos2};
 use egui_snarl::{Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
+use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
@@ -13,17 +14,22 @@ use crate::{
     history::History,
     library::{Library, State},
     playback::{Clips, Playback},
+    videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
 };
 
 const LANGUAGE_KEY: &str = "language";
+/// The languages of the interface, with their own names.
+const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
 
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+const EXPORT_VIDEO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::E);
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -45,6 +51,7 @@ pub struct App {
     playback: Playback,
     export: Export,
     views: Views,
+    videos: Videos,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -62,11 +69,7 @@ impl App {
             .and_then(|storage| storage.get_string(LANGUAGE_KEY))
             .or_else(system_locale)
             .unwrap_or_default();
-        rust_i18n::set_locale(if language.starts_with("fr") {
-            "fr"
-        } else {
-            "en"
-        });
+        rust_i18n::set_locale(interface_language(&language));
         let mut app = Self::default();
         if let Some(path) = project {
             app.open(path);
@@ -94,6 +97,7 @@ impl App {
                 self.history.reset(Graph::default());
                 self.library.clear();
                 self.views.clear();
+                self.videos.clear();
                 self.playback.stop();
                 self.path = None;
                 self.saved = Graph::default();
@@ -116,6 +120,7 @@ impl App {
                 self.snarl = from_graph(&graph);
                 self.library.clear();
                 self.views.clear();
+                self.videos.clear();
                 self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
@@ -184,6 +189,10 @@ impl App {
         if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
             self.save(false);
         }
+        // First: the audio export shortcut also matches with Shift held.
+        if ctx.input_mut(|input| input.consume_shortcut(&EXPORT_VIDEO)) {
+            self.start_video_export(ctx);
+        }
         if ctx.input_mut(|input| input.consume_shortcut(&EXPORT)) {
             self.start_export(ctx);
         }
@@ -227,6 +236,9 @@ impl App {
                 if item(ui, "menu.export", &EXPORT) {
                     self.start_export(&ctx);
                 }
+                if item(ui, "menu.export_video", &EXPORT_VIDEO) {
+                    self.start_video_export(&ctx);
+                }
                 ui.separator();
                 if ui.button(t!("menu.quit")).clicked() {
                     self.request(Action::Quit, &ctx);
@@ -255,7 +267,7 @@ impl App {
                 }
             });
             ui.menu_button(t!("menu.language"), |ui| {
-                for (locale, label) in [("fr", "Français"), ("en", "English")] {
+                for (locale, label) in LANGUAGES {
                     if ui.radio(&*rust_i18n::locale() == locale, label).clicked() {
                         rust_i18n::set_locale(locale);
                         ui.close();
@@ -294,17 +306,17 @@ impl App {
         }
     }
 
-    /// Frees the audio of removed nodes.
+    /// Frees the audio and the pictures of removed nodes.
     fn release_unused_files(&mut self) {
-        let used = self
-            .snarl
-            .nodes()
-            .filter_map(|kind| match kind {
-                NodeKind::File { path } => Some(path.as_str()),
-                _ => None,
-            })
-            .collect();
+        let used = self.snarl.nodes().filter_map(source).collect();
         self.library.retain(&used);
+        let videos = self
+            .snarl
+            .node_ids()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Video { .. }))
+            .filter_map(|(id, _)| u32::try_from(id.0).ok())
+            .collect();
+        self.videos.retain(&videos);
     }
 
     fn modal_open(&self) -> bool {
@@ -315,7 +327,7 @@ impl App {
     fn start_export(&mut self, ctx: &egui::Context) {
         let graph = to_graph(&self.snarl);
         let clips = self.clips(&graph, ctx);
-        let plan = match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+        let plan = match Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE) {
             Ok(plan) => plan,
             Err(error) => {
                 self.export
@@ -323,13 +335,7 @@ impl App {
                 return;
             }
         };
-        let heard: Vec<u32> = plan.sources().collect();
-        let missing = graph.nodes.iter().any(|node| {
-            matches!(&node.kind, NodeKind::File { path } if !path.is_empty())
-                && heard.contains(&node.id)
-                && !clips.contains_key(&node.id)
-        });
-        if missing {
+        if missing_file(&graph, &plan, &clips) {
             self.export.refuse(t!("export.not_loaded").into_owned());
         } else if plan.frames() == 0 {
             self.export.refuse(t!("export.nothing").into_owned());
@@ -338,13 +344,40 @@ impl App {
         }
     }
 
-    /// The decoded audio of the file nodes, loading what is not yet.
+    /// Exports what the video output gives, once its files are loaded.
+    fn start_video_export(&mut self, ctx: &egui::Context) {
+        let graph = to_graph(&self.snarl);
+        let clips = self.clips(&graph, ctx);
+        if graph.video_output().is_none() {
+            let message = t!("export.no_video").into_owned();
+            self.export.refuse(message);
+            return;
+        }
+        match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+            Ok(plan) if missing_file(&graph, &plan, &clips) => {
+                self.export.refuse(t!("export.not_loaded").into_owned());
+                return;
+            }
+            _ => {}
+        }
+        match VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+            Ok(job) if job.is_empty() => {
+                self.export.refuse(t!("export.no_video").into_owned());
+            }
+            Ok(job) => self.export.open_video(job),
+            Err(error) => {
+                self.export
+                    .refuse(format!("{}\n{error}", t!("error.graph")));
+            }
+        }
+    }
+
+    /// The decoded audio of the file and video nodes, loading what is not yet.
     fn clips(&mut self, graph: &Graph, ctx: &egui::Context) -> Clips {
         let mut clips = Clips::new();
         for node in &graph.nodes {
-            if let NodeKind::File { path } = &node.kind
-                && !path.is_empty()
-                && let State::Ready(clip) = self.library.get(path, ctx)
+            if let Some((path, video)) = source(&node.kind)
+                && let State::Ready(clip) = self.library.get(path, video, ctx)
             {
                 clips.insert(node.id, clip.audio.clone());
             }
@@ -370,6 +403,34 @@ impl App {
         let mark = if self.modified() { "*" } else { "" };
         format!("{mark}{name} - NodeSound")
     }
+}
+
+/// Whether a file that `plan` plays is not decoded yet.
+fn missing_file(graph: &Graph, plan: &Plan, clips: &Clips) -> bool {
+    let heard: Vec<u32> = plan.sources().collect();
+    graph.nodes.iter().any(|node| {
+        source(&node.kind).is_some() && heard.contains(&node.id) && !clips.contains_key(&node.id)
+    })
+}
+
+/// The file a node reads, and whether it reads it as a video.
+fn source(kind: &NodeKind) -> Option<(&str, bool)> {
+    let (path, video) = match kind {
+        NodeKind::File { path } => (path, false),
+        NodeKind::Video { path, .. } => (path, true),
+        _ => return None,
+    };
+    (!path.is_empty()).then_some((path.as_str(), video))
+}
+
+/// The interface language for a locale such as `nl_BE.UTF-8`: English if it
+/// is not translated.
+fn interface_language(locale: &str) -> &'static str {
+    LANGUAGES
+        .iter()
+        .map(|&(code, _)| code)
+        .find(|code| locale.starts_with(code))
+        .unwrap_or("en")
 }
 
 /// The locale for messages, following the POSIX precedence.
@@ -414,6 +475,7 @@ impl eframe::App for App {
             let mut viewer = Viewer {
                 library: &mut self.library,
                 views: &mut self.views,
+                videos: &mut self.videos,
                 playback: &self.playback,
                 seek: None,
             };
@@ -459,6 +521,19 @@ mod tests {
         });
         // Nothing is painted.
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn picks_the_language_of_the_locale() {
+        for (locale, language) in [
+            ("fr_FR.UTF-8", "fr"),
+            ("nl_BE.UTF-8", "nl"),
+            ("nl", "nl"),
+            ("de_DE.UTF-8", "en"),
+            ("", "en"),
+        ] {
+            assert_eq!(interface_language(locale), language, "{locale}");
+        }
     }
 
     #[test]

@@ -170,11 +170,20 @@ pub fn export(
     if plan.frames() == 0 {
         return Err(MediaError::Silent);
     }
+    replace_on_success(path, |partial| {
+        write(plan, plan_rate, settings, partial, progress)
+    })
+}
+
+/// Has `write` produce a file next to `path`, which then takes its place.
+pub(crate) fn replace_on_success<T>(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<T, MediaError>,
+) -> Result<T, MediaError> {
     let mut partial = OsString::from(path);
     partial.push(".nodesound-part");
     let partial = Path::new(&partial);
-    let result = write(plan, plan_rate, settings, partial, progress)
-        .and_then(|report| Ok(fs::rename(partial, path).map(|()| report)?));
+    let result = write(partial).and_then(|value| Ok(fs::rename(partial, path).map(|()| value)?));
     if result.is_err() {
         // It may not have been created.
         let _ = fs::remove_file(partial);
@@ -189,35 +198,95 @@ fn write(
     path: &Path,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Report, MediaError> {
-    let mut writer = Writer::new(path, plan_rate, settings)?;
+    ffmpeg::init()?;
+    ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
+    let (container, name, sample) = settings.format.codec(settings.bits);
+    let url = format!("file:{}", path.to_str().ok_or(MediaError::Path)?);
+    let mut output = format::output_as(&url, container)?;
+    let mut track = AudioTrack::new(
+        &mut output,
+        &AudioSettings {
+            encoder: name,
+            sample,
+            rate: settings.sample_rate,
+            mono: settings.mono,
+            bit_rate: settings.format.lossy().then_some(settings.bitrate),
+        },
+        plan_rate,
+    )?;
+    output.write_header()?;
+
     let frames = plan.frames();
-    let mut block = [vec![0.0; MAX_BLOCK], vec![0.0; MAX_BLOCK]];
-    let mut clipped = 0;
+    let mut mix = Mix::new();
     let mut position = 0;
     while position < frames {
         if !progress(position as f32 / frames as f32) {
             return Err(MediaError::Cancelled);
         }
-        let length = (frames - position).min(MAX_BLOCK as u64) as usize;
-        let [left, right] = &mut block;
+        position = mix.block(plan, position, &mut track, &mut output)?;
+    }
+    track.finish(&mut output)?;
+    output.write_trailer()?;
+    progress(1.0);
+    Ok(Report {
+        clipped: mix.clipped,
+    })
+}
+
+/// Renders a plan block by block into an audio track.
+pub(crate) struct Mix {
+    block: [Vec<f32>; 2],
+    /// Samples beyond full scale so far.
+    pub(crate) clipped: u64,
+}
+
+impl Mix {
+    pub(crate) fn new() -> Self {
+        Self {
+            block: [vec![0.0; MAX_BLOCK], vec![0.0; MAX_BLOCK]],
+            clipped: 0,
+        }
+    }
+
+    /// Encodes the block of `plan` at `position`, which must be before its
+    /// end, and returns the position of the next one.
+    pub(crate) fn block(
+        &mut self,
+        plan: &mut Plan,
+        position: u64,
+        track: &mut AudioTrack,
+        output: &mut format::context::Output,
+    ) -> Result<u64, MediaError> {
+        let length = (plan.frames() - position).min(MAX_BLOCK as u64) as usize;
+        let [left, right] = &mut self.block;
         plan.render(position, &mut left[..length], &mut right[..length]);
         for sample in left[..length].iter_mut().chain(&mut right[..length]) {
             if sample.abs() > 1.0 {
-                clipped += 1;
+                self.clipped += 1;
                 *sample = sample.clamp(-1.0, 1.0);
             }
         }
-        writer.push(&left[..length], &right[..length])?;
-        position += length as u64;
+        track.push(output, &left[..length], &right[..length])?;
+        Ok(position + length as u64)
     }
-    writer.finish()?;
-    progress(1.0);
-    Ok(Report { clipped })
 }
 
-/// Encodes stereo `f32` blocks into a file.
-struct Writer {
-    output: format::context::Output,
+/// How to encode an audio track.
+pub(crate) struct AudioSettings {
+    /// FFmpeg name of the encoder.
+    pub(crate) encoder: &'static str,
+    /// Sample type it takes.
+    pub(crate) sample: Sample,
+    pub(crate) rate: u32,
+    pub(crate) mono: bool,
+    /// In kbit/s, for lossy encoders.
+    pub(crate) bit_rate: Option<u32>,
+}
+
+/// Encodes stereo `f32` blocks into a track of a file.
+pub(crate) struct AudioTrack {
+    /// Of the stream in the file.
+    index: usize,
     encoder: encoder::Audio,
     /// Changes the sample rate.
     resampler: resampling::Context,
@@ -234,21 +303,23 @@ struct Writer {
 
 const PLANAR_F32: Sample = Sample::F32(Type::Planar);
 
-impl Writer {
-    fn new(path: &Path, plan_rate: u32, settings: Settings) -> Result<Self, MediaError> {
-        ffmpeg::init()?;
-        ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
-        let (container, name, sample) = settings.format.codec(settings.bits);
+impl AudioTrack {
+    /// Adds a stream to `output`, before its header is written.
+    pub(crate) fn new(
+        output: &mut format::context::Output,
+        settings: &AudioSettings,
+        plan_rate: u32,
+    ) -> Result<Self, MediaError> {
+        let sample = settings.sample;
         let layout = if settings.mono {
             ChannelLayout::MONO
         } else {
             ChannelLayout::STEREO
         };
-        let rate = settings.sample_rate;
+        let rate = settings.rate;
 
-        let url = format!("file:{}", path.to_str().ok_or(MediaError::Path)?);
-        let mut output = format::output_as(&url, container)?;
-        let codec = encoder::find_by_name(name).ok_or(ffmpeg::Error::EncoderNotFound)?;
+        let codec =
+            encoder::find_by_name(settings.encoder).ok_or(ffmpeg::Error::EncoderNotFound)?;
         let mut context = codec::context::Context::new_with_codec(codec)
             .encoder()
             .audio()?;
@@ -256,8 +327,8 @@ impl Writer {
         context.set_channel_layout(layout);
         context.set_format(sample);
         context.set_time_base((1, rate as i32));
-        if settings.format.lossy() {
-            context.set_bit_rate(settings.bitrate as usize * 1000);
+        if let Some(bit_rate) = settings.bit_rate {
+            context.set_bit_rate(bit_rate as usize * 1000);
         }
         if output
             .format()
@@ -270,7 +341,7 @@ impl Writer {
         let mut stream = output.add_stream(codec)?;
         stream.set_parameters(&encoder);
         stream.set_time_base((1, rate as i32));
-        output.write_header()?;
+        let index = stream.index();
 
         let resampler =
             resampling::Context::get(PLANAR_F32, layout, plan_rate, PLANAR_F32, layout, rate)?;
@@ -281,7 +352,7 @@ impl Writer {
             size => size as usize,
         };
         Ok(Self {
-            output,
+            index,
             encoder,
             resampler,
             converter,
@@ -294,7 +365,12 @@ impl Writer {
         })
     }
 
-    fn push(&mut self, left: &[f32], right: &[f32]) -> Result<(), MediaError> {
+    fn push(
+        &mut self,
+        output: &mut format::context::Output,
+        left: &[f32],
+        right: &[f32],
+    ) -> Result<(), MediaError> {
         let mut input = frame::Audio::new(PLANAR_F32, left.len(), self.layout);
         input.set_rate(self.plan_rate);
         if self.pending.len() == 1 {
@@ -313,11 +389,11 @@ impl Writer {
         let ratio = f64::from(self.rate) / f64::from(self.plan_rate);
         let held = self.resampler.delay().map_or(0, |d| d.output.max(0));
         let capacity = (left.len() as f64 * ratio).ceil() as usize + held as usize + 32;
-        let mut output = frame::Audio::new(PLANAR_F32, capacity, self.layout);
-        self.resampler.run(&input, &mut output)?;
-        self.queue(&output);
+        let mut resampled = frame::Audio::new(PLANAR_F32, capacity, self.layout);
+        self.resampler.run(&input, &mut resampled)?;
+        self.queue(&resampled);
         while self.pending[0].len() >= self.frame_size {
-            self.encode(self.frame_size)?;
+            self.encode(output, self.frame_size)?;
         }
         Ok(())
     }
@@ -329,7 +405,11 @@ impl Writer {
     }
 
     /// Encodes the first `length` pending samples.
-    fn encode(&mut self, length: usize) -> Result<(), MediaError> {
+    fn encode(
+        &mut self,
+        output: &mut format::context::Output,
+        length: usize,
+    ) -> Result<(), MediaError> {
         let mut input = frame::Audio::new(PLANAR_F32, length, self.layout);
         input.set_rate(self.rate);
         for (index, channel) in self.pending.iter_mut().enumerate() {
@@ -343,39 +423,40 @@ impl Writer {
         converted.set_pts(Some(self.samples_sent));
         self.samples_sent += length as i64;
         self.encoder.send_frame(&converted)?;
-        self.write_packets()
+        self.write_packets(output)
     }
 
-    fn write_packets(&mut self) -> Result<(), MediaError> {
-        let time_base = self
-            .output
-            .stream(0)
+    fn write_packets(&mut self, output: &mut format::context::Output) -> Result<(), MediaError> {
+        let time_base = output
+            .stream(self.index)
             .ok_or(ffmpeg::Error::StreamNotFound)?
             .time_base();
         let mut packet = Packet::empty();
         while self.encoder.receive_packet(&mut packet).is_ok() {
-            packet.set_stream(0);
+            packet.set_stream(self.index);
             packet.rescale_ts((1, self.rate as i32), time_base);
-            packet.write_interleaved(&mut self.output)?;
+            packet.write_interleaved(output)?;
         }
         Ok(())
     }
 
-    fn finish(mut self) -> Result<(), MediaError> {
+    /// Encodes what is left.
+    pub(crate) fn finish(
+        &mut self,
+        output: &mut format::context::Output,
+    ) -> Result<(), MediaError> {
         loop {
-            let mut output = frame::Audio::new(PLANAR_F32, 4096, self.layout);
-            self.resampler.flush(&mut output)?;
-            if output.samples() == 0 {
+            let mut flushed = frame::Audio::new(PLANAR_F32, 4096, self.layout);
+            self.resampler.flush(&mut flushed)?;
+            if flushed.samples() == 0 {
                 break;
             }
-            self.queue(&output);
+            self.queue(&flushed);
         }
         while !self.pending[0].is_empty() {
-            self.encode(self.frame_size.min(self.pending[0].len()))?;
+            self.encode(output, self.frame_size.min(self.pending[0].len()))?;
         }
         self.encoder.send_eof()?;
-        self.write_packets()?;
-        self.output.write_trailer()?;
-        Ok(())
+        self.write_packets(output)
     }
 }

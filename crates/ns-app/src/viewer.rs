@@ -8,28 +8,36 @@ use egui_snarl::{
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{
-    FilterMode, MAX_INPUTS, NodeKind, NoiseColor, PortKind, Waveshape, creates_cycle,
+    DEFAULT_SAMPLE_RATE, FilterMode, MAX_INPUTS, NodeKind, NoiseColor, PortKind, Waveshape,
+    creates_cycle,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
-use ns_media::Clip;
+use ns_media::{Clip, MediaError, VideoInfo};
 use rust_i18n::t;
 
 use crate::{
     format::duration,
     library::{Library, State},
     playback::Playback,
+    videos::{Clock, Videos},
     views::Views,
 };
 
 const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
 const CONTROL_PIN: Color32 = Color32::from_rgb(230, 160, 60);
+const VIDEO_PIN: Color32 = Color32::from_rgb(170, 120, 230);
 
 /// The "add a node" entries, shared by the menu bar and the right-click menu.
 pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
     let kinds = [
         NodeKind::File {
             path: String::new(),
+        },
+        NodeKind::Video {
+            path: String::new(),
+            start: 0.0,
+            end: None,
         },
         NodeKind::Oscillator {
             wave: Waveshape::Sine,
@@ -107,6 +115,7 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
         NodeKind::Spectrum,
         NodeKind::Spectrogram,
         NodeKind::Output,
+        NodeKind::VideoOutput,
     ];
     let mut chosen = None;
     for kind in kinds {
@@ -132,6 +141,7 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
 fn name(kind: &NodeKind) -> String {
     match kind {
         NodeKind::File { .. } => t!("node.file"),
+        NodeKind::Video { .. } => t!("node.video"),
         NodeKind::Oscillator { .. } => t!("node.oscillator"),
         NodeKind::Noise { .. } => t!("node.noise"),
         NodeKind::Lfo { .. } => t!("node.lfo"),
@@ -152,53 +162,115 @@ fn name(kind: &NodeKind) -> String {
         NodeKind::Spectrum => t!("node.spectrum"),
         NodeKind::Spectrogram => t!("node.spectrogram"),
         NodeKind::Output => t!("node.output"),
+        NodeKind::VideoOutput => t!("node.video_output"),
     }
     .into_owned()
+}
+
+/// The name of the chosen file and the button to choose another one.
+fn choose_file(ui: &mut Ui, path: &mut String, filter: &str, extensions: &[&str]) -> bool {
+    ui.horizontal(|ui| {
+        if path.is_empty() {
+            ui.label(t!("node.no_file"));
+        } else {
+            let name = Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+            ui.label(name).on_hover_text(path.as_str());
+        }
+        if ui.button(t!("node.browse")).clicked()
+            && let Some(chosen) = rfd::FileDialog::new()
+                .add_filter(t!(filter), extensions)
+                .add_filter(t!("dialog.all_files"), &["*"])
+                .pick_file()
+        {
+            *path = chosen.to_string_lossy().into_owned();
+            return true;
+        }
+        false
+    })
+    .inner
+}
+
+fn loading(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(t!("file.loading"));
+    });
+}
+
+fn unreadable(ui: &mut Ui, error: &MediaError) {
+    ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
+        .on_hover_text(error.to_string());
 }
 
 fn file_body(ui: &mut Ui, path: &mut String, library: &mut Library) {
     ui.vertical(|ui| {
         // The node grows to fit its text.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        ui.horizontal(|ui| {
-            if path.is_empty() {
-                ui.label(t!("node.no_file"));
-            } else {
-                let name = Path::new(path)
-                    .file_name()
-                    .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-                ui.label(name).on_hover_text(path.as_str());
-            }
-            if ui.button(t!("node.browse")).clicked()
-                && let Some(chosen) = rfd::FileDialog::new()
-                    .add_filter(t!("dialog.media_files"), MEDIA_EXTENSIONS)
-                    .add_filter(t!("dialog.all_files"), &["*"])
-                    .pick_file()
-            {
-                *path = chosen.to_string_lossy().into_owned();
-                // Choosing a file again reloads it.
-                library.forget(path);
-            }
-        });
+        if choose_file(ui, path, "dialog.media_files", MEDIA_EXTENSIONS) {
+            // Choosing a file again reloads it.
+            library.forget(path);
+        }
         if path.is_empty() {
             return;
         }
-        match library.get(path, ui.ctx()) {
-            State::Loading => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(t!("file.loading"));
-                });
-            }
+        match library.get(path, false, ui.ctx()) {
+            State::Loading => loading(ui),
             State::Ready(clip) => {
                 ui.weak(describe(clip));
             }
-            State::Failed(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
-                    .on_hover_text(error.to_string());
-            }
+            State::Failed(error) => unreadable(ui, error),
         }
     });
+}
+
+fn video_body(
+    ui: &mut Ui,
+    id: u32,
+    (path, start, end): (&mut String, &mut f64, &mut Option<f64>),
+    clock: Option<Clock>,
+    library: &mut Library,
+    videos: &mut Videos,
+) -> Option<f64> {
+    ui.vertical(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        if choose_file(ui, path, "dialog.video_files", VIDEO_EXTENSIONS) {
+            // Another video is played whole.
+            (*start, *end) = (0.0, None);
+            library.forget(path);
+            videos.forget(id);
+        }
+        if path.is_empty() {
+            return None;
+        }
+        match library.get(path, true, ui.ctx()) {
+            State::Loading => loading(ui),
+            State::Ready(clip) => {
+                if let Some(info) = &clip.video {
+                    ui.weak(describe_video(info));
+                    return videos.show(ui, id, path, info, (start, end), clock);
+                }
+            }
+            State::Failed(error) => unreadable(ui, error),
+        }
+        None
+    })
+    .inner
+}
+
+/// `1280×720 · 25 fps · 1:05.2`, and whether it is silent.
+fn describe_video(info: &VideoInfo) -> String {
+    let mut text = format!("{}×{}", info.width, info.height);
+    if info.frame_rate > 0.0 {
+        let rate = (info.frame_rate * 100.0).round() / 100.0;
+        text += &format!(" · {}", t!("video.frame_rate", n = rate));
+    }
+    text += &format!(" · {}", duration(info.duration));
+    if !info.has_audio {
+        text += &format!(" · {}", t!("video.silent"));
+    }
+    text
 }
 
 /// Duration, then what the file contains: `1:05.2 · 44.1 kHz · stereo · flac`.
@@ -332,6 +404,7 @@ fn pin(kind: PortKind) -> impl SnarlPin + 'static {
     match kind {
         PortKind::Audio => PinInfo::circle().with_fill(AUDIO_PIN),
         PortKind::Control => PinInfo::square().with_fill(CONTROL_PIN),
+        PortKind::Video => PinInfo::triangle().with_fill(VIDEO_PIN),
     }
 }
 
@@ -388,9 +461,14 @@ const MEDIA_EXTENSIONS: &[&str] = &[
     "ac3", "mka", "mp4", "mkv", "webm", "mov", "avi",
 ];
 
+const VIDEO_EXTENSIONS: &[&str] = &[
+    "mp4", "mkv", "webm", "mov", "avi", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "ogv",
+];
+
 pub struct Viewer<'a> {
     pub library: &'a mut Library,
     pub views: &'a mut Views,
+    pub videos: &'a mut Videos,
     pub playback: &'a Playback,
     /// Position chosen by clicking in a view.
     pub seek: Option<u64>,
@@ -416,6 +494,8 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         let kind = node.input_kind(port);
         match kind {
             PortKind::Control => ui.label(t!(control_label(node, port))),
+            PortKind::Video => ui.label(t!("pin.video")),
+            PortKind::Audio if *node == NodeKind::VideoOutput => ui.label(t!("pin.audio")),
             PortKind::Audio if matches!(node, NodeKind::Concat { .. } | NodeKind::Mixer { .. }) => {
                 ui.label(t!("pin.input_n", n = port + 1))
             }
@@ -434,12 +514,18 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<NodeKind>,
     ) -> impl SnarlPin + 'static {
-        ui.label(t!("pin.output"));
-        pin(snarl[pin_id.id.node].output_kind())
+        let node = &snarl[pin_id.id.node];
+        let kind = node.output_kind(pin_id.id.output);
+        ui.label(match (node, kind) {
+            (NodeKind::Video { .. }, PortKind::Video) => t!("pin.video"),
+            (NodeKind::Video { .. }, _) => t!("pin.audio"),
+            _ => t!("pin.output"),
+        });
+        pin(kind)
     }
 
     fn has_body(&mut self, node: &NodeKind) -> bool {
-        !matches!(node, NodeKind::Output)
+        !matches!(node, NodeKind::Output | NodeKind::VideoOutput)
     }
 
     fn show_body(
@@ -456,6 +542,19 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         let id = u32::try_from(node.0).expect("node id fits in u32");
         match &mut snarl[node] {
             NodeKind::File { path } => file_body(ui, path, self.library),
+            NodeKind::Video { path, start, end } => {
+                let rate = f64::from(DEFAULT_SAMPLE_RATE);
+                let offset = self.playback.heard(id);
+                let clock = offset.map(|offset| Clock {
+                    time: (self.playback.position() as i64 + offset) as f64 / rate,
+                });
+                let part = (path, start, end);
+                let chosen = video_body(ui, id, part, clock, self.library, self.videos);
+                if let (Some(time), Some(offset)) = (chosen, offset) {
+                    let position = (time * rate).round() as i64 - offset;
+                    self.seek = Some(u64::try_from(position).unwrap_or(0));
+                }
+            }
             NodeKind::Oscillator {
                 wave,
                 frequency,
@@ -637,7 +736,7 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                     self.seek = Some(u64::try_from(chosen - offset).unwrap_or(0));
                 }
             }
-            NodeKind::Output => {}
+            NodeKind::Output | NodeKind::VideoOutput => {}
         }
         // Unplug the wires of removed inputs.
         for input in snarl[node].inputs()..before {
@@ -646,7 +745,8 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeKind>) {
-        if snarl[from.id.node].output_kind() != snarl[to.id.node].input_kind(to.id.input) {
+        let carried = snarl[from.id.node].output_kind(from.id.output);
+        if carried != snarl[to.id.node].input_kind(to.id.input) {
             return;
         }
         let wires = snarl.wires().map(|(from, to)| (from.node, to.node));

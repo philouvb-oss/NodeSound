@@ -78,7 +78,11 @@ impl Playback {
                     self.frames = plan.frames();
                     self.offsets.clear();
                     for (node, offset) in plan.offsets() {
-                        self.offsets.entry(node).or_insert(offset);
+                        // The reading in step with the start, if there is one.
+                        let known = self.offsets.entry(node).or_insert(offset);
+                        if offset == 0 {
+                            *known = 0;
+                        }
                     }
                     self.plan = Some(plan);
                 }
@@ -129,7 +133,12 @@ impl Playback {
     /// What to add to the position to get the time of a node. Zero for nodes
     /// that are not heard.
     pub fn offset(&self, node: u32) -> i64 {
-        self.offsets.get(&node).copied().unwrap_or(0)
+        self.heard(node).unwrap_or(0)
+    }
+
+    /// The offset of a node, or none if it is not heard.
+    pub fn heard(&self, node: u32) -> Option<i64> {
+        self.offsets.get(&node).copied()
     }
 
     pub fn position(&self) -> u64 {

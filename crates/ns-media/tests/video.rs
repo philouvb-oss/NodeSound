@@ -1,0 +1,475 @@
+//! Reads videos produced by the `ffmpeg` command line tool.
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use ns_core::{Connection, Graph, Node, NodeKind, Port};
+use ns_media::{
+    MediaError, Picture, Quality, Reader, VideoFormat, VideoJob, VideoSettings, export_video,
+    load_video, load_video_sources,
+};
+
+const RATE: u32 = 48_000;
+
+/// A directory removed at the end of the test.
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> Self {
+        let path = std::env::temp_dir().join(format!("nodesound-{}-{name}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn generate(&self, name: &str, arguments: &[&str]) -> PathBuf {
+        let path = self.0.join(name);
+        let status = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .args(arguments)
+            .arg(&path)
+            .status()
+            .expect("the ffmpeg command is needed to run the tests");
+        assert!(status.success(), "ffmpeg could not create {name}");
+        path
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Red for one second, then blue, then green, with few key pictures.
+const COLOURS: &str = "color=red:s=64x32:r=10:d=1[a];color=blue:s=64x32:r=10:d=1[b];\
+                       color=lime:s=64x32:r=10:d=1[c];[a][b][c]concat=n=3";
+const TONE: &str = "sine=frequency=440:sample_rate=44100:duration=3";
+
+/// The colour of one point, as the strongest of red, green and blue.
+fn colour(picture: &Picture, x: usize, y: usize) -> char {
+    let start = (y * picture.width + x) * 3;
+    let [r, g, b] = [0, 1, 2].map(|i| picture.rgb[start + i]);
+    if r > 150 && g < 100 && b < 100 {
+        'r'
+    } else if g > 150 && r < 100 && b < 100 {
+        'g'
+    } else if b > 150 && r < 100 && g < 100 {
+        'b'
+    } else {
+        '?'
+    }
+}
+
+fn colours_at(path: &Path, times: &[f64]) -> String {
+    let mut reader = Reader::open(path).unwrap();
+    times
+        .iter()
+        .map(|&time| colour(&reader.picture(time, 320, 240).unwrap(), 5, 5))
+        .collect()
+}
+
+#[test]
+fn gives_the_picture_of_a_time_in_any_order() {
+    let directory = Directory::new("pictures");
+    for name in ["colours.mp4", "colours.mkv", "colours.webm"] {
+        let path = directory.generate(name, &["-f", "lavfi", "-i", COLOURS, "-g", "50"]);
+        // Forwards, backwards, far ahead and past the end.
+        let times = [0.0, 0.9, 1.0, 1.9, 2.5, 0.5, 2.9, 1.5, 99.0, 0.0];
+        assert_eq!(colours_at(&path, &times), "rrbbgrgbgr", "{name}");
+    }
+}
+
+#[test]
+fn describes_the_video_and_shrinks_pictures() {
+    let directory = Directory::new("description");
+    let path = directory.generate("colours.mp4", &["-f", "lavfi", "-i", COLOURS]);
+    let mut reader = Reader::open(&path).unwrap();
+    let info = reader.info();
+    assert_eq!((info.width, info.height), (64, 32));
+    assert!((info.duration - 3.0).abs() < 0.05, "{}", info.duration);
+    assert!((info.frame_rate - 10.0).abs() < 0.01);
+    assert!(!info.has_audio);
+    let picture = reader.picture(0.0, 32, 32).unwrap();
+    assert_eq!((picture.width, picture.height), (32, 16));
+    assert_eq!(picture.rgb.len(), 32 * 16 * 3);
+}
+
+#[test]
+fn turns_pictures_the_way_the_file_asks() {
+    let directory = Directory::new("rotation");
+    // Red on the left, blue on the right.
+    let halves = "color=red:s=32x32:d=1[a];color=blue:s=32x32:d=1[b];[a][b]hstack";
+    let flat = directory.generate("flat.mp4", &["-f", "lavfi", "-i", halves]);
+    for (degrees, size, first, last) in [
+        // Counterclockwise: the left side goes to the bottom.
+        ("90", (32, 64), 'b', 'r'),
+        ("-90", (32, 64), 'r', 'b'),
+        ("180", (64, 32), 'b', 'r'),
+    ] {
+        let turned = directory.generate(
+            &format!("turned{degrees}.mp4"),
+            &[
+                "-display_rotation",
+                degrees,
+                "-i",
+                flat.to_str().unwrap(),
+                "-c",
+                "copy",
+            ],
+        );
+        let mut reader = Reader::open(&turned).unwrap();
+        assert_eq!(
+            (reader.info().width, reader.info().height),
+            size,
+            "{degrees}"
+        );
+        let picture = reader.picture(0.0, 320, 240).unwrap();
+        let (x, y) = (picture.width - 3, picture.height - 3);
+        assert_eq!(colour(&picture, 2, 2), first, "{degrees}");
+        assert_eq!(colour(&picture, x, y), last, "{degrees}");
+    }
+}
+
+#[test]
+fn the_sound_lasts_as_long_as_the_pictures() {
+    let directory = Directory::new("sound");
+    let with = directory.generate(
+        "with.mp4",
+        &["-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE],
+    );
+    let clip = load_video(&with, RATE).unwrap();
+    assert!(clip.video.as_ref().unwrap().has_audio);
+    assert_eq!(clip.audio.frames(), 3 * RATE as usize);
+    assert!(clip.audio.channels[0].iter().any(|&s| s.abs() > 0.05));
+
+    let without = directory.generate("without.mp4", &["-f", "lavfi", "-i", COLOURS]);
+    let clip = load_video(&without, RATE).unwrap();
+    assert!(!clip.video.unwrap().has_audio);
+    assert_eq!(clip.audio.frames(), 3 * RATE as usize);
+    assert!(clip.audio.channels[0].iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn sound_that_starts_late_stays_in_step() {
+    let directory = Directory::new("late");
+    let path = directory.generate(
+        "late.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            COLOURS,
+            "-itsoffset",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let clip = load_video(&path, RATE).unwrap();
+    let second = |i: usize| &clip.audio.channels[0][i * RATE as usize..][..RATE as usize];
+    let loud = |samples: &[f32]| samples.iter().filter(|s| s.abs() > 0.05).count();
+    assert!(loud(second(0)) < 100, "{}", loud(second(0)));
+    assert!(loud(second(1)) > 10_000, "{}", loud(second(1)));
+    assert!(loud(second(2)) < 100, "{}", loud(second(2)));
+}
+
+#[test]
+fn refuses_what_has_no_pictures() {
+    let directory = Directory::new("nopictures");
+    let path = directory.generate("tone.wav", &["-f", "lavfi", "-i", TONE]);
+    assert!(matches!(load_video(&path, RATE), Err(MediaError::NoVideo)));
+}
+
+/// A video node playing `path` from `start` to `end`, wired to a video output.
+fn project(path: &Path, start: f64, end: Option<f64>) -> Graph {
+    let video = NodeKind::Video {
+        path: path.to_str().unwrap().to_owned(),
+        start,
+        end,
+    };
+    let node = |id, kind| Node {
+        id,
+        kind,
+        pos: [0.0, 0.0],
+    };
+    let wire = |port| Connection {
+        from: Port { node: 0, port },
+        to: Port { node: 1, port },
+    };
+    Graph {
+        nodes: vec![node(0, video), node(1, NodeKind::VideoOutput)],
+        connections: vec![wire(0), wire(1)],
+    }
+}
+
+fn job(graph: &Graph) -> VideoJob {
+    let clips = load_video_sources(graph, RATE).unwrap();
+    VideoJob::new(graph, &clips, RATE).unwrap()
+}
+
+fn settings(format: VideoFormat) -> VideoSettings {
+    VideoSettings {
+        format,
+        quality: Quality::Medium,
+        copy: false,
+    }
+}
+
+fn copy_to(format: VideoFormat) -> VideoSettings {
+    VideoSettings {
+        copy: true,
+        ..settings(format)
+    }
+}
+
+/// What `ffprobe` says of one entry of the first video or audio stream.
+fn probe(path: &Path, stream: &str, entry: &str) -> String {
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-count_frames", "-select_streams", stream])
+        .args([
+            "-show_entries",
+            &format!("stream={entry}"),
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .expect("the ffprobe command is needed to run the tests");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .trim_end_matches(',')
+        .to_owned()
+}
+
+#[test]
+fn exports_exactly_the_selected_part() {
+    let directory = Directory::new("export");
+    // Key pictures only every five seconds: cutting on them would not do.
+    let source = directory.generate(
+        "colours.mp4",
+        &[
+            "-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE, "-g", "50",
+        ],
+    );
+    let graph = project(&source, 0.9, Some(2.2));
+    for (name, format, codecs) in [
+        ("cut.mp4", VideoFormat::Mp4, ("h264", "aac")),
+        ("cut.webm", VideoFormat::Webm, ("vp9", "opus")),
+    ] {
+        let path = directory.0.join(name);
+        let mut last = 0.0;
+        export_video(&mut job(&graph), settings(format), &path, &mut |done| {
+            assert!(done >= last);
+            last = done;
+            true
+        })
+        .unwrap();
+        assert_eq!(probe(&path, "v:0", "codec_name"), codecs.0);
+        assert_eq!(probe(&path, "a:0", "codec_name"), codecs.1);
+        assert_eq!(probe(&path, "v:0", "nb_read_frames"), "13", "{name}");
+        assert_eq!(
+            colours_at(&path, &[0.0, 0.15, 1.05, 1.15]),
+            "rbbg",
+            "{name}"
+        );
+        let clip = load_video(&path, RATE).unwrap();
+        let seconds = clip.video.unwrap().duration;
+        assert!((seconds - 1.3).abs() < 0.08, "{name}: {seconds} s");
+        assert!(clip.audio.channels[0].iter().any(|&s| s.abs() > 0.05));
+    }
+}
+
+#[test]
+fn exported_sound_stays_in_step() {
+    let directory = Directory::new("exportsync");
+    // Silent, except for the second second.
+    let source = directory.generate(
+        "late.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            COLOURS,
+            "-itsoffset",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let path = directory.0.join("out.mp4");
+    let graph = project(&source, 0.5, None);
+    export_video(
+        &mut job(&graph),
+        settings(VideoFormat::Mp4),
+        &path,
+        &mut |_| true,
+    )
+    .unwrap();
+    let clip = load_video(&path, RATE).unwrap();
+    let first_loud = clip.audio.channels[0]
+        .iter()
+        .position(|s| s.abs() > 0.05)
+        .unwrap();
+    let seconds = first_loud as f64 / f64::from(RATE);
+    assert!((seconds - 0.5).abs() < 0.05, "{seconds} s");
+}
+
+#[test]
+fn exports_turned_videos_upright() {
+    let directory = Directory::new("exportturned");
+    let halves = "color=red:s=64x32:d=1[a];color=blue:s=64x32:d=1[b];[a][b]hstack";
+    let flat = directory.generate("flat.mp4", &["-f", "lavfi", "-i", halves]);
+    let turned = directory.generate(
+        "turned.mp4",
+        &[
+            "-display_rotation",
+            "90",
+            "-i",
+            flat.to_str().unwrap(),
+            "-c",
+            "copy",
+        ],
+    );
+    let path = directory.0.join("out.mp4");
+    let graph = project(&turned, 0.0, None);
+    export_video(
+        &mut job(&graph),
+        settings(VideoFormat::Mp4),
+        &path,
+        &mut |_| true,
+    )
+    .unwrap();
+    let mut reader = Reader::open(&path).unwrap();
+    let info = reader.info();
+    assert_eq!((info.width, info.height, info.quarter_turns), (32, 128, 0));
+    let picture = reader.picture(0.0, 320, 240).unwrap();
+    assert_eq!(colour(&picture, 8, 8), 'b');
+    assert_eq!(colour(&picture, 8, picture.height - 8), 'r');
+}
+
+#[test]
+fn a_cancelled_or_refused_export_loses_nothing() {
+    let directory = Directory::new("exportcancel");
+    let source = directory.generate("colours.mp4", &["-f", "lavfi", "-i", COLOURS]);
+    let graph = project(&source, 0.0, None);
+    let size = fs::metadata(&source).unwrap().len();
+    let mp4 = settings(VideoFormat::Mp4);
+    let onto_itself = export_video(&mut job(&graph), mp4, &source, &mut |_| true);
+    assert!(matches!(onto_itself, Err(MediaError::SameFile)));
+    assert_eq!(fs::metadata(&source).unwrap().len(), size);
+
+    let path = directory.0.join("out.mp4");
+    let cancelled = export_video(&mut job(&graph), mp4, &path, &mut |done| done < 0.3);
+    assert!(matches!(cancelled, Err(MediaError::Cancelled)));
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+
+    let nothing = Graph::default();
+    assert!(matches!(
+        VideoJob::new(&nothing, &Default::default(), RATE),
+        Err(MediaError::NoVideoOutput)
+    ));
+}
+
+#[test]
+fn copies_pictures_from_the_key_picture_before_the_start() {
+    let directory = Directory::new("copy");
+    // A key picture each second, and pictures out of decoding order.
+    let source = ["-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE];
+    for (name, codec, formats) in [
+        ("h264.mp4", "libx264", &["mp4", "mkv"][..]),
+        ("h264.mkv", "libx264", &["mkv"][..]),
+        ("hevc.mp4", "libx265", &["mp4", "mkv"][..]),
+        ("vp9.webm", "libvpx-vp9", &["webm", "mkv"][..]),
+        ("mpeg4.mov", "mpeg4", &["mov", "mkv"][..]),
+    ] {
+        let mut arguments = source.to_vec();
+        arguments.extend(["-c:v", codec, "-g", "10", "-keyint_min", "10"]);
+        let path = directory.generate(name, &arguments);
+        let graph = project(&path, 1.5, Some(2.5));
+        let mut job = job(&graph);
+        assert!((job.key_picture().unwrap() - 1.0).abs() < 0.01, "{name}");
+        let offered: Vec<_> = job.copy_formats().iter().map(|f| f.extension()).collect();
+        assert_eq!(offered, formats, "{name}");
+        for format in job.copy_formats() {
+            let out = directory.0.join(format!("{name}.{}", format.extension()));
+            export_video(&mut job, copy_to(format), &out, &mut |_| true)
+                .unwrap_or_else(|error| panic!("{name} to {format:?}: {error}"));
+            let what = format!("{name} to {format:?}");
+            assert_eq!(
+                probe(&out, "v:0", "codec_name"),
+                probe(&path, "v:0", "codec_name"),
+                "{what}"
+            );
+            // From 1.0 to 2.5 seconds: blue, then green.
+            assert_eq!(probe(&out, "v:0", "nb_read_frames"), "15", "{what}");
+            assert_eq!(colours_at(&out, &[0.0, 0.9, 1.0, 1.4]), "bbgg", "{what}");
+            let clip = load_video(&out, RATE).unwrap();
+            let seconds = clip.video.unwrap().duration;
+            assert!((seconds - 1.5).abs() < 0.1, "{what}: {seconds} s");
+        }
+    }
+}
+
+#[test]
+fn a_copy_keeps_sound_in_step_and_the_rotation() {
+    let directory = Directory::new("copyturned");
+    let halves = "color=red:s=64x32:r=10:d=3[a];color=blue:s=64x32:r=10:d=3[b];[a][b]hstack";
+    let flat = directory.generate(
+        "flat.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            halves,
+            // Sound in the second second only.
+            "-itsoffset",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-g",
+            "5",
+            "-keyint_min",
+            "5",
+        ],
+    );
+    let turned = directory.generate(
+        "turned.mp4",
+        &[
+            "-display_rotation",
+            "90",
+            "-i",
+            flat.to_str().unwrap(),
+            "-c",
+            "copy",
+        ],
+    );
+    let out = directory.0.join("out.mp4");
+    // Starts on the key picture at 0.5 seconds.
+    let graph = project(&turned, 0.7, None);
+    let mp4 = copy_to(VideoFormat::Mp4);
+    export_video(&mut job(&graph), mp4, &out, &mut |_| true).unwrap();
+    let mut reader = Reader::open(&out).unwrap();
+    assert_eq!(reader.info().quarter_turns, 3);
+    let picture = reader.picture(0.0, 320, 240).unwrap();
+    assert_eq!(colour(&picture, 8, 8), 'b');
+    let clip = load_video(&out, RATE).unwrap();
+    let first_loud = clip.audio.channels[0]
+        .iter()
+        .position(|s| s.abs() > 0.05)
+        .unwrap();
+    let seconds = first_loud as f64 / f64::from(RATE);
+    assert!((seconds - 0.5).abs() < 0.06, "{seconds} s");
+}

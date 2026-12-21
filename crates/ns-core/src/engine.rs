@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind,
+    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind, PortKind,
     effects::{self, Effect},
     synth::{self, Generator},
 };
@@ -29,7 +29,12 @@ type Block = [Vec<f32>; 2];
 
 /// Times and lengths are in frames.
 enum Operation {
-    Source(Option<Arc<AudioBuffer>>),
+    /// Plays `length` frames of a clip, from its frame `from`.
+    Source {
+        clip: Option<Arc<AudioBuffer>>,
+        from: u64,
+        length: u64,
+    },
     /// Multiplies each side by a level: gain and pan.
     Level {
         current: [f32; 2],
@@ -44,14 +49,9 @@ enum Operation {
         length: u64,
     },
     /// Silences what is outside of `0..length`.
-    Trim {
-        length: u64,
-    },
+    Trim { length: u64 },
     /// An effect with a memory, silent outside of `0..length`.
-    Effect {
-        effect: Effect,
-        length: u64,
-    },
+    Effect { effect: Effect, length: u64 },
     /// Adds the inputs together: mixer, output, and concatenation, whose
     /// inputs never overlap.
     Sum,
@@ -118,9 +118,22 @@ fn processing_order(roots: &[u32], feeds: &Feeds) -> Vec<u32> {
 }
 
 impl Plan {
-    /// Prepares the nodes that lead to an output. `clips` gives the decoded
-    /// audio of file nodes; a file node without one is silent and empty.
+    /// Prepares what is heard: the video output if pictures are wired to one,
+    /// else the outputs. `clips` gives the decoded audio of file and video
+    /// nodes; such a node without one is silent and empty.
     pub fn new(
+        graph: &Graph,
+        clips: &HashMap<u32, Arc<AudioBuffer>>,
+        sample_rate: u32,
+    ) -> Result<Self, GraphError> {
+        match graph.video_output() {
+            Some((output, _)) => Self::compile(graph, clips, sample_rate, &[output]),
+            None => Self::audio(graph, clips, sample_rate),
+        }
+    }
+
+    /// Prepares what the outputs give, to export it as an audio file.
+    pub fn audio(
         graph: &Graph,
         clips: &HashMap<u32, Arc<AudioBuffer>>,
         sample_rate: u32,
@@ -169,6 +182,14 @@ impl Plan {
         let frames_in =
             |seconds: f64| (seconds.clamp(0.0, 1e6) * f64::from(sample_rate)).round() as u64;
 
+        // The part of its clip that a video plays.
+        let part = |node: u32, start: f64, end: Option<f64>| {
+            let frames = clips.get(&node).map_or(0, |c| c.frames() as u64);
+            let from = frames_in(start).min(frames);
+            let to = end.map_or(frames, |end| frames_in(end).min(frames));
+            (from, to.saturating_sub(from))
+        };
+
         let order = processing_order(roots, &feeds);
         let mut lengths: HashMap<u32, u64> = HashMap::new();
         for &node in &order {
@@ -179,6 +200,12 @@ impl Plan {
                 .map(|f| lengths[&f.1]);
             let length = match kinds[&node] {
                 NodeKind::File { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
+                // As long as its pictures, whatever its sound lasts.
+                NodeKind::VideoOutput => feeding(node)
+                    .iter()
+                    .find(|f| f.0 == 0)
+                    .map_or(0, |f| lengths[&f.1]),
                 NodeKind::Trim { head, tail } => inputs
                     .next()
                     .unwrap_or(0)
@@ -244,7 +271,16 @@ impl Plan {
                 return Err(GraphError::TooComplex);
             }
             let operation = match *kinds[&node] {
-                NodeKind::File { .. } => Operation::Source(clips.get(&node).cloned()),
+                NodeKind::File { .. } => Operation::Source {
+                    clip: clips.get(&node).cloned(),
+                    from: 0,
+                    length: lengths[&node],
+                },
+                NodeKind::Video { start, end, .. } => Operation::Source {
+                    clip: clips.get(&node).cloned(),
+                    from: part(node, start, end).0,
+                    length: lengths[&node],
+                },
                 NodeKind::Gain { db, depth } => {
                     let level = [10f32.powf(db / 20.0); 2];
                     Operation::Level {
@@ -278,7 +314,7 @@ impl Plan {
                     fade_out: frames_in(fade_out),
                     length: lengths[&node],
                 },
-                NodeKind::Trim { .. } => Operation::Trim {
+                NodeKind::Trim { .. } | NodeKind::VideoOutput => Operation::Trim {
                     length: lengths[&node],
                 },
                 NodeKind::Concat { .. }
@@ -310,6 +346,8 @@ impl Plan {
                 let index = indices[&(source, offset + shift)];
                 match kinds[&node].control(port) {
                     Some(slot) => controls[slot] = Some(index),
+                    // Pictures add no sound.
+                    None if kinds[&node].input_kind(port) == PortKind::Video => {}
                     None => inputs.push(index),
                 }
             }
@@ -372,7 +410,7 @@ impl Plan {
     pub fn sources(&self) -> impl Iterator<Item = u32> + '_ {
         self.steps
             .iter()
-            .filter(|step| matches!(step.operation, Operation::Source(_)))
+            .filter(|step| matches!(step.operation, Operation::Source { .. }))
             .map(|step| step.node)
     }
 
@@ -463,12 +501,16 @@ impl Plan {
                 .zip(&mut second[..length])
                 .zip(start..);
             match &mut step.operation {
-                Operation::Source(Some(clip)) => {
+                Operation::Source {
+                    clip: Some(clip),
+                    from,
+                    length,
+                } => {
                     for ((a, b), time) in frames {
-                        let Some(time) = usize::try_from(time).ok().filter(|&t| t < clip.frames())
-                        else {
+                        let Some(time) = u64::try_from(time).ok().filter(|t| t < length) else {
                             continue;
                         };
+                        let time = (*from + time) as usize;
                         // A mono clip feeds both sides.
                         *a = clip.channels[0][time];
                         *b = clip.channels[1.min(clip.channels.len() - 1)][time];
@@ -528,7 +570,7 @@ impl Plan {
                     }
                 }
                 // Effects are handled above.
-                Operation::Source(None)
+                Operation::Source { clip: None, .. }
                 | Operation::Sum
                 | Operation::Effect { .. }
                 | Operation::Generator(_) => {}
@@ -914,6 +956,65 @@ pub(crate) mod tests {
             Plan::new(&graph, &HashMap::new(), RATE).unwrap().frames(),
             0
         );
+    }
+
+    #[test]
+    fn a_video_plays_the_sound_between_its_cursors() {
+        let video = NodeKind::Video {
+            path: String::new(),
+            start: seconds(2),
+            end: Some(seconds(5)),
+        };
+        let mut graph = graph(&[video, NodeKind::Output], &[(0, 1, 0)]);
+        // The sound is the second output.
+        graph.connections[0].from.port = 1;
+        let ramp = (0..8).map(|i| i as f32).collect();
+        let clip = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![ramp],
+        };
+        let clips = HashMap::from([(0, Arc::new(clip))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn a_video_output_sets_the_length_and_is_what_is_heard() {
+        let video = NodeKind::Video {
+            path: String::new(),
+            start: 0.0,
+            end: Some(seconds(4)),
+        };
+        let mut graph = graph(
+            &[
+                video,
+                file(),
+                NodeKind::VideoOutput,
+                file(),
+                NodeKind::Output,
+            ],
+            &[(0, 2, 0), (1, 2, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([
+            (0, constant(1.0, 8)),
+            // Longer than the pictures, and shorter.
+            (1, constant(0.5, 9)),
+            (3, constant(0.25, 2)),
+        ]);
+        let heard = |graph: &Graph| whole(&mut Plan::new(graph, &clips, RATE).unwrap());
+        assert_eq!(heard(&graph), [0.5; 4]);
+        // The audio file keeps to the outputs.
+        let mut exported = Plan::audio(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut exported), [0.25; 2]);
+        // A shorter sound, then silence.
+        graph.connections[1].from.node = 3;
+        assert_eq!(heard(&graph), [0.25, 0.25, 0.0, 0.0]);
+        // No sound at all, the video is still as long.
+        graph.connections.remove(1);
+        assert_eq!(heard(&graph), [0.0; 4]);
+        // Without pictures, the outputs are heard.
+        graph.connections.remove(0);
+        assert_eq!(heard(&graph), [0.25; 2]);
     }
 
     #[test]

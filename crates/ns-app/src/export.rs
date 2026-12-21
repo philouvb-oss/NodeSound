@@ -11,8 +11,12 @@ use std::{
 
 use eframe::egui;
 use ns_core::{DEFAULT_SAMPLE_RATE, Plan};
-use ns_media::{Format, MediaError, Report, Settings};
+use ns_media::{
+    Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
+};
 use rust_i18n::t;
+
+use crate::format::duration;
 
 /// A running export.
 struct Job {
@@ -25,23 +29,25 @@ struct Job {
 }
 
 impl Job {
-    fn start(mut plan: Plan, settings: Settings, path: PathBuf, ctx: egui::Context) -> Self {
+    /// Runs `work`, which reports its progress to the function it is given
+    /// and stops when told to.
+    fn start(
+        path: PathBuf,
+        ctx: egui::Context,
+        work: impl FnOnce(&Path, &mut dyn FnMut(f32) -> bool) -> Result<Report, MediaError>
+        + Send
+        + 'static,
+    ) -> Self {
         let progress = Arc::new(AtomicU32::new(0));
         let cancel = Arc::new(AtomicBool::new(false));
         let thread = {
             let (path, progress, cancel) = (path.clone(), progress.clone(), cancel.clone());
             thread::spawn(move || {
-                let result = ns_media::export(
-                    &mut plan,
-                    DEFAULT_SAMPLE_RATE,
-                    settings,
-                    &path,
-                    &mut |done| {
-                        progress.store(done.to_bits(), Ordering::Relaxed);
-                        ctx.request_repaint();
-                        !cancel.load(Ordering::Relaxed)
-                    },
-                );
+                let result = work(&path, &mut |done| {
+                    progress.store(done.to_bits(), Ordering::Relaxed);
+                    ctx.request_repaint();
+                    !cancel.load(Ordering::Relaxed)
+                });
                 ctx.request_repaint();
                 result
             })
@@ -89,6 +95,9 @@ impl Drop for Job {
 
 enum Window {
     Settings(Plan),
+    /// The job, and where a copy of the pictures would start, once asked:
+    /// none inside if it cannot be found.
+    Video(VideoJob, Option<Option<f64>>),
     Running(Job),
     Message(String),
 }
@@ -98,6 +107,7 @@ pub struct Export {
     window: Option<Window>,
     /// Remembered from one export to the next.
     settings: Option<Settings>,
+    video_settings: Option<VideoSettings>,
 }
 
 impl Export {
@@ -108,6 +118,11 @@ impl Export {
     /// Opens the settings for the sound as it is now.
     pub fn open(&mut self, plan: Plan) {
         self.window = Some(Window::Settings(plan));
+    }
+
+    /// Opens the settings for the video as it is now.
+    pub fn open_video(&mut self, job: VideoJob) {
+        self.window = Some(Window::Video(job, None));
     }
 
     /// Shows a message instead, when there is nothing to export yet.
@@ -125,19 +140,62 @@ impl Export {
             Window::Settings(plan) => {
                 let response = egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings));
                 match response.inner {
-                    Some(true) => match choose_file(settings.format, project) {
-                        Some(Ok(path)) => Some(Window::Running(Job::start(
-                            plan,
-                            *settings,
-                            path,
-                            ctx.clone(),
-                        ))),
-                        Some(Err(message)) => Some(Window::Message(message)),
-                        None => Some(Window::Settings(plan)),
-                    },
+                    Some(true) => {
+                        let settings = *settings;
+                        match choose_file(Target::Audio(settings.format), project) {
+                            Some(Ok(path)) => {
+                                let mut plan = plan;
+                                Some(Window::Running(Job::start(
+                                    path,
+                                    ctx.clone(),
+                                    move |path, progress| {
+                                        let rate = DEFAULT_SAMPLE_RATE;
+                                        ns_media::export(&mut plan, rate, settings, path, progress)
+                                    },
+                                )))
+                            }
+                            Some(Err(message)) => Some(Window::Message(message)),
+                            None => Some(Window::Settings(plan)),
+                        }
+                    }
                     Some(false) => None,
                     None if response.should_close() => None,
                     None => Some(Window::Settings(plan)),
+                }
+            }
+            Window::Video(mut job, mut key) => {
+                let settings = self.video_settings.get_or_insert(VideoSettings {
+                    format: VideoFormat::Mp4,
+                    quality: Quality::default(),
+                    copy: false,
+                });
+                if settings.copy {
+                    key.get_or_insert_with(|| job.key_picture().ok());
+                }
+                let copy_formats = job.copy_formats();
+                // What was chosen for another video may not do for this one.
+                keep_format_possible(settings, &copy_formats);
+                let response = egui::Modal::new(id).show(ctx, |ui| {
+                    video_form(ui, settings, &copy_formats, key.flatten())
+                });
+                match response.inner {
+                    Some(true) => {
+                        let settings = *settings;
+                        match choose_file(Target::Video(settings.format), project) {
+                            Some(Ok(path)) => Some(Window::Running(Job::start(
+                                path,
+                                ctx.clone(),
+                                move |path, progress| {
+                                    ns_media::export_video(&mut job, settings, path, progress)
+                                },
+                            ))),
+                            Some(Err(message)) => Some(Window::Message(message)),
+                            None => Some(Window::Video(job, key)),
+                        }
+                    }
+                    Some(false) => None,
+                    None if response.should_close() => None,
+                    None => Some(Window::Video(job, key)),
                 }
             }
             Window::Running(mut job) => {
@@ -224,6 +282,70 @@ fn settings_form(ui: &mut egui::Ui, settings: &mut Settings) -> Option<bool> {
             ui.end_row();
         });
     adjust(settings);
+    buttons(ui)
+}
+
+/// Returns true to export, false to cancel.
+fn video_form(
+    ui: &mut egui::Ui,
+    settings: &mut VideoSettings,
+    copy_formats: &[VideoFormat],
+    key_picture: Option<f64>,
+) -> Option<bool> {
+    ui.heading(t!("export.video_title"));
+    egui::Grid::new("video_export_settings")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label(t!("export.format"));
+            ui.horizontal(|ui| {
+                let formats = if settings.copy {
+                    copy_formats
+                } else {
+                    &VideoFormat::ENCODED
+                };
+                for &format in formats {
+                    ui.radio_value(&mut settings.format, format, format.extension());
+                }
+            });
+            ui.end_row();
+
+            if !settings.copy {
+                ui.label(t!("export.quality"));
+                ui.horizontal(|ui| {
+                    for (quality, label) in [
+                        (Quality::High, "export.high"),
+                        (Quality::Medium, "export.medium"),
+                        (Quality::Low, "export.low"),
+                    ] {
+                        ui.radio_value(&mut settings.quality, quality, t!(label));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+    ui.checkbox(&mut settings.copy, t!("export.copy"));
+    if settings.copy
+        && let Some(time) = key_picture
+    {
+        ui.label(t!("export.copy_start", time = duration(time)));
+    }
+    keep_format_possible(settings, copy_formats);
+    buttons(ui)
+}
+
+/// Keeps the container valid for the way pictures are written.
+fn keep_format_possible(settings: &mut VideoSettings, copy_formats: &[VideoFormat]) {
+    let formats = if settings.copy {
+        copy_formats
+    } else {
+        &VideoFormat::ENCODED
+    };
+    if !formats.contains(&settings.format) {
+        settings.format = formats.first().copied().unwrap_or(VideoFormat::Mp4);
+    }
+}
+
+fn buttons(ui: &mut egui::Ui) -> Option<bool> {
     let mut chosen = None;
     ui.horizontal(|ui| {
         if ui.button(t!("export.start")).clicked() {
@@ -254,8 +376,32 @@ fn kilohertz(rate: u32) -> String {
     format!("{} kHz", f64::from(rate) / 1000.0)
 }
 
-fn choose_file(format: Format, project: Option<&Path>) -> Option<Result<PathBuf, String>> {
-    let extension = format.extension();
+/// The kind of file to write.
+#[derive(Clone, Copy)]
+enum Target {
+    Audio(Format),
+    Video(VideoFormat),
+}
+
+impl Target {
+    fn extension(self) -> &'static str {
+        match self {
+            Self::Audio(format) => format.extension(),
+            Self::Video(format) => format.extension(),
+        }
+    }
+
+    /// Whether the name of `path` already says it is of this kind.
+    fn names(self, path: &Path) -> bool {
+        match self {
+            Self::Audio(format) => Format::from_path(path).is_ok_and(|found| found == format),
+            Self::Video(format) => VideoFormat::from_path(path) == Some(format),
+        }
+    }
+}
+
+fn choose_file(target: Target, project: Option<&Path>) -> Option<Result<PathBuf, String>> {
+    let extension = target.extension();
     let stem = project
         .and_then(Path::file_stem)
         .map_or_else(|| "nodesound".into(), |s| s.to_string_lossy().into_owned());
@@ -266,7 +412,7 @@ fn choose_file(format: Format, project: Option<&Path>) -> Option<Result<PathBuf,
         dialog = dialog.set_directory(directory);
     }
     let chosen = dialog.save_file()?;
-    let path = with_extension(chosen.clone(), format);
+    let path = with_extension(chosen.clone(), target);
     // The dialog only asked about replacing the name that was typed.
     Some(if path != chosen && path.exists() {
         Err(t!("export.exists", path = path.display()).into_owned())
@@ -276,13 +422,13 @@ fn choose_file(format: Format, project: Option<&Path>) -> Option<Result<PathBuf,
 }
 
 /// Appends the extension of the format when the name does not have it.
-fn with_extension(path: PathBuf, format: Format) -> PathBuf {
-    if Format::from_path(&path).is_ok_and(|found| found == format) {
+fn with_extension(path: PathBuf, target: Target) -> PathBuf {
+    if target.names(&path) {
         return path;
     }
     let mut name = path.into_os_string();
     name.push(".");
-    name.push(format.extension());
+    name.push(target.extension());
     name.into()
 }
 
@@ -292,10 +438,27 @@ mod tests {
 
     #[test]
     fn completes_file_names() {
-        let complete = |name: &str| with_extension(name.into(), Format::Flac);
+        let complete = |name: &str| with_extension(name.into(), Target::Audio(Format::Flac));
         assert_eq!(complete("song"), PathBuf::from("song.flac"));
         assert_eq!(complete("take.2"), PathBuf::from("take.2.flac"));
         assert_eq!(complete("Song.FLAC"), PathBuf::from("Song.FLAC"));
+        let video = with_extension("clip.mov".into(), Target::Video(VideoFormat::Mp4));
+        assert_eq!(video, PathBuf::from("clip.mov.mp4"));
+    }
+
+    #[test]
+    fn copying_offers_the_formats_of_the_source() {
+        let mut settings = VideoSettings {
+            format: VideoFormat::Mp4,
+            quality: Quality::High,
+            copy: true,
+        };
+        keep_format_possible(&mut settings, &[VideoFormat::Webm, VideoFormat::Mkv]);
+        assert_eq!(settings.format, VideoFormat::Webm);
+        settings.format = VideoFormat::Mkv;
+        settings.copy = false;
+        keep_format_possible(&mut settings, &[VideoFormat::Webm, VideoFormat::Mkv]);
+        assert_eq!(settings.format, VideoFormat::Mp4);
     }
 
     #[test]

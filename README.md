@@ -1,6 +1,7 @@
 # NodeSound
 
 A node-based audio editor for Linux, written in Rust with [egui](https://github.com/emilk/egui).
+The interface is available in English, French and Dutch.
 
 Early development: see [ROADMAP.md](ROADMAP.md).
 
@@ -22,7 +23,7 @@ The FFmpeg (6.1 or later) and ALSA development libraries are needed. On Debian o
 
 ```sh
 sudo apt install clang libclang-dev pkg-config ffmpeg libasound2-dev \
-  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 ```
 
 ```sh
@@ -40,6 +41,7 @@ What reaches an output node is heard: the space bar plays and pauses.
 | Node | What it does |
 |---|---|
 | Audio file | Any audio file, or the sound of a video |
+| Video | A video file: choose where it starts and ends, and use its sound |
 | Gain | Changes the level |
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
@@ -56,7 +58,8 @@ What reaches an output node is heard: the space bar plays and pauses.
 | LFO | A slow wave that drives a setting |
 | Envelope | Attack, decay, sustain and release, to drive a setting |
 | Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
-| Output | What is heard and exported |
+| Output | What is heard and exported as audio |
+| Video output | A video and its mixed sound: heard instead of the outputs, and as long as the pictures |
 
 Green wires carry sound, orange wires carry controls. An LFO or an envelope
 drives the volume of a gain or an oscillator, the pitch of an oscillator, the
@@ -75,6 +78,21 @@ or AIFF. A project can also be rendered without the editor:
 ```sh
 nodesound render project.nsound -o song.flac
 nodesound render --help
+```
+
+## Video export
+
+*File > Export video…* (Ctrl+Shift+E) writes what the video output gives: MP4
+(H.264 and AAC) or WebM (VP9 and Opus). The pictures are re-encoded, so the cuts
+fall exactly where chosen.
+
+*Copy the pictures without re-encoding* (`--copy`) is fast and loses nothing, in
+the container of the source or in MKV. The video then starts on the key picture
+before the chosen start, sometimes several seconds earlier, and may end a few
+pictures late.
+
+```sh
+nodesound render project.nsound -o clip.mp4 --quality medium
 ```
 
 ## Tests

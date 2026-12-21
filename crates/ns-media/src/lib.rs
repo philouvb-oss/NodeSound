@@ -1,10 +1,14 @@
 //! Audio decoding and encoding through FFmpeg.
 
 mod export;
+mod video;
+mod video_export;
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 pub use export::{Format, Report, Settings, export};
+pub use video::{Picture, Reader, VideoInfo};
+pub use video_export::{Quality, VideoFormat, VideoJob, VideoSettings, export_video};
 
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, codec, format,
@@ -25,6 +29,8 @@ pub struct Clip {
     /// Shared with the playback engine.
     pub audio: Arc<AudioBuffer>,
     pub source: SourceInfo,
+    /// Set when loaded as a video.
+    pub video: Option<VideoInfo>,
 }
 
 /// What the file contained, before conversion.
@@ -43,6 +49,14 @@ pub enum MediaError {
     Path,
     #[error("no audio track")]
     NoAudio,
+    #[error("no video track")]
+    NoVideo,
+    #[error("nothing is wired to the picture input of a video output")]
+    NoVideoOutput,
+    #[error("the file to write is the video being read")]
+    SameFile,
+    #[error("the video carries no timestamps and cannot be copied")]
+    NoTimestamps,
     #[error("no audio could be decoded")]
     Empty,
     #[error("too long to be held in memory")]
@@ -69,33 +83,61 @@ pub struct SourceError {
     pub error: MediaError,
 }
 
-/// Decodes the files of a graph that can be heard, by node id.
+/// Which of a graph's two sounds is wanted.
+type Compile =
+    fn(&Graph, &HashMap<u32, Arc<AudioBuffer>>, u32) -> Result<Plan, ns_core::GraphError>;
+
+/// Decodes the files needed to export the audio of a graph, by node id.
 pub fn load_sources(
     graph: &Graph,
     sample_rate: u32,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
-    let heard: Vec<u32> = match Plan::new(graph, &HashMap::new(), sample_rate) {
+    load_heard(graph, sample_rate, Plan::audio)
+}
+
+/// Decodes the files needed to export the video of a graph, by node id.
+pub fn load_video_sources(
+    graph: &Graph,
+    sample_rate: u32,
+) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+    load_heard(graph, sample_rate, Plan::new)
+}
+
+fn load_heard(
+    graph: &Graph,
+    sample_rate: u32,
+    compile: Compile,
+) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+    let heard: Vec<u32> = match compile(graph, &HashMap::new(), sample_rate) {
         Ok(plan) => plan.sources().collect(),
         // An invalid graph has nothing to load; building the plan reports it.
         Err(_) => Vec::new(),
     };
     let mut clips = HashMap::new();
-    let mut loaded: HashMap<&str, Arc<AudioBuffer>> = HashMap::new();
+    let mut loaded: HashMap<(&str, bool), Arc<AudioBuffer>> = HashMap::new();
     for node in &graph.nodes {
-        let NodeKind::File { path } = &node.kind else {
-            continue;
+        let (path, video) = match &node.kind {
+            NodeKind::File { path } => (path, false),
+            NodeKind::Video { path, .. } => (path, true),
+            _ => continue,
         };
         if path.is_empty() || !heard.contains(&node.id) {
             continue;
         }
-        let audio = match loaded.get(path.as_str()) {
+        let audio = match loaded.get(&(path.as_str(), video)) {
             Some(audio) => audio.clone(),
             None => {
-                let clip = load(Path::new(path), sample_rate).map_err(|error| SourceError {
+                let file = Path::new(path);
+                let clip = if video {
+                    load_video(file, sample_rate)
+                } else {
+                    load(file, sample_rate)
+                };
+                let clip = clip.map_err(|error| SourceError {
                     path: path.clone(),
                     error,
                 })?;
-                loaded.insert(path, clip.audio.clone());
+                loaded.insert((path, video), clip.audio.clone());
                 clip.audio
             }
         };
@@ -104,10 +146,8 @@ pub fn load_sources(
     Ok(clips)
 }
 
-/// Decodes the main audio track of any file FFmpeg can read, including videos.
-///
-/// The result is mono for a mono source and stereo otherwise, at `sample_rate`.
-pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
+/// Opens a local file.
+fn open(path: &Path) -> Result<format::context::Input, MediaError> {
     ffmpeg::init()?;
     ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
 
@@ -116,8 +156,30 @@ pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     let url = format!("file:{}", path.to_str().ok_or(MediaError::Path)?);
     let mut options = Dictionary::new();
     options.set("protocol_whitelist", "file");
-    let mut input = format::input_with_dictionary(&url, options)?;
+    Ok(format::input_with_dictionary(&url, options)?)
+}
 
+/// The sound of a video, as long as its pictures, and what it contains.
+pub fn load_video(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
+    video::load(path, sample_rate)
+}
+
+/// Decodes the main audio track of any file FFmpeg can read, including videos.
+///
+/// The result is mono for a mono source and stereo otherwise, at `sample_rate`.
+pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
+    let (audio, source) = decode_audio(&mut open(path)?, sample_rate)?;
+    Ok(Clip {
+        audio: Arc::new(audio),
+        source,
+        video: None,
+    })
+}
+
+fn decode_audio(
+    input: &mut format::context::Input,
+    sample_rate: u32,
+) -> Result<(AudioBuffer, SourceInfo), MediaError> {
     let stream = input
         .streams()
         .best(media::Type::Audio)
@@ -159,10 +221,7 @@ pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     if audio.frames() == 0 {
         return Err(MediaError::Empty);
     }
-    Ok(Clip {
-        audio: Arc::new(audio),
-        source,
-    })
+    Ok((audio, source))
 }
 
 /// The format of the frames a resampler was built for.
