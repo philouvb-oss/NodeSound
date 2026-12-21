@@ -8,8 +8,9 @@ use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use rust_i18n::t;
 
 use crate::{
-    convert::{from_graph, to_graph},
+    convert::{from_graph, restore, to_graph},
     export::Export,
+    history::History,
     library::{Library, State},
     playback::{Clips, Playback},
     viewer::{Viewer, add_node_menu},
@@ -23,6 +24,10 @@ const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+const REDO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+const REDO_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
 
 /// What the user asked to do with the current project.
 #[derive(Clone, Copy)]
@@ -32,8 +37,10 @@ enum Action {
     Quit,
 }
 
+#[derive(Default)]
 pub struct App {
     snarl: Snarl<NodeKind>,
+    history: History,
     library: Library,
     playback: Playback,
     export: Export,
@@ -60,19 +67,7 @@ impl App {
         } else {
             "en"
         });
-        let mut app = Self {
-            snarl: Snarl::new(),
-            library: Library::default(),
-            playback: Playback::default(),
-            export: Export::default(),
-            views: Views::default(),
-            path: None,
-            saved: Graph::default(),
-            pending: None,
-            error: None,
-            quitting: false,
-            nodes_added: 0,
-        };
+        let mut app = Self::default();
         if let Some(path) = project {
             app.open(path);
         }
@@ -96,6 +91,7 @@ impl App {
         match action {
             Action::New => {
                 self.snarl = Snarl::new();
+                self.history.reset(Graph::default());
                 self.library.clear();
                 self.views.clear();
                 self.playback.stop();
@@ -123,9 +119,32 @@ impl App {
                 self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
+                self.history.reset(self.saved.clone());
                 self.path = Some(path);
             }
             Err(error) => self.report("error.open", &path, &error),
+        }
+    }
+
+    /// Adds what changed to the history, once the change is over: a whole
+    /// drag or typed value is one step.
+    fn record(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|input| input.pointer.any_down()) && !ctx.text_edit_focused() {
+            self.history.record(to_graph(&self.snarl));
+        }
+    }
+
+    fn undo(&mut self) {
+        self.history.record(to_graph(&self.snarl));
+        if let Some(graph) = self.history.undo() {
+            self.snarl = restore(graph);
+        }
+    }
+
+    fn redo(&mut self) {
+        self.history.record(to_graph(&self.snarl));
+        if let Some(graph) = self.history.redo() {
+            self.snarl = restore(graph);
         }
     }
 
@@ -168,6 +187,19 @@ impl App {
         if ctx.input_mut(|input| input.consume_shortcut(&EXPORT)) {
             self.start_export(ctx);
         }
+        // A text field being edited has its own undo. Nothing is undone in
+        // the middle of a drag.
+        if !ctx.text_edit_focused() && !ctx.input(|input| input.pointer.any_down()) {
+            // Redo first: the undo shortcut also matches with Shift held.
+            if ctx.input_mut(|input| {
+                input.consume_shortcut(&REDO) || input.consume_shortcut(&REDO_TOO)
+            }) {
+                self.redo();
+            }
+            if ctx.input_mut(|input| input.consume_shortcut(&UNDO)) {
+                self.undo();
+            }
+        }
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -198,6 +230,19 @@ impl App {
                 ui.separator();
                 if ui.button(t!("menu.quit")).clicked() {
                     self.request(Action::Quit, &ctx);
+                }
+            });
+            ui.menu_button(t!("menu.edit"), |ui| {
+                let item = |ui: &mut egui::Ui, key: &str, enabled, shortcut| {
+                    let text = ui.ctx().format_shortcut(shortcut);
+                    let button = egui::Button::new(t!(key)).shortcut_text(text);
+                    ui.add_enabled(enabled, button).clicked()
+                };
+                if item(ui, "menu.undo", self.history.can_undo(), &UNDO) {
+                    self.undo();
+                }
+                if item(ui, "menu.redo", self.history.can_redo(), &REDO) {
+                    self.redo();
                 }
             });
             ui.menu_button(t!("menu.add"), |ui| {
@@ -379,6 +424,7 @@ impl eframe::App for App {
                 self.playback.seek(position);
             }
         });
+        self.record(&ctx);
         self.release_unused_files();
         self.update_sound(&ctx);
         self.dialogs(&ctx);
@@ -388,5 +434,56 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One frame in which `key` is pressed, or nothing happens.
+    fn frame(app: &mut App, ctx: &egui::Context, key: Option<(Key, Modifiers)>) {
+        let mut input = egui::RawInput::default();
+        if let Some((key, modifiers)) = key {
+            input.events.push(egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+        }
+        let mut output = ctx.run_ui(input, |ui| {
+            app.shortcuts(ui.ctx());
+            app.record(ui.ctx());
+        });
+        // Nothing is painted.
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn shortcuts_undo_and_redo() {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        for nodes in 1..=2 {
+            app.snarl.insert_node(pos2(0.0, 0.0), NodeKind::Meter);
+            frame(&mut app, &ctx, None);
+            assert_eq!(app.snarl.nodes().count(), nodes);
+        }
+        let shifted = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+        for (key, modifiers, nodes) in [
+            (Key::Z, Modifiers::COMMAND, 1),
+            (Key::Z, Modifiers::COMMAND, 0),
+            (Key::Z, shifted, 1),
+            (Key::Y, Modifiers::COMMAND, 2),
+            (Key::Z, Modifiers::COMMAND, 1),
+        ] {
+            frame(&mut app, &ctx, Some((key, modifiers)));
+            assert_eq!(app.snarl.nodes().count(), nodes, "{key:?}");
+        }
+        assert!(app.modified());
+        frame(&mut app, &ctx, Some((Key::Z, Modifiers::COMMAND)));
+        // Back to the saved state.
+        assert!(!app.modified());
     }
 }

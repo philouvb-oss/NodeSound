@@ -62,6 +62,11 @@ Green wires carry sound, orange wires carry controls. An LFO or an envelope
 drives the volume of a gain or an oscillator, the pitch of an oscillator, the
 frequency of a filter or the panning.
 
+## Undo
+
+*Edit > Undo* (Ctrl+Z) and *Redo* (Ctrl+Shift+Z or Ctrl+Y) go back and forth
+through the changes to the graph. A whole drag counts as one change.
+
 ## Export
 
 *File > Export…* (Ctrl+E) writes WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (`.m4a`)

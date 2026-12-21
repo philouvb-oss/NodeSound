@@ -10,4 +10,4 @@
 - [x] 7. Visualisation: waveform, spectrum, spectrogram, meters
 - [x] 8. Effects: filters, equalizer, compressor, delay, reverb
 - [x] 9. Synthesis: oscillators, noise, envelope, LFO, modulation
-- [ ] 10. Undo and redo (v0.2.0)
+- [x] 10. Undo and redo (v0.2.0)

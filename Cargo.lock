@@ -2454,7 +2454,7 @@ dependencies = [
 
 [[package]]
 name = "ns-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "eframe",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "ns-audio"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "cpal",
  "ns-core",
@@ -2478,7 +2478,7 @@ dependencies = [
 
 [[package]]
 name = "ns-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "realfft",
  "serde",
@@ -2488,7 +2488,7 @@ dependencies = [
 
 [[package]]
 name = "ns-media"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ffmpeg-next",
  "ns-core",
