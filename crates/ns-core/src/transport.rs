@@ -35,7 +35,7 @@ impl Transport {
     /// Installs a new plan and hands back the old one, so that it can be freed
     /// outside of the audio thread.
     pub fn set_plan(&mut self, mut plan: Box<Plan>) -> Option<Box<Plan>> {
-        if let Some(previous) = &self.plan {
+        if let Some(previous) = &mut self.plan {
             plan.take_over(previous);
         }
         self.plan.replace(plan)

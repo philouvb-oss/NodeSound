@@ -1,0 +1,577 @@
+//! Processors that remember what they heard: filters, equalizer, compressor,
+//! delay and reverberation.
+
+use std::f32::consts::{FRAC_1_SQRT_2, TAU};
+
+use crate::{FilterMode, NodeKind};
+
+/// Longest delay between two echoes, in seconds.
+pub const MAX_DELAY: f32 = 5.0;
+/// Longest decay of the reverberation, in seconds.
+pub const MAX_DECAY: f32 = 10.0;
+pub const MAX_FEEDBACK: f32 = 0.95;
+/// Longest tail kept after the end of a sound, in seconds.
+const MAX_TAIL: f32 = 20.0;
+
+/// Removes values too small to hear, which are very slow to compute with.
+fn flush(value: f32) -> f32 {
+    if value.abs() < 1e-20 { 0.0 } else { value }
+}
+
+fn from_decibels(decibels: f32) -> f32 {
+    10f32.powf(decibels / 20.0)
+}
+
+/// Second order filter, after the Audio EQ Cookbook by Robert Bristow-Johnson.
+#[derive(Clone)]
+pub struct Biquad {
+    /// `b0, b1, b2, a1, a2`, with `a0` already divided out.
+    coefficients: [f32; 5],
+    /// Memory of each channel.
+    state: [[f32; 2]; 2],
+}
+
+/// Shape of one band.
+#[derive(Clone, Copy)]
+enum Band {
+    Filter(FilterMode),
+    Peak(f32),
+    LowShelf(f32),
+    HighShelf(f32),
+}
+
+impl Biquad {
+    fn new(band: Band, hertz: f32, q: f32, sample_rate: u32) -> Self {
+        let rate = sample_rate as f32;
+        let angle = TAU * hertz.clamp(10.0, rate * 0.45) / rate;
+        let (sin, cos) = angle.sin_cos();
+        let alpha = sin / (2.0 * q.clamp(0.1, 20.0));
+        let [b0, b1, b2, a0, a1, a2] = match band {
+            Band::Filter(mode) => {
+                let [b0, b1, b2] = match mode {
+                    FilterMode::LowPass => [(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0],
+                    FilterMode::HighPass => [(1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0],
+                    FilterMode::BandPass => [alpha, 0.0, -alpha],
+                    FilterMode::Notch => [1.0, -2.0 * cos, 1.0],
+                };
+                [b0, b1, b2, 1.0 + alpha, -2.0 * cos, 1.0 - alpha]
+            }
+            Band::Peak(db) => {
+                let a = 10f32.powf(db / 40.0);
+                [
+                    1.0 + alpha * a,
+                    -2.0 * cos,
+                    1.0 - alpha * a,
+                    1.0 + alpha / a,
+                    -2.0 * cos,
+                    1.0 - alpha / a,
+                ]
+            }
+            Band::LowShelf(db) | Band::HighShelf(db) => {
+                let a = 10f32.powf(db / 40.0);
+                let root = 2.0 * a.sqrt() * alpha;
+                // The high shelf mirrors the low one.
+                let sign = if matches!(band, Band::LowShelf(_)) {
+                    1.0
+                } else {
+                    -1.0
+                };
+                let (plus, minus) = (a + 1.0, sign * (a - 1.0));
+                [
+                    a * (plus - minus * cos + root),
+                    sign * 2.0 * a * (sign * (a - 1.0) - plus * cos),
+                    a * (plus - minus * cos - root),
+                    plus + minus * cos + root,
+                    sign * -2.0 * (sign * (a - 1.0) + plus * cos),
+                    plus + minus * cos - root,
+                ]
+            }
+        };
+        Self {
+            coefficients: [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0],
+            state: [[0.0; 2]; 2],
+        }
+    }
+
+    fn process(&mut self, channel: usize, samples: &mut [f32]) {
+        let [b0, b1, b2, a1, a2] = self.coefficients;
+        let [mut first, mut second] = self.state[channel];
+        for sample in samples {
+            let input = *sample;
+            let output = b0 * input + first;
+            first = flush(b1 * input - a1 * output + second);
+            second = flush(b2 * input - a2 * output);
+            *sample = output;
+        }
+        self.state[channel] = [first, second];
+    }
+}
+
+pub struct Compressor {
+    threshold: f32,
+    /// Part of the excess, in dB, that is removed.
+    slope: f32,
+    attack: f32,
+    release: f32,
+    makeup: f32,
+    /// Level followed, linear.
+    envelope: f32,
+}
+
+impl Compressor {
+    /// Both channels are turned down together, to keep the stereo image.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (a, b) in left.iter_mut().zip(right) {
+            let level = a.abs().max(b.abs());
+            let speed = if level > self.envelope {
+                self.attack
+            } else {
+                self.release
+            };
+            self.envelope = flush(level + speed * (self.envelope - level));
+            let over = 20.0 * self.envelope.log10() - self.threshold;
+            let gain = if over > 0.0 {
+                from_decibels(-over * self.slope)
+            } else {
+                1.0
+            } * self.makeup;
+            *a *= gain;
+            *b *= gain;
+        }
+    }
+}
+
+/// A ring of past samples.
+struct Line {
+    samples: Vec<f32>,
+    /// Where the next sample goes.
+    cursor: usize,
+    /// How many samples later it comes out.
+    delay: usize,
+}
+
+impl Line {
+    fn new(capacity: usize, delay: usize) -> Self {
+        Self {
+            samples: vec![0.0; capacity.max(1)],
+            cursor: 0,
+            delay: delay.clamp(1, capacity.max(1)),
+        }
+    }
+
+    fn read(&self) -> f32 {
+        let length = self.samples.len();
+        self.samples[(self.cursor + length - self.delay) % length]
+    }
+
+    fn write(&mut self, value: f32) {
+        self.samples[self.cursor] = flush(value);
+        self.cursor = (self.cursor + 1) % self.samples.len();
+    }
+
+    fn reset(&mut self) {
+        self.samples.fill(0.0);
+    }
+
+    /// Continues with the memory of another line of the same size.
+    fn take_memory(&mut self, old: &mut Line) {
+        if self.samples.len() == old.samples.len() {
+            std::mem::swap(&mut self.samples, &mut old.samples);
+            self.cursor = old.cursor;
+        }
+    }
+}
+
+pub struct Delay {
+    lines: [Line; 2],
+    feedback: f32,
+    mix: f32,
+}
+
+impl Delay {
+    fn process(&mut self, channel: usize, samples: &mut [f32]) {
+        let line = &mut self.lines[channel];
+        for sample in samples {
+            let echo = line.read();
+            line.write(*sample + echo * self.feedback);
+            *sample = *sample * (1.0 - self.mix) + echo * self.mix;
+        }
+    }
+}
+
+/// Delay lengths of the Freeverb reverberation, at 44.1 kHz.
+const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+const ALL_PASSES: [usize; 4] = [556, 441, 341, 225];
+/// Added to the right side so that both sides differ.
+const SPREAD: usize = 23;
+
+struct Comb {
+    line: Line,
+    feedback: f32,
+    /// Low-pass in the loop: high frequencies die first.
+    damped: f32,
+}
+
+struct Channel {
+    combs: Vec<Comb>,
+    all_passes: Vec<Line>,
+}
+
+pub struct Reverb {
+    channels: [Channel; 2],
+    damping: f32,
+    mix: f32,
+}
+
+impl Reverb {
+    fn new(decay: f32, damping: f32, mix: f32, sample_rate: u32) -> Self {
+        let decay = decay.clamp(0.1, MAX_DECAY);
+        let scale = |length: usize| length * sample_rate as usize / 44_100;
+        let channel = |spread: usize| Channel {
+            combs: COMBS
+                .iter()
+                .map(|&length| {
+                    let length = scale(length + spread);
+                    // Down by 60 dB after `decay` seconds.
+                    let turns = decay * sample_rate as f32 / length as f32;
+                    Comb {
+                        line: Line::new(length, length),
+                        feedback: 10f32.powf(-3.0 / turns),
+                        damped: 0.0,
+                    }
+                })
+                .collect(),
+            all_passes: ALL_PASSES
+                .iter()
+                .map(|&length| Line::new(scale(length + spread), scale(length + spread)))
+                .collect(),
+        };
+        Self {
+            channels: [channel(0), channel(SPREAD)],
+            damping: damping.clamp(0.0, 1.0) * 0.7,
+            mix: mix.clamp(0.0, 1.0),
+        }
+    }
+
+    fn process(&mut self, channel: usize, samples: &mut [f32]) {
+        let channel = &mut self.channels[channel];
+        for sample in samples {
+            let input = *sample * 0.03;
+            let mut wet = 0.0;
+            for comb in &mut channel.combs {
+                let out = comb.line.read();
+                comb.damped = flush(out + (comb.damped - out) * self.damping);
+                comb.line.write(input + comb.damped * comb.feedback);
+                wet += out;
+            }
+            for line in &mut channel.all_passes {
+                let held = line.read();
+                line.write(wet + held * 0.5);
+                wet = held - wet;
+            }
+            *sample = *sample * (1.0 - self.mix) + wet * self.mix;
+        }
+    }
+}
+
+pub enum Effect {
+    /// One or several bands in series: filter and equalizer.
+    Bands(Vec<Biquad>),
+    Compressor(Compressor),
+    Delay(Delay),
+    Reverb(Box<Reverb>),
+}
+
+impl Effect {
+    /// The processor of an effect node.
+    pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
+        let rate = sample_rate as f32;
+        Some(match *kind {
+            NodeKind::Filter { mode, frequency, q } => Self::Bands(vec![Biquad::new(
+                Band::Filter(mode),
+                frequency,
+                q,
+                sample_rate,
+            )]),
+            NodeKind::Equalizer {
+                low,
+                mid,
+                mid_frequency,
+                high,
+            } => {
+                let band = |band, hertz, q| Biquad::new(band, hertz, q, sample_rate);
+                let db = |db: f32| db.clamp(-24.0, 24.0);
+                Self::Bands(vec![
+                    band(Band::LowShelf(db(low)), 200.0, FRAC_1_SQRT_2),
+                    band(Band::Peak(db(mid)), mid_frequency, 1.0),
+                    band(Band::HighShelf(db(high)), 4_000.0, FRAC_1_SQRT_2),
+                ])
+            }
+            NodeKind::Compressor {
+                threshold,
+                ratio,
+                attack,
+                release,
+                makeup,
+            } => {
+                // How much of the old level remains after each sample.
+                let speed = |milliseconds: f32| {
+                    (-1.0 / (milliseconds.clamp(0.1, 5_000.0) * 0.001 * rate)).exp()
+                };
+                Self::Compressor(Compressor {
+                    threshold: threshold.clamp(-60.0, 0.0),
+                    slope: 1.0 - 1.0 / ratio.clamp(1.0, 100.0),
+                    attack: speed(attack),
+                    release: speed(release),
+                    makeup: from_decibels(makeup.clamp(0.0, 36.0)),
+                    envelope: 0.0,
+                })
+            }
+            NodeKind::Delay {
+                time,
+                feedback,
+                mix,
+            } => {
+                let capacity = (MAX_DELAY * rate) as usize;
+                let delay = (time.clamp(0.0, MAX_DELAY) * rate).round() as usize;
+                Self::Delay(Delay {
+                    lines: [Line::new(capacity, delay), Line::new(capacity, delay)],
+                    feedback: feedback.clamp(0.0, MAX_FEEDBACK),
+                    mix: mix.clamp(0.0, 1.0),
+                })
+            }
+            NodeKind::Reverb {
+                decay,
+                damping,
+                mix,
+            } => Self::Reverb(Box::new(Reverb::new(decay, damping, mix, sample_rate))),
+            _ => return None,
+        })
+    }
+
+    /// Processes the next samples of both channels.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        match self {
+            Self::Bands(bands) => {
+                for band in bands {
+                    band.process(0, left);
+                    band.process(1, right);
+                }
+            }
+            Self::Compressor(compressor) => compressor.process(left, right),
+            Self::Delay(delay) => {
+                delay.process(0, left);
+                delay.process(1, right);
+            }
+            Self::Reverb(reverb) => {
+                reverb.process(0, left);
+                reverb.process(1, right);
+            }
+        }
+    }
+
+    /// Forgets everything heard, after a jump in time.
+    pub fn reset(&mut self) {
+        match self {
+            Self::Bands(bands) => bands.iter_mut().for_each(|b| b.state = [[0.0; 2]; 2]),
+            Self::Compressor(compressor) => compressor.envelope = 0.0,
+            Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
+            Self::Reverb(reverb) => {
+                for channel in &mut reverb.channels {
+                    for comb in &mut channel.combs {
+                        comb.line.reset();
+                        comb.damped = 0.0;
+                    }
+                    channel.all_passes.iter_mut().for_each(Line::reset);
+                }
+            }
+        }
+    }
+
+    /// Continues where `old`, the same node with other settings, was. Does not
+    /// allocate.
+    pub fn take_memory(&mut self, old: &mut Effect) {
+        match (self, old) {
+            (Self::Bands(new), Self::Bands(old)) if new.len() == old.len() => {
+                for (new, old) in new.iter_mut().zip(old) {
+                    new.state = old.state;
+                }
+            }
+            (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
+            (Self::Delay(new), Self::Delay(old)) => {
+                for (new, old) in new.lines.iter_mut().zip(&mut old.lines) {
+                    new.take_memory(old);
+                }
+            }
+            (Self::Reverb(new), Self::Reverb(old)) => {
+                for (new, old) in new.channels.iter_mut().zip(&mut old.channels) {
+                    for (new, old) in new.combs.iter_mut().zip(&mut old.combs) {
+                        new.line.take_memory(&mut old.line);
+                        new.damped = old.damped;
+                    }
+                    for (new, old) in new.all_passes.iter_mut().zip(&mut old.all_passes) {
+                        new.take_memory(old);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How long a node keeps sounding after its input ends, in seconds.
+pub fn tail(kind: &NodeKind) -> f32 {
+    match *kind {
+        NodeKind::Delay {
+            time,
+            feedback,
+            mix,
+        } => {
+            if mix <= 0.0 {
+                return 0.0;
+            }
+            let feedback = feedback.clamp(0.0, MAX_FEEDBACK);
+            // Echoes until they are 60 dB down.
+            let echoes = if feedback > 0.001 {
+                (0.001f32.ln() / feedback.ln()).ceil() + 1.0
+            } else {
+                1.0
+            };
+            (time.clamp(0.0, MAX_DELAY) * echoes).min(MAX_TAIL)
+        }
+        NodeKind::Reverb { decay, mix, .. } if mix > 0.0 => decay.clamp(0.1, MAX_DECAY),
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RATE: u32 = 48_000;
+
+    fn tone(hertz: f32, amplitude: f32) -> Vec<f32> {
+        (0..RATE)
+            .map(|i| amplitude * (TAU * hertz * i as f32 / RATE as f32).sin())
+            .collect()
+    }
+
+    fn run(kind: &NodeKind, input: &[f32]) -> Vec<f32> {
+        let mut effect = Effect::new(kind, RATE).unwrap();
+        let (mut left, mut right) = (input.to_vec(), input.to_vec());
+        for (left, right) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+            effect.process(left, right);
+        }
+        left
+    }
+
+    fn peak(samples: &[f32]) -> f32 {
+        samples.iter().fold(0.0, |peak, s| peak.max(s.abs()))
+    }
+
+    /// Level change in dB of a steady tone.
+    fn response(kind: &NodeKind, hertz: f32) -> f32 {
+        // RMS: at high frequencies, samples can miss the crests.
+        let rms = |samples: &[f32]| {
+            let half = &samples[RATE as usize / 2..];
+            (half.iter().map(|s| s * s).sum::<f32>() / half.len() as f32).sqrt()
+        };
+        let input = tone(hertz, 0.25);
+        20.0 * (rms(&run(kind, &input)) / rms(&input)).log10()
+    }
+
+    fn filter(mode: FilterMode) -> NodeKind {
+        NodeKind::Filter {
+            mode,
+            frequency: 1_000.0,
+            q: FRAC_1_SQRT_2,
+        }
+    }
+
+    #[test]
+    fn filters_cut_their_side() {
+        let low = filter(FilterMode::LowPass);
+        assert!(response(&low, 100.0).abs() < 0.1);
+        assert!((response(&low, 1_000.0) + 3.0).abs() < 0.1);
+        assert!(response(&low, 10_000.0) < -35.0);
+        let high = filter(FilterMode::HighPass);
+        assert!(response(&high, 100.0) < -35.0);
+        assert!(response(&high, 10_000.0).abs() < 0.1);
+        let band = filter(FilterMode::BandPass);
+        assert!(response(&band, 1_000.0).abs() < 0.1);
+        assert!(response(&band, 100.0) < -15.0);
+        let notch = filter(FilterMode::Notch);
+        assert!(response(&notch, 1_000.0) < -40.0);
+        assert!(response(&notch, 100.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn the_equalizer_moves_each_band() {
+        let equalizer = |low, mid, high| NodeKind::Equalizer {
+            low,
+            mid,
+            mid_frequency: 1_000.0,
+            high,
+        };
+        for (kind, at) in [
+            (equalizer(6.0, 0.0, 0.0), 30.0),
+            (equalizer(0.0, 6.0, 0.0), 1_000.0),
+            (equalizer(0.0, 0.0, 6.0), 16_000.0),
+        ] {
+            let db = response(&kind, at);
+            assert!((db - 6.0).abs() < 0.5, "{at} Hz: {db}");
+        }
+        assert!(response(&equalizer(-12.0, 0.0, 0.0), 30.0) < -11.0);
+        assert!(response(&equalizer(-12.0, 0.0, 0.0), 8_000.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn the_compressor_turns_down_what_is_loud() {
+        let compressor = NodeKind::Compressor {
+            threshold: -20.0,
+            ratio: 4.0,
+            attack: 1.0,
+            release: 500.0,
+            makeup: 0.0,
+        };
+        // 0 dB is 20 dB over: 15 dB are removed.
+        let loud = peak(&run(&compressor, &tone(1_000.0, 1.0))[24_000..]);
+        assert!((20.0 * loud.log10() + 15.0).abs() < 1.0, "{loud}");
+        let quiet = peak(&run(&compressor, &tone(1_000.0, 0.05))[24_000..]);
+        assert!((quiet - 0.05).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_delay_repeats_more_and_more_quietly() {
+        let delay = NodeKind::Delay {
+            time: 0.01,
+            feedback: 0.5,
+            mix: 0.5,
+        };
+        let mut impulse = vec![0.0; 2000];
+        impulse[0] = 1.0;
+        let output = run(&delay, &impulse);
+        assert_eq!(output[0], 0.5);
+        assert_eq!(output[480], 0.5);
+        assert_eq!(output[960], 0.25);
+        assert_eq!(peak(&output[1..480]), 0.0);
+        // Ten echoes down to -60 dB, and the first one.
+        assert!((tail(&delay) - 0.11).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_reverberation_dies_away() {
+        let reverb = NodeKind::Reverb {
+            decay: 0.5,
+            damping: 0.0,
+            mix: 1.0,
+        };
+        let mut burst = tone(500.0, 0.5);
+        burst[2_400..].fill(0.0);
+        let output = run(&reverb, &burst);
+        let early = peak(&output[3_000..6_000]);
+        let late = peak(&output[30_000..33_000]);
+        assert!(early > 0.01, "{early}");
+        assert!(late < early / 100.0, "{early} then {late}");
+    }
+}

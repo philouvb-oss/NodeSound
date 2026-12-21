@@ -46,6 +46,11 @@ What reaches an output node is heard: the space bar plays and pauses.
 | Pan | Moves the sound to the left or right |
 | Mixer | Plays up to 16 inputs together |
 | Concatenate | Plays up to 16 inputs one after the other |
+| Filter | Low-pass, high-pass, band-pass or notch |
+| Equalizer | Bass, middle and treble |
+| Compressor | Turns down what is loud |
+| Delay | Echoes |
+| Reverb | The reverberation of a room |
 | Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
 | Output | What is heard and exported |
 

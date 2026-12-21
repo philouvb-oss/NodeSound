@@ -7,7 +7,10 @@ use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, Snarl,
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
-use ns_core::{MAX_INPUTS, NodeKind, creates_cycle};
+use ns_core::{
+    FilterMode, MAX_INPUTS, NodeKind, creates_cycle,
+    effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
+};
 use ns_media::Clip;
 use rust_i18n::t;
 
@@ -38,6 +41,34 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
         NodeKind::Pan { pan: 0.0 },
         NodeKind::Mixer { inputs: 2 },
         NodeKind::Concat { inputs: 2 },
+        NodeKind::Filter {
+            mode: FilterMode::LowPass,
+            frequency: 1_000.0,
+            q: 0.707,
+        },
+        NodeKind::Equalizer {
+            low: 0.0,
+            mid: 0.0,
+            mid_frequency: 1_000.0,
+            high: 0.0,
+        },
+        NodeKind::Compressor {
+            threshold: -18.0,
+            ratio: 4.0,
+            attack: 10.0,
+            release: 150.0,
+            makeup: 0.0,
+        },
+        NodeKind::Delay {
+            time: 0.3,
+            feedback: 0.4,
+            mix: 0.35,
+        },
+        NodeKind::Reverb {
+            decay: 1.5,
+            damping: 0.5,
+            mix: 0.25,
+        },
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -46,7 +77,11 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
     ];
     let mut chosen = None;
     for kind in kinds {
-        if matches!(kind, NodeKind::Meter | NodeKind::Output) {
+        // The first node of each group.
+        if matches!(
+            kind,
+            NodeKind::Gain { .. } | NodeKind::Filter { .. } | NodeKind::Meter | NodeKind::Output
+        ) {
             ui.separator();
         }
         if ui.button(name(&kind)).clicked() {
@@ -66,6 +101,11 @@ fn name(kind: &NodeKind) -> String {
         NodeKind::Pan { .. } => t!("node.pan"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
         NodeKind::Concat { .. } => t!("node.concat"),
+        NodeKind::Filter { .. } => t!("node.filter"),
+        NodeKind::Equalizer { .. } => t!("node.equalizer"),
+        NodeKind::Compressor { .. } => t!("node.compressor"),
+        NodeKind::Delay { .. } => t!("node.delay"),
+        NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -151,6 +191,72 @@ fn times(ui: &mut Ui, fields: [(&str, &mut f64); 2]) {
                 );
             });
         }
+    });
+}
+
+/// Labelled settings, one per line.
+fn settings(ui: &mut Ui, id: u32, rows: impl FnOnce(&mut Ui)) {
+    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+    egui::Grid::new(("settings", id))
+        .num_columns(2)
+        .show(ui, rows);
+}
+
+fn row(ui: &mut Ui, label: &str, widget: impl egui::Widget) {
+    ui.label(t!(label));
+    ui.add(widget);
+    ui.end_row();
+}
+
+fn gain_slider(value: &mut f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, -24.0..=24.0).suffix(" dB")
+}
+
+fn hertz_slider(value: &mut f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, 20.0..=20_000.0)
+        .logarithmic(true)
+        .max_decimals(0)
+        .suffix(" Hz")
+}
+
+fn milliseconds_slider(value: &mut f32, longest: f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, 0.1..=longest)
+        .logarithmic(true)
+        .max_decimals(1)
+        .suffix(" ms")
+}
+
+/// A fraction shown as a percentage.
+fn percent_slider(value: &mut f32, highest: f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, 0.0..=highest)
+        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+        .custom_parser(|text| {
+            let number: f64 = text.trim().trim_end_matches('%').trim().parse().ok()?;
+            Some(number / 100.0)
+        })
+}
+
+fn filter_body(ui: &mut Ui, mode: &mut FilterMode, frequency: &mut f32, q: &mut f32) {
+    ui.vertical(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        ui.horizontal(|ui| {
+            for (value, label) in [
+                (FilterMode::LowPass, "filter.low_pass"),
+                (FilterMode::HighPass, "filter.high_pass"),
+                (FilterMode::BandPass, "filter.band_pass"),
+                (FilterMode::Notch, "filter.notch"),
+            ] {
+                ui.selectable_value(mode, value, t!(label));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(t!("filter.frequency"));
+            ui.add(hertz_slider(frequency));
+        });
+        ui.horizontal(|ui| {
+            ui.label(t!("filter.q"));
+            ui.add(egui::Slider::new(q, 0.1..=20.0).logarithmic(true));
+        });
     });
 }
 
@@ -264,6 +370,62 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                 ui.add(egui::Slider::new(pan, -1.0..=1.0).custom_formatter(|v, _| balance(v)));
             }
             NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
+            NodeKind::Filter { mode, frequency, q } => filter_body(ui, mode, frequency, q),
+            NodeKind::Equalizer {
+                low,
+                mid,
+                mid_frequency,
+                high,
+            } => settings(ui, id, |ui| {
+                row(ui, "eq.low", gain_slider(low));
+                row(ui, "eq.mid", gain_slider(mid));
+                row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
+                row(ui, "eq.high", gain_slider(high));
+            }),
+            NodeKind::Compressor {
+                threshold,
+                ratio,
+                attack,
+                release,
+                makeup,
+            } => settings(ui, id, |ui| {
+                let decibels = egui::Slider::new(threshold, -60.0..=0.0).suffix(" dB");
+                row(ui, "compressor.threshold", decibels);
+                let slider = egui::Slider::new(ratio, 1.0..=20.0).suffix(" : 1");
+                row(ui, "compressor.ratio", slider);
+                row(ui, "compressor.attack", milliseconds_slider(attack, 200.0));
+                row(
+                    ui,
+                    "compressor.release",
+                    milliseconds_slider(release, 2_000.0),
+                );
+                let slider = egui::Slider::new(makeup, 0.0..=36.0).suffix(" dB");
+                row(ui, "compressor.makeup", slider);
+            }),
+            NodeKind::Delay {
+                time,
+                feedback,
+                mix,
+            } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(time, 0.001..=MAX_DELAY)
+                    .logarithmic(true)
+                    .suffix(" s");
+                row(ui, "delay.time", slider);
+                row(ui, "delay.feedback", percent_slider(feedback, MAX_FEEDBACK));
+                row(ui, "effect.mix", percent_slider(mix, 1.0));
+            }),
+            NodeKind::Reverb {
+                decay,
+                damping,
+                mix,
+            } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(decay, 0.1..=MAX_DECAY)
+                    .logarithmic(true)
+                    .suffix(" s");
+                row(ui, "reverb.decay", slider);
+                row(ui, "reverb.damping", percent_slider(damping, 1.0));
+                row(ui, "effect.mix", percent_slider(mix, 1.0));
+            }),
             kind @ (NodeKind::Meter
             | NodeKind::Waveform
             | NodeKind::Spectrum

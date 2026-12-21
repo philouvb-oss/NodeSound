@@ -8,7 +8,10 @@ use std::{
     sync::Arc,
 };
 
-use crate::{AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind};
+use crate::{
+    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind,
+    effects::{self, Effect},
+};
 
 /// Longest block rendered at once.
 pub const MAX_BLOCK: usize = 1024;
@@ -40,6 +43,11 @@ enum Operation {
     Trim {
         length: u64,
     },
+    /// An effect with a memory, silent outside of `0..length`.
+    Effect {
+        effect: Effect,
+        length: u64,
+    },
     /// Adds the inputs together: mixer, output, and concatenation, whose
     /// inputs never overlap.
     Sum,
@@ -62,6 +70,8 @@ pub struct Plan {
     frames: u64,
     /// Largest level change from one sample to the next.
     ramp: f32,
+    /// Where the next block is expected. Effects forget after a jump.
+    next: Option<u64>,
 }
 
 /// The nodes feeding each node, in the order of its inputs.
@@ -150,7 +160,11 @@ impl Plan {
                     .unwrap_or(0)
                     .saturating_sub(frames_in(*head) + frames_in(*tail)),
                 NodeKind::Concat { .. } => inputs.fold(0, u64::saturating_add),
-                _ => inputs.max().unwrap_or(0),
+                kind => match inputs.max().unwrap_or(0) {
+                    // Nothing comes out of nothing.
+                    0 => 0,
+                    length => length + frames_in(f64::from(effects::tail(kind))),
+                },
             };
             lengths.insert(node, length);
         }
@@ -233,6 +247,17 @@ impl Plan {
                 | NodeKind::Spectrum
                 | NodeKind::Spectrogram
                 | NodeKind::Output => Operation::Sum,
+                NodeKind::Filter { .. }
+                | NodeKind::Equalizer { .. }
+                | NodeKind::Compressor { .. }
+                | NodeKind::Delay { .. }
+                | NodeKind::Reverb { .. } => match Effect::new(kinds[&node], sample_rate) {
+                    Some(effect) => Operation::Effect {
+                        effect,
+                        length: lengths[&node],
+                    },
+                    None => Operation::Sum,
+                },
             };
             if offset == 0 && roots.contains(&node) {
                 outputs.push(steps.len());
@@ -261,6 +286,7 @@ impl Plan {
             outputs,
             frames,
             ramp: 1.0 / (RAMP_SECONDS * sample_rate as f32),
+            next: None,
         })
     }
 
@@ -303,14 +329,29 @@ impl Plan {
             .map(|step| step.node)
     }
 
-    /// Continues the level changes of the plan this one replaces.
-    pub fn take_over(&mut self, previous: &Plan) {
+    /// Continues the level changes and the effects of the plan this one
+    /// replaces, taking their memory. Does not allocate.
+    pub fn take_over(&mut self, previous: &mut Plan) {
+        self.next = previous.next;
         for step in &mut self.steps {
-            if let Operation::Level { current, .. } = &mut step.operation {
-                let old = previous.steps.iter().find(|old| old.node == step.node);
-                if let Some(Operation::Level { current: level, .. }) = old.map(|s| &s.operation) {
+            // The same reading of the node if it still exists, else any.
+            let same = |old: &Step| old.node == step.node;
+            let index = previous
+                .steps
+                .iter()
+                .position(|old| same(old) && old.offset == step.offset)
+                .or_else(|| previous.steps.iter().position(same));
+            let Some(old) = index.map(|i| &mut previous.steps[i]) else {
+                continue;
+            };
+            match (&mut step.operation, &mut old.operation) {
+                (Operation::Level { current, .. }, Operation::Level { current: level, .. }) => {
                     *current = *level;
                 }
+                (Operation::Effect { effect, .. }, Operation::Effect { effect: old, .. }) => {
+                    effect.take_memory(old);
+                }
+                _ => {}
             }
         }
     }
@@ -321,6 +362,14 @@ impl Plan {
         let length = left.len();
         debug_assert!(length <= MAX_BLOCK && right.len() == length);
         let ramp = self.ramp;
+        if self.next != Some(position) {
+            for step in &mut self.steps {
+                if let Operation::Effect { effect, .. } = &mut step.operation {
+                    effect.reset();
+                }
+            }
+        }
+        self.next = Some(position + length as u64);
         for (index, step) in self.steps.iter_mut().enumerate() {
             let (earlier, rest) = self.buffers.split_at_mut(index);
             let output = &mut rest[0];
@@ -336,6 +385,21 @@ impl Plan {
             // The time of this node at the first sample of the block.
             let start = position as i64 + step.offset;
             let [first, second] = output;
+            if let Operation::Effect {
+                effect,
+                length: sounding,
+            } = &mut step.operation
+            {
+                let (first, second) = (&mut first[..length], &mut second[..length]);
+                effect.process(first, second);
+                for ((a, b), time) in first.iter_mut().zip(second).zip(start..) {
+                    if u64::try_from(time).map_or(true, |time| time >= *sounding) {
+                        *a = 0.0;
+                        *b = 0.0;
+                    }
+                }
+                continue;
+            }
             let frames = first[..length]
                 .iter_mut()
                 .zip(&mut second[..length])
@@ -391,7 +455,8 @@ impl Plan {
                         }
                     }
                 }
-                Operation::Source(None) | Operation::Sum => {}
+                // Effects are handled above.
+                Operation::Source(None) | Operation::Sum | Operation::Effect { .. } => {}
             }
         }
         left.fill(0.0);
@@ -516,7 +581,7 @@ pub(crate) mod tests {
         let mut old = plan(0.0);
         render(&mut old, 0);
         let mut new = plan(-60.0);
-        new.take_over(&old);
+        new.take_over(&mut old);
         let (mut left, mut right) = (vec![0.0; 1024], vec![0.0; 1024]);
         new.render(8, &mut left, &mut right);
         assert!(left[0] > 0.99, "starts where the old plan was");
@@ -669,6 +734,47 @@ pub(crate) mod tests {
         assert!(probe.render_all(RATE, 2).is_none());
         assert_eq!(graph.upstream(1).nodes.len(), 2);
         assert_eq!(graph.upstream(1).connections.len(), 1);
+    }
+
+    fn delay(time: u32) -> NodeKind {
+        NodeKind::Delay {
+            time: seconds(time) as f32,
+            feedback: 0.0,
+            mix: 0.5,
+        }
+    }
+
+    #[test]
+    fn echoes_outlast_their_source_without_leaking_further() {
+        let graph = graph(
+            &[file(), delay(4), file(), CONCAT, NodeKind::Output],
+            &[(0, 1, 0), (1, 3, 0), (2, 3, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, constant(1.0, 2)), (2, constant(0.25, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        // The source, its tail of one echo, then the second file.
+        let sound = whole(&mut plan);
+        assert_eq!(sound, [0.5, 0.5, 0.0, 0.0, 0.5, 0.5, 0.25, 0.25]);
+    }
+
+    #[test]
+    fn effects_keep_their_memory_until_a_jump() {
+        let graph = graph(
+            &[file(), delay(16), NodeKind::Output],
+            &[(0, 1, 0), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, constant(1.0, 8))]);
+        let plan = || Plan::new(&graph, &clips, RATE).unwrap();
+        let mut old = plan();
+        render(&mut old, 0);
+        render(&mut old, 8);
+        // A new plan, as when a setting changes while playing.
+        let mut new = plan();
+        new.take_over(&mut old);
+        assert_eq!(render(&mut new, 16).0, vec![0.5; 8]);
+        // Jumping back forgets the echo.
+        assert_eq!(render(&mut new, 0).0, vec![0.5; 8]);
+        assert_eq!(render(&mut plan(), 16).0, vec![0.0; 8]);
     }
 
     #[test]

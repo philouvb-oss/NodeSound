@@ -8,6 +8,6 @@
 - [x] 5. AppImage releases (v0.1.0)
 - [x] 6. Editing nodes: gain, fade, trim, concatenate, mix, pan
 - [x] 7. Visualisation: waveform, spectrum, spectrogram, meters
-- [ ] 8. Effects: filters, equalizer, compressor, delay, reverb
+- [x] 8. Effects: filters, equalizer, compressor, delay, reverb
 - [ ] 9. Synthesis: oscillators, noise, envelope, LFO, modulation
 - [ ] 10. Undo and redo (v0.2.0)

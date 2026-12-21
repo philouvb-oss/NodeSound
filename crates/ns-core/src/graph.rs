@@ -11,7 +11,17 @@ fn two() -> usize {
     2
 }
 
-/// What a node does, with its settings. Times are in seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMode {
+    LowPass,
+    HighPass,
+    BandPass,
+    Notch,
+}
+
+/// What a node does, with its settings. Times are in seconds, frequencies in
+/// hertz and levels in decibels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeKind {
@@ -47,6 +57,39 @@ pub enum NodeKind {
         #[serde(default = "two")]
         inputs: usize,
     },
+    Filter {
+        mode: FilterMode,
+        frequency: f32,
+        q: f32,
+    },
+    /// Three bands: bass, a movable middle and treble.
+    Equalizer {
+        low: f32,
+        mid: f32,
+        mid_frequency: f32,
+        high: f32,
+    },
+    /// Turns down what exceeds the threshold. Attack and release in
+    /// milliseconds.
+    Compressor {
+        threshold: f32,
+        ratio: f32,
+        attack: f32,
+        release: f32,
+        makeup: f32,
+    },
+    /// Echoes. `mix` and `feedback` go from 0 to 1.
+    Delay {
+        time: f32,
+        feedback: f32,
+        mix: f32,
+    },
+    /// Reverberation of a room; `decay` is how long it lasts.
+    Reverb {
+        decay: f32,
+        damping: f32,
+        mix: f32,
+    },
     /// The next four pass the sound through and show it.
     Meter,
     Waveform,
@@ -64,6 +107,11 @@ impl NodeKind {
             | Self::Fade { .. }
             | Self::Trim { .. }
             | Self::Pan { .. }
+            | Self::Filter { .. }
+            | Self::Equalizer { .. }
+            | Self::Compressor { .. }
+            | Self::Delay { .. }
+            | Self::Reverb { .. }
             | Self::Meter
             | Self::Waveform
             | Self::Spectrum
