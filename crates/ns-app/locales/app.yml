@@ -295,3 +295,103 @@ view.too_long:
 view.no_sound:
   en: "No sound"
   fr: "Aucun son"
+
+node.filter:
+  en: "Filter"
+  fr: "Filtre"
+
+node.equalizer:
+  en: "Equalizer"
+  fr: "Égaliseur"
+
+node.compressor:
+  en: "Compressor"
+  fr: "Compresseur"
+
+node.delay:
+  en: "Delay"
+  fr: "Delay (écho)"
+
+node.reverb:
+  en: "Reverb"
+  fr: "Réverbération"
+
+filter.low_pass:
+  en: "Low-pass"
+  fr: "Passe-bas"
+
+filter.high_pass:
+  en: "High-pass"
+  fr: "Passe-haut"
+
+filter.band_pass:
+  en: "Band-pass"
+  fr: "Passe-bande"
+
+filter.notch:
+  en: "Notch"
+  fr: "Coupe-bande"
+
+filter.frequency:
+  en: "Frequency"
+  fr: "Fréquence"
+
+filter.q:
+  en: "Resonance (Q)"
+  fr: "Résonance (Q)"
+
+eq.low:
+  en: "Bass"
+  fr: "Graves"
+
+eq.mid:
+  en: "Middle"
+  fr: "Médiums"
+
+eq.mid_frequency:
+  en: "Middle frequency"
+  fr: "Fréquence des médiums"
+
+eq.high:
+  en: "Treble"
+  fr: "Aigus"
+
+compressor.threshold:
+  en: "Threshold"
+  fr: "Seuil"
+
+compressor.ratio:
+  en: "Ratio"
+  fr: "Taux"
+
+compressor.attack:
+  en: "Attack"
+  fr: "Attaque"
+
+compressor.release:
+  en: "Release"
+  fr: "Relâchement"
+
+compressor.makeup:
+  en: "Make-up gain"
+  fr: "Gain de compensation"
+
+delay.time:
+  en: "Time"
+  fr: "Temps"
+
+delay.feedback:
+  en: "Feedback"
+  fr: "Répétitions"
+
+reverb.decay:
+  en: "Duration"
+  fr: "Durée"
+
+reverb.damping:
+  en: "Damping"
+  fr: "Amortissement"
+
+effect.mix:
+  en: "Effect amount"
+  fr: "Dosage de l’effet"
