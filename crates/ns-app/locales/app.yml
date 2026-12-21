@@ -211,3 +211,291 @@ export.nothing:
 export.not_loaded:
   en: "A connected file is still loading or unreadable."
   fr: "Un fichier relié est encore en chargement ou illisible."
+
+node.fade:
+  en: "Fade"
+  fr: "Fondu"
+
+node.trim:
+  en: "Trim"
+  fr: "Découpe"
+
+node.pan:
+  en: "Pan"
+  fr: "Panoramique"
+
+node.concat:
+  en: "Concatenate"
+  fr: "Concaténation"
+
+node.add_input:
+  en: "Add an input"
+  fr: "Ajouter une entrée"
+
+node.remove_input:
+  en: "Remove the last input"
+  fr: "Retirer la dernière entrée"
+
+fade.in:
+  en: "Fade in"
+  fr: "Fondu d’entrée"
+
+fade.out:
+  en: "Fade out"
+  fr: "Fondu de sortie"
+
+trim.head:
+  en: "Cut from the start"
+  fr: "Retirer au début"
+
+trim.tail:
+  en: "Cut from the end"
+  fr: "Retirer à la fin"
+
+pan.center:
+  en: "Centre"
+  fr: "Centre"
+
+pan.left:
+  en: "Left %{n} %"
+  fr: "Gauche %{n} %"
+
+pan.right:
+  en: "Right %{n} %"
+  fr: "Droite %{n} %"
+
+error.graph:
+  en: "This graph cannot be processed"
+  fr: "Ce graphe ne peut pas être traité"
+
+node.meter:
+  en: "Meters"
+  fr: "Vumètres"
+
+node.waveform:
+  en: "Waveform"
+  fr: "Forme d’onde"
+
+node.spectrum:
+  en: "Spectrum"
+  fr: "Spectre"
+
+node.spectrogram:
+  en: "Spectrogram"
+  fr: "Spectrogramme"
+
+view.computing:
+  en: "Computing…"
+  fr: "Calcul…"
+
+view.too_long:
+  en: "Too long to be shown"
+  fr: "Trop long pour être affiché"
+
+view.no_sound:
+  en: "No sound"
+  fr: "Aucun son"
+
+node.filter:
+  en: "Filter"
+  fr: "Filtre"
+
+node.equalizer:
+  en: "Equalizer"
+  fr: "Égaliseur"
+
+node.compressor:
+  en: "Compressor"
+  fr: "Compresseur"
+
+node.delay:
+  en: "Delay"
+  fr: "Delay (écho)"
+
+node.reverb:
+  en: "Reverb"
+  fr: "Réverbération"
+
+filter.low_pass:
+  en: "Low-pass"
+  fr: "Passe-bas"
+
+filter.high_pass:
+  en: "High-pass"
+  fr: "Passe-haut"
+
+filter.band_pass:
+  en: "Band-pass"
+  fr: "Passe-bande"
+
+filter.notch:
+  en: "Notch"
+  fr: "Coupe-bande"
+
+filter.frequency:
+  en: "Frequency"
+  fr: "Fréquence"
+
+filter.q:
+  en: "Resonance (Q)"
+  fr: "Résonance (Q)"
+
+eq.low:
+  en: "Bass"
+  fr: "Graves"
+
+eq.mid:
+  en: "Middle"
+  fr: "Médiums"
+
+eq.mid_frequency:
+  en: "Middle frequency"
+  fr: "Fréquence des médiums"
+
+eq.high:
+  en: "Treble"
+  fr: "Aigus"
+
+compressor.threshold:
+  en: "Threshold"
+  fr: "Seuil"
+
+compressor.ratio:
+  en: "Ratio"
+  fr: "Taux"
+
+compressor.attack:
+  en: "Attack"
+  fr: "Attaque"
+
+compressor.release:
+  en: "Release"
+  fr: "Relâchement"
+
+compressor.makeup:
+  en: "Make-up gain"
+  fr: "Gain de compensation"
+
+delay.time:
+  en: "Time"
+  fr: "Temps"
+
+delay.feedback:
+  en: "Feedback"
+  fr: "Répétitions"
+
+reverb.decay:
+  en: "Duration"
+  fr: "Durée"
+
+reverb.damping:
+  en: "Damping"
+  fr: "Amortissement"
+
+effect.mix:
+  en: "Effect amount"
+  fr: "Dosage de l’effet"
+
+node.oscillator:
+  en: "Oscillator"
+  fr: "Oscillateur"
+
+node.noise:
+  en: "Noise"
+  fr: "Bruit"
+
+node.lfo:
+  en: "LFO"
+  fr: "LFO (oscillation lente)"
+
+node.envelope:
+  en: "Envelope"
+  fr: "Enveloppe"
+
+pin.volume:
+  en: "volume"
+  fr: "volume"
+
+pin.pan:
+  en: "panning"
+  fr: "balance"
+
+pin.frequency:
+  en: "frequency"
+  fr: "fréquence"
+
+pin.pitch:
+  en: "pitch"
+  fr: "hauteur"
+
+wave.sine:
+  en: "Sine"
+  fr: "Sinus"
+
+wave.square:
+  en: "Square"
+  fr: "Carré"
+
+wave.saw:
+  en: "Saw"
+  fr: "Dents de scie"
+
+wave.triangle:
+  en: "Triangle"
+  fr: "Triangle"
+
+noise.white:
+  en: "White"
+  fr: "Blanc"
+
+noise.pink:
+  en: "Pink"
+  fr: "Rose"
+
+synth.level:
+  en: "Level"
+  fr: "Niveau"
+
+synth.duration:
+  en: "Duration"
+  fr: "Durée"
+
+synth.pitch:
+  en: "Pitch range (octaves)"
+  fr: "Variation de hauteur (octaves)"
+
+filter.octaves:
+  en: "Sweep (octaves)"
+  fr: "Balayage (octaves)"
+
+control.depth:
+  en: "Control amount"
+  fr: "Dosage du contrôle"
+
+lfo.rate:
+  en: "Speed"
+  fr: "Vitesse"
+
+envelope.decay:
+  en: "Decay"
+  fr: "Déclin"
+
+envelope.sustain:
+  en: "Sustain level"
+  fr: "Niveau de maintien"
+
+envelope.hold:
+  en: "Sustain time"
+  fr: "Durée du maintien"
+
+menu.edit:
+  en: "Edit"
+  fr: "Édition"
+
+menu.undo:
+  en: "Undo"
+  fr: "Annuler"
+
+menu.redo:
+  en: "Redo"
+  fr: "Rétablir"

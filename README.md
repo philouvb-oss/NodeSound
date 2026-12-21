@@ -35,6 +35,38 @@ Right-click on the canvas to add a node, drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.
 What reaches an output node is heard: the space bar plays and pauses.
 
+## Nodes
+
+| Node | What it does |
+|---|---|
+| Audio file | Any audio file, or the sound of a video |
+| Gain | Changes the level |
+| Fade | Fades in at the start and out at the end |
+| Trim | Cuts off the start and the end |
+| Pan | Moves the sound to the left or right |
+| Mixer | Plays up to 16 inputs together |
+| Concatenate | Plays up to 16 inputs one after the other |
+| Filter | Low-pass, high-pass, band-pass or notch |
+| Equalizer | Bass, middle and treble |
+| Compressor | Turns down what is loud |
+| Delay | Echoes |
+| Reverb | The reverberation of a room |
+| Oscillator | Sine, square, saw or triangle wave |
+| Noise | White or pink noise |
+| LFO | A slow wave that drives a setting |
+| Envelope | Attack, decay, sustain and release, to drive a setting |
+| Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
+| Output | What is heard and exported |
+
+Green wires carry sound, orange wires carry controls. An LFO or an envelope
+drives the volume of a gain or an oscillator, the pitch of an oscillator, the
+frequency of a filter or the panning.
+
+## Undo
+
+*Edit > Undo* (Ctrl+Z) and *Redo* (Ctrl+Shift+Z or Ctrl+Y) go back and forth
+through the changes to the graph. A whole drag counts as one change.
+
 ## Export
 
 *File > Export…* (Ctrl+E) writes WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (`.m4a`)

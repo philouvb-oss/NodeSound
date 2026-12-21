@@ -13,14 +13,26 @@ use crate::format::duration;
 pub type Clips = HashMap<u32, Arc<AudioBuffer>>;
 
 /// What the sound depends on: moving a node changes nothing.
-struct Sound {
+pub struct Sound {
     nodes: Vec<(u32, NodeKind)>,
     connections: Vec<Connection>,
     clips: Clips,
 }
 
 impl Sound {
-    fn matches(&self, graph: &Graph, clips: &Clips) -> bool {
+    pub fn new(graph: &Graph, clips: Clips) -> Self {
+        Self {
+            nodes: graph
+                .nodes
+                .iter()
+                .map(|node| (node.id, node.kind.clone()))
+                .collect(),
+            connections: graph.connections.clone(),
+            clips,
+        }
+    }
+
+    pub fn matches(&self, graph: &Graph, clips: &Clips) -> bool {
         self.connections == graph.connections
             && self.nodes.len() == graph.nodes.len()
             && self
@@ -44,33 +56,38 @@ pub struct Playback {
     /// Not sent to the player yet.
     plan: Option<Plan>,
     frames: u64,
+    /// When each node heard is read, the first time.
+    offsets: HashMap<u32, i64>,
     /// Position while there is no player.
     position: u64,
 }
 
 impl Playback {
     /// Sends the graph to the player if the sound changed. Returns a message if
-    /// the device was lost.
+    /// the graph cannot be played or the device was lost.
     pub fn update(&mut self, graph: &Graph, clips: Clips) -> Option<String> {
         if !self
             .sound
             .as_ref()
             .is_some_and(|sound| sound.matches(graph, &clips))
         {
-            // The editor only builds valid graphs.
-            if let Ok(plan) = Plan::new(graph, &clips, DEFAULT_SAMPLE_RATE) {
-                self.frames = plan.frames();
-                self.plan = Some(plan);
+            // The editor only builds valid graphs, but they can be too complex.
+            let mut failure = None;
+            match Plan::new(graph, &clips, DEFAULT_SAMPLE_RATE) {
+                Ok(plan) => {
+                    self.frames = plan.frames();
+                    self.offsets.clear();
+                    for (node, offset) in plan.offsets() {
+                        self.offsets.entry(node).or_insert(offset);
+                    }
+                    self.plan = Some(plan);
+                }
+                Err(error) => failure = Some(format!("{}\n{error}", t!("error.graph"))),
             }
-            self.sound = Some(Sound {
-                nodes: graph
-                    .nodes
-                    .iter()
-                    .map(|node| (node.id, node.kind.clone()))
-                    .collect(),
-                connections: graph.connections.clone(),
-                clips,
-            });
+            self.sound = Some(Sound::new(graph, clips));
+            if failure.is_some() {
+                return failure;
+            }
         }
         if self.player.as_ref().is_some_and(Player::failed) {
             self.position = self.position();
@@ -109,14 +126,21 @@ impl Playback {
         self.player.as_ref().is_some_and(Player::playing)
     }
 
-    fn position(&self) -> u64 {
+    /// What to add to the position to get the time of a node. Zero for nodes
+    /// that are not heard.
+    pub fn offset(&self, node: u32) -> i64 {
+        self.offsets.get(&node).copied().unwrap_or(0)
+    }
+
+    pub fn position(&self) -> u64 {
         self.player
             .as_ref()
             .map_or(self.position, Player::position)
             .min(self.frames)
     }
 
-    fn seek(&mut self, position: u64) {
+    pub fn seek(&mut self, position: u64) {
+        let position = position.min(self.frames);
         self.position = position;
         if let Some(player) = &mut self.player {
             player.seek(position);
@@ -215,7 +239,10 @@ mod tests {
         let mut graph = Graph {
             nodes: vec![Node {
                 id: 0,
-                kind: NodeKind::Gain { db: 0.0 },
+                kind: NodeKind::Gain {
+                    db: 0.0,
+                    depth: 1.0,
+                },
                 pos: [0.0, 0.0],
             }],
             connections: vec![],
@@ -225,7 +252,10 @@ mod tests {
         graph.nodes[0].pos = [50.0, 0.0];
         playback.update(&graph, Clips::new());
         assert!(playback.plan.is_none());
-        graph.nodes[0].kind = NodeKind::Gain { db: -3.0 };
+        graph.nodes[0].kind = NodeKind::Gain {
+            db: -3.0,
+            depth: 1.0,
+        };
         playback.update(&graph, Clips::new());
         assert!(playback.plan.is_some());
     }

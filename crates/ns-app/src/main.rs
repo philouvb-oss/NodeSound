@@ -3,9 +3,11 @@ mod cli;
 mod convert;
 mod export;
 mod format;
+mod history;
 mod library;
 mod playback;
 mod viewer;
+mod views;
 
 use std::{path::PathBuf, process::ExitCode};
 

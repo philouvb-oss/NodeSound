@@ -72,7 +72,10 @@ mod tests {
         let graph = Graph {
             nodes: vec![Node {
                 id: 4,
-                kind: NodeKind::Gain { db: -6.0 },
+                kind: NodeKind::Gain {
+                    db: -6.0,
+                    depth: 1.0,
+                },
                 pos: [10.0, 20.0],
             }],
             connections: vec![],

@@ -4,16 +4,166 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-/// What a node does, with its settings.
+/// Most inputs a mixer or a concatenation can have.
+pub const MAX_INPUTS: usize = 16;
+
+fn two() -> usize {
+    2
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMode {
+    LowPass,
+    HighPass,
+    BandPass,
+    Notch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Waveshape {
+    Sine,
+    Square,
+    Saw,
+    Triangle,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoiseColor {
+    White,
+    Pink,
+}
+
+/// What a wire carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PortKind {
+    Audio,
+    /// A signal that changes a setting.
+    Control,
+}
+
+fn full() -> f32 {
+    1.0
+}
+
+fn two_octaves() -> f32 {
+    2.0
+}
+
+/// What a node does, with its settings. Times are in seconds, frequencies in
+/// hertz and levels in decibels.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeKind {
     /// Plays an audio file.
-    File { path: String },
+    File {
+        path: String,
+    },
     /// Changes the level, in decibels.
-    Gain { db: f32 },
+    Gain {
+        db: f32,
+        /// How much the volume follows its control.
+        #[serde(default = "full")]
+        depth: f32,
+    },
+    /// Raises the level from silence at the start, lowers it at the end.
+    Fade {
+        fade_in: f64,
+        fade_out: f64,
+    },
+    /// Removes the start and the end.
+    Trim {
+        head: f64,
+        tail: f64,
+    },
+    /// Moves the sound to the left (-1) or to the right (1).
+    Pan {
+        pan: f32,
+        #[serde(default = "full")]
+        depth: f32,
+    },
+    /// Plays its inputs one after the other.
+    Concat {
+        #[serde(default = "two")]
+        inputs: usize,
+    },
     /// Adds its inputs together.
-    Mixer,
+    Mixer {
+        #[serde(default = "two")]
+        inputs: usize,
+    },
+    Filter {
+        mode: FilterMode,
+        frequency: f32,
+        q: f32,
+        /// How far the control moves the frequency.
+        #[serde(default = "two_octaves")]
+        octaves: f32,
+    },
+    /// Three bands: bass, a movable middle and treble.
+    Equalizer {
+        low: f32,
+        mid: f32,
+        mid_frequency: f32,
+        high: f32,
+    },
+    /// Turns down what exceeds the threshold. Attack and release in
+    /// milliseconds.
+    Compressor {
+        threshold: f32,
+        ratio: f32,
+        attack: f32,
+        release: f32,
+        makeup: f32,
+    },
+    /// Echoes. `mix` and `feedback` go from 0 to 1.
+    Delay {
+        time: f32,
+        feedback: f32,
+        mix: f32,
+    },
+    /// Reverberation of a room; `decay` is how long it lasts.
+    Reverb {
+        decay: f32,
+        damping: f32,
+        mix: f32,
+    },
+    /// A periodic wave. `pitch` is in octaves per unit of its control.
+    Oscillator {
+        wave: Waveshape,
+        frequency: f32,
+        level: f32,
+        duration: f64,
+        pitch: f32,
+        depth: f32,
+    },
+    Noise {
+        color: NoiseColor,
+        level: f32,
+        duration: f64,
+    },
+    /// A slow wave from -1 to 1, to drive settings.
+    Lfo {
+        wave: Waveshape,
+        rate: f32,
+    },
+    /// A level from 0 to 1 over time, to drive settings: it rises during
+    /// `attack`, falls to `sustain` during `decay`, stays for `hold`, then
+    /// falls to silence during `release`.
+    Envelope {
+        attack: f32,
+        decay: f32,
+        sustain: f32,
+        hold: f32,
+        release: f32,
+    },
+    /// The next four pass the sound through and show it.
+    Meter,
+    Waveform,
+    Spectrum,
+    Spectrogram,
     /// What is heard and exported.
     Output,
 }
@@ -21,16 +171,54 @@ pub enum NodeKind {
 impl NodeKind {
     pub fn inputs(&self) -> usize {
         match self {
-            Self::File { .. } => 0,
-            Self::Gain { .. } | Self::Output => 1,
-            Self::Mixer => 2,
+            Self::File { .. } | Self::Noise { .. } | Self::Lfo { .. } | Self::Envelope { .. } => 0,
+            Self::Fade { .. }
+            | Self::Trim { .. }
+            | Self::Equalizer { .. }
+            | Self::Compressor { .. }
+            | Self::Delay { .. }
+            | Self::Reverb { .. }
+            | Self::Meter
+            | Self::Waveform
+            | Self::Spectrum
+            | Self::Spectrogram
+            | Self::Output => 1,
+            // Sound and control.
+            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
+            // Pitch and volume controls.
+            Self::Oscillator { .. } => 2,
+            Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
         }
     }
 
     pub fn outputs(&self) -> usize {
         match self {
             Self::Output => 0,
-            Self::File { .. } | Self::Gain { .. } | Self::Mixer => 1,
+            _ => 1,
+        }
+    }
+
+    /// The place of input `port` among the controls of the node, or none for
+    /// a sound input.
+    pub fn control(&self, port: usize) -> Option<usize> {
+        match self {
+            Self::Oscillator { .. } => Some(port),
+            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => port.checked_sub(1),
+            _ => None,
+        }
+    }
+
+    pub fn input_kind(&self, port: usize) -> PortKind {
+        match self.control(port) {
+            Some(_) => PortKind::Control,
+            None => PortKind::Audio,
+        }
+    }
+
+    pub fn output_kind(&self) -> PortKind {
+        match self {
+            Self::Lfo { .. } | Self::Envelope { .. } => PortKind::Control,
+            _ => PortKind::Audio,
         }
     }
 }
@@ -75,15 +263,53 @@ pub enum GraphError {
     InputTaken(Port),
     #[error("the graph contains a cycle")]
     Cycle,
+    #[error("node {0} has an invalid number of inputs")]
+    InputCount(u32),
+    #[error("a sound and a control cannot be wired together")]
+    PortKind,
+    #[error("the graph is too complex to be processed")]
+    TooComplex,
 }
 
 impl Graph {
+    /// The part of the graph that node `id` depends on, itself included.
+    pub fn upstream(&self, id: u32) -> Graph {
+        let mut kept = HashSet::from([id]);
+        let mut stack = vec![id];
+        while let Some(node) = stack.pop() {
+            for wire in self.connections.iter().filter(|w| w.to.node == node) {
+                if kept.insert(wire.from.node) {
+                    stack.push(wire.from.node);
+                }
+            }
+        }
+        Graph {
+            nodes: self
+                .nodes
+                .iter()
+                .filter(|n| kept.contains(&n.id))
+                .cloned()
+                .collect(),
+            connections: self
+                .connections
+                .iter()
+                .filter(|w| kept.contains(&w.to.node))
+                .copied()
+                .collect(),
+        }
+    }
+
     /// Checks that the graph can be processed.
     pub fn validate(&self) -> Result<(), GraphError> {
         let mut kinds = HashMap::new();
         for node in &self.nodes {
             if kinds.insert(node.id, &node.kind).is_some() {
                 return Err(GraphError::DuplicateNode(node.id));
+            }
+            if let NodeKind::Concat { inputs } | NodeKind::Mixer { inputs } = node.kind
+                && !(2..=MAX_INPUTS).contains(&inputs)
+            {
+                return Err(GraphError::InputCount(node.id));
             }
         }
         let kind = |id| kinds.get(&id).copied().ok_or(GraphError::UnknownNode(id));
@@ -95,6 +321,9 @@ impl Graph {
             }
             if to.port >= kind(to.node)?.inputs() {
                 return Err(GraphError::UnknownPort(to));
+            }
+            if kind(from.node)?.output_kind() != kind(to.node)?.input_kind(to.port) {
+                return Err(GraphError::PortKind);
             }
             if !taken.insert(to) {
                 return Err(GraphError::InputTaken(to));
@@ -155,7 +384,15 @@ mod tests {
 
     fn gains(connections: Vec<Connection>) -> Graph {
         let nodes = (0..3)
-            .map(|id| node(id, NodeKind::Gain { db: 0.0 }))
+            .map(|id| {
+                node(
+                    id,
+                    NodeKind::Gain {
+                        db: 0.0,
+                        depth: 1.0,
+                    },
+                )
+            })
             .collect();
         Graph { nodes, connections }
     }
@@ -179,7 +416,7 @@ mod tests {
             Err(GraphError::UnknownNode(9))
         );
         assert!(matches!(
-            gains(vec![wire(0, 1, 1)]).validate(),
+            gains(vec![wire(0, 1, 2)]).validate(),
             Err(GraphError::UnknownPort(_))
         ));
         assert!(matches!(
@@ -189,9 +426,41 @@ mod tests {
     }
 
     #[test]
+    fn mixers_without_a_count_have_two_inputs() {
+        let mixer: NodeKind = serde_json::from_str(r#"{"type": "mixer"}"#).unwrap();
+        assert_eq!(mixer.inputs(), 2);
+        let graph = Graph {
+            nodes: vec![node(0, NodeKind::Mixer { inputs: 1000 })],
+            connections: vec![],
+        };
+        assert_eq!(graph.validate(), Err(GraphError::InputCount(0)));
+    }
+
+    #[test]
+    fn sound_and_control_do_not_mix() {
+        // The second input of a gain is a control.
+        assert_eq!(
+            gains(vec![wire(0, 1, 1)]).validate(),
+            Err(GraphError::PortKind)
+        );
+    }
+
+    #[test]
+    fn older_settings_get_defaults() {
+        let gain: NodeKind = serde_json::from_str(r#"{"type": "gain", "db": -3}"#).unwrap();
+        assert_eq!(
+            gain,
+            NodeKind::Gain {
+                db: -3.0,
+                depth: 1.0
+            }
+        );
+    }
+
+    #[test]
     fn rejects_duplicate_ids() {
         let graph = Graph {
-            nodes: vec![node(1, NodeKind::Mixer), node(1, NodeKind::Output)],
+            nodes: vec![node(1, NodeKind::Output), node(1, NodeKind::Output)],
             connections: vec![],
         };
         assert_eq!(graph.validate(), Err(GraphError::DuplicateNode(1)));
