@@ -3,9 +3,12 @@
 //! A [`Plan`] is built from the graph on the interface thread. Rendering it
 //! does not allocate or lock, so it can run in the audio callback.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
-use crate::{AudioBuffer, Graph, GraphError, NodeKind};
+use crate::{AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind};
 
 /// Longest block rendered at once.
 pub const MAX_BLOCK: usize = 1024;
@@ -13,21 +16,39 @@ pub const MAX_BLOCK: usize = 1024;
 /// Time taken by a level change, to avoid clicks.
 const RAMP_SECONDS: f32 = 0.01;
 
+/// Most steps a plan may have. Reading a node at different times repeats it
+/// and what feeds it, which can grow quickly.
+const MAX_STEPS: usize = 4096;
+
 /// A stereo block.
 type Block = [Vec<f32>; 2];
 
+/// Times and lengths are in frames.
 enum Operation {
     Source(Option<Arc<AudioBuffer>>),
-    Gain {
-        current: f32,
-        target: f32,
+    /// Multiplies each side by a level: gain and pan.
+    Level {
+        current: [f32; 2],
+        target: [f32; 2],
     },
-    /// Adds the inputs together; also what an output node does.
+    Fade {
+        fade_in: u64,
+        fade_out: u64,
+        length: u64,
+    },
+    /// Silences what is outside of `0..length`.
+    Trim {
+        length: u64,
+    },
+    /// Adds the inputs together: mixer, output, and concatenation, whose
+    /// inputs never overlap.
     Sum,
 }
 
 struct Step {
     node: u32,
+    /// The time of the node is the transport position plus this.
+    offset: i64,
     operation: Operation,
     /// Indices of earlier steps.
     inputs: Vec<usize>,
@@ -43,9 +64,37 @@ pub struct Plan {
     ramp: f32,
 }
 
+/// The nodes feeding each node, in the order of its inputs.
+type Feeds = HashMap<u32, Vec<(usize, u32)>>;
+
+/// The nodes leading to an output, each after the ones that feed it.
+fn processing_order(graph: &Graph, feeds: &Feeds) -> Vec<u32> {
+    let mut order = Vec::new();
+    let mut done = HashSet::new();
+    let mut stack: Vec<(u32, bool)> = graph
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Output)
+        .map(|n| (n.id, false))
+        .collect();
+    while let Some((node, inputs_done)) = stack.pop() {
+        if done.contains(&node) {
+            continue;
+        }
+        if inputs_done {
+            done.insert(node);
+            order.push(node);
+        } else {
+            stack.push((node, true));
+            stack.extend(feeds.get(&node).into_iter().flatten().map(|f| (f.1, false)));
+        }
+    }
+    order
+}
+
 impl Plan {
     /// Prepares the nodes that lead to an output. `clips` gives the decoded
-    /// audio of file nodes; a file node without one is silent.
+    /// audio of file nodes; a file node without one is silent and empty.
     pub fn new(
         graph: &Graph,
         clips: &HashMap<u32, Arc<AudioBuffer>>,
@@ -53,78 +102,130 @@ impl Plan {
     ) -> Result<Self, GraphError> {
         graph.validate()?;
         let kinds: HashMap<_, _> = graph.nodes.iter().map(|n| (n.id, &n.kind)).collect();
-        let mut sources: HashMap<u32, Vec<u32>> = HashMap::new();
+        let mut feeds = Feeds::new();
         for connection in &graph.connections {
-            sources
+            feeds
                 .entry(connection.to.node)
                 .or_default()
-                .push(connection.from.node);
+                .push((connection.to.port, connection.from.node));
+        }
+        feeds.values_mut().for_each(|f| f.sort_unstable());
+        let feeding = |node| feeds.get(&node).map_or(&[][..], Vec::as_slice);
+        // Negative and absurdly large times count as their nearest bound.
+        let frames_in =
+            |seconds: f64| (seconds.clamp(0.0, 1e6) * f64::from(sample_rate)).round() as u64;
+
+        let order = processing_order(graph, &feeds);
+        let mut lengths: HashMap<u32, u64> = HashMap::new();
+        for &node in &order {
+            let mut inputs = feeding(node).iter().map(|f| lengths[&f.1]);
+            let length = match kinds[&node] {
+                NodeKind::File { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                NodeKind::Trim { head, tail } => inputs
+                    .next()
+                    .unwrap_or(0)
+                    .saturating_sub(frames_in(*head) + frames_in(*tail)),
+                NodeKind::Concat { .. } => inputs.fold(0, u64::saturating_add),
+                _ => inputs.max().unwrap_or(0),
+            };
+            lengths.insert(node, length);
         }
 
-        // Depth first from the outputs, so inputs come before their users.
-        let mut order = Vec::new();
-        let mut visited = HashMap::new();
-        let mut stack: Vec<(u32, bool)> = graph
+        // Where each input of a node is read, relative to the node itself.
+        let read = |node: u32| -> Vec<(u32, i64)> {
+            let mut before = 0;
+            feeding(node)
+                .iter()
+                .map(|&(_, source)| {
+                    let shift = match kinds[&node] {
+                        NodeKind::Trim { head, .. } => frames_in(*head) as i64,
+                        NodeKind::Concat { .. } => {
+                            let shift = -(before as i64);
+                            before += lengths[&source];
+                            shift
+                        }
+                        _ => 0,
+                    };
+                    (source, shift)
+                })
+                .collect()
+        };
+
+        // One step per node and time at which it is read.
+        let mut steps: Vec<Step> = Vec::new();
+        let mut indices: HashMap<(u32, i64), usize> = HashMap::new();
+        let mut outputs = Vec::new();
+        let mut frames = 0;
+        let mut stack: Vec<(u32, i64, bool)> = graph
             .nodes
             .iter()
             .filter(|n| n.kind == NodeKind::Output)
-            .map(|n| (n.id, false))
+            .map(|n| (n.id, 0, false))
             .collect();
-        while let Some((node, inputs_done)) = stack.pop() {
-            if visited.contains_key(&node) {
+        while let Some((node, offset, inputs_done)) = stack.pop() {
+            if indices.contains_key(&(node, offset)) {
                 continue;
             }
-            if inputs_done {
-                visited.insert(node, order.len());
-                order.push(node);
-            } else {
-                stack.push((node, true));
-                for &source in sources.get(&node).into_iter().flatten() {
-                    stack.push((source, false));
+            if !inputs_done {
+                stack.push((node, offset, true));
+                stack.extend(
+                    read(node)
+                        .into_iter()
+                        .map(|(source, shift)| (source, offset + shift, false)),
+                );
+                if stack.len() > MAX_STEPS * MAX_INPUTS {
+                    return Err(GraphError::TooComplex);
                 }
+                continue;
             }
-        }
-
-        let mut frames = 0;
-        let mut outputs = Vec::new();
-        let steps: Vec<_> = order
-            .iter()
-            .enumerate()
-            .map(|(index, &node)| {
-                let operation = match kinds[&node] {
-                    NodeKind::File { .. } => {
-                        let clip = clips.get(&node).cloned();
-                        if let Some(clip) = &clip {
-                            frames = frames.max(clip.frames() as u64);
-                        }
-                        Operation::Source(clip)
+            if steps.len() == MAX_STEPS {
+                return Err(GraphError::TooComplex);
+            }
+            let operation = match *kinds[&node] {
+                NodeKind::File { .. } => Operation::Source(clips.get(&node).cloned()),
+                NodeKind::Gain { db } => {
+                    let level = [10f32.powf(db / 20.0); 2];
+                    Operation::Level {
+                        current: level,
+                        target: level,
                     }
-                    NodeKind::Gain { db } => {
-                        let target = 10f32.powf(db / 20.0);
-                        Operation::Gain {
-                            current: target,
-                            target,
-                        }
-                    }
-                    NodeKind::Mixer => Operation::Sum,
-                    NodeKind::Output => {
-                        outputs.push(index);
-                        Operation::Sum
-                    }
-                };
-                let inputs = sources
-                    .get(&node)
-                    .into_iter()
-                    .flatten()
-                    .map(|source| visited[source])
-                    .collect();
-                Step {
-                    node,
-                    operation,
-                    inputs,
                 }
-            })
-            .collect();
+                NodeKind::Pan { pan } => {
+                    // A balance: the far side is lowered, the near one kept.
+                    let pan = pan.clamp(-1.0, 1.0);
+                    let level = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
+                    Operation::Level {
+                        current: level,
+                        target: level,
+                    }
+                }
+                NodeKind::Fade { fade_in, fade_out } => Operation::Fade {
+                    fade_in: frames_in(fade_in),
+                    fade_out: frames_in(fade_out),
+                    length: lengths[&node],
+                },
+                NodeKind::Trim { .. } => Operation::Trim {
+                    length: lengths[&node],
+                },
+                NodeKind::Concat { .. } | NodeKind::Mixer { .. } => Operation::Sum,
+                NodeKind::Output => {
+                    outputs.push(steps.len());
+                    frames = frames.max(lengths[&node]);
+                    Operation::Sum
+                }
+            };
+            let inputs = read(node)
+                .into_iter()
+                .map(|(source, shift)| indices[&(source, offset + shift)])
+                .collect();
+            indices.insert((node, offset), steps.len());
+            steps.push(Step {
+                node,
+                offset,
+                operation,
+                inputs,
+            });
+        }
 
         let buffers = steps
             .iter()
@@ -139,12 +240,12 @@ impl Plan {
         })
     }
 
-    /// Length of the longest source heard.
+    /// Length of the longest output.
     pub fn frames(&self) -> u64 {
         self.frames
     }
 
-    /// The file nodes that can be heard.
+    /// The file nodes that can be heard, once per time they are read at.
     pub fn sources(&self) -> impl Iterator<Item = u32> + '_ {
         self.steps
             .iter()
@@ -155,9 +256,9 @@ impl Plan {
     /// Continues the level changes of the plan this one replaces.
     pub fn take_over(&mut self, previous: &Plan) {
         for step in &mut self.steps {
-            if let Operation::Gain { current, .. } = &mut step.operation {
+            if let Operation::Level { current, .. } = &mut step.operation {
                 let old = previous.steps.iter().find(|old| old.node == step.node);
-                if let Some(Operation::Gain { current: level, .. }) = old.map(|s| &s.operation) {
+                if let Some(Operation::Level { current: level, .. }) = old.map(|s| &s.operation) {
                     *current = *level;
                 }
             }
@@ -182,24 +283,62 @@ impl Plan {
                     }
                 }
             }
+            // The time of this node at the first sample of the block.
+            let start = position as i64 + step.offset;
+            let [first, second] = output;
+            let frames = first[..length]
+                .iter_mut()
+                .zip(&mut second[..length])
+                .zip(start..);
             match &mut step.operation {
                 Operation::Source(Some(clip)) => {
-                    let start = usize::try_from(position)
-                        .unwrap_or(usize::MAX)
-                        .min(clip.frames());
-                    let count = length.min(clip.frames() - start);
-                    for (channel, samples) in output.iter_mut().enumerate() {
+                    for ((a, b), time) in frames {
+                        let Some(time) = usize::try_from(time).ok().filter(|&t| t < clip.frames())
+                        else {
+                            continue;
+                        };
                         // A mono clip feeds both sides.
-                        let source = &clip.channels[channel.min(clip.channels.len() - 1)];
-                        samples[..count].copy_from_slice(&source[start..start + count]);
+                        *a = clip.channels[0][time];
+                        *b = clip.channels[1.min(clip.channels.len() - 1)][time];
                     }
                 }
-                Operation::Gain { current, target } => {
-                    let [first, second] = output;
-                    for (a, b) in first[..length].iter_mut().zip(&mut second[..length]) {
-                        *current += (*target - *current).clamp(-ramp, ramp);
-                        *a *= *current;
-                        *b *= *current;
+                Operation::Level { current, target } => {
+                    for ((a, b), _) in frames {
+                        for (level, target) in current.iter_mut().zip(target.iter()) {
+                            *level += (*target - *level).clamp(-ramp, ramp);
+                        }
+                        *a *= current[0];
+                        *b *= current[1];
+                    }
+                }
+                Operation::Fade {
+                    fade_in,
+                    fade_out,
+                    length,
+                } => {
+                    for ((a, b), time) in frames {
+                        let Ok(time) = u64::try_from(time) else {
+                            continue;
+                        };
+                        let mut level = 1.0;
+                        if time < *fade_in {
+                            level *= time as f32 / *fade_in as f32;
+                        }
+                        // Silent on the very last frame.
+                        let left = length.saturating_sub(time + 1);
+                        if left < *fade_out {
+                            level *= left as f32 / *fade_out as f32;
+                        }
+                        *a *= level;
+                        *b *= level;
+                    }
+                }
+                Operation::Trim { length } => {
+                    for ((a, b), time) in frames {
+                        if u64::try_from(time).map_or(true, |time| time >= *length) {
+                            *a = 0.0;
+                            *b = 0.0;
+                        }
                     }
                 }
                 Operation::Source(None) | Operation::Sum => {}
@@ -277,7 +416,7 @@ pub(crate) mod tests {
                 file(),
                 file(),
                 NodeKind::Gain { db: -20.0 },
-                NodeKind::Mixer,
+                NodeKind::Mixer { inputs: 2 },
                 NodeKind::Output,
             ],
             &[(0, 2, 0), (2, 3, 0), (1, 3, 1), (3, 4, 0)],
@@ -297,7 +436,7 @@ pub(crate) mod tests {
     #[test]
     fn a_source_can_feed_two_inputs() {
         let graph = graph(
-            &[file(), NodeKind::Mixer, NodeKind::Output],
+            &[file(), NodeKind::Mixer { inputs: 2 }, NodeKind::Output],
             &[(0, 1, 0), (0, 1, 1), (1, 2, 0)],
         );
         let clips = HashMap::from([(0, constant(0.25, 8))]);
@@ -332,5 +471,155 @@ pub(crate) mod tests {
         new.render(8, &mut left, &mut right);
         assert!(left[0] > 0.99, "starts where the old plan was");
         assert!((left[1023] - 0.001).abs() < 1e-5, "reaches the new level");
+    }
+
+    /// A clip whose samples are their own index, to see what is read.
+    fn counting(from: usize, frames: usize) -> Arc<AudioBuffer> {
+        Arc::new(AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![(from..from + frames).map(|i| i as f32).collect()],
+        })
+    }
+
+    /// The duration of `frames` frames, as stored in nodes.
+    fn seconds(frames: u32) -> f64 {
+        f64::from(frames) / f64::from(RATE)
+    }
+
+    /// The whole left side, rendered in blocks of three frames.
+    fn whole(plan: &mut Plan) -> Vec<f32> {
+        let mut sound = Vec::new();
+        let mut position = 0;
+        while position < plan.frames() {
+            let length = (plan.frames() - position).min(3) as usize;
+            let (mut left, mut right) = (vec![0.0; length], vec![0.0; length]);
+            plan.render(position, &mut left, &mut right);
+            sound.extend(left);
+            position += length as u64;
+        }
+        sound
+    }
+
+    fn trim(head: u32, tail: u32) -> NodeKind {
+        NodeKind::Trim {
+            head: seconds(head),
+            tail: seconds(tail),
+        }
+    }
+
+    const CONCAT: NodeKind = NodeKind::Concat { inputs: 2 };
+
+    #[test]
+    fn trim_removes_both_ends() {
+        let graph = graph(
+            &[file(), trim(2, 3), NodeKind::Output],
+            &[(0, 1, 0), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, counting(0, 10))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [2.0, 3.0, 4.0, 5.0, 6.0]);
+    }
+
+    #[test]
+    fn trimming_more_than_there_is_leaves_nothing() {
+        let graph = graph(
+            &[file(), trim(8, 8), NodeKind::Output],
+            &[(0, 1, 0), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, counting(0, 10))]);
+        assert_eq!(Plan::new(&graph, &clips, RATE).unwrap().frames(), 0);
+    }
+
+    #[test]
+    fn concatenates_in_input_order() {
+        // Wired to the second input first.
+        let graph = graph(
+            &[file(), file(), CONCAT, NodeKind::Output],
+            &[(1, 2, 1), (0, 2, 0), (2, 3, 0)],
+        );
+        let clips = HashMap::from([(0, counting(10, 4)), (1, counting(20, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [10.0, 11.0, 12.0, 13.0, 20.0, 21.0]);
+    }
+
+    #[test]
+    fn a_node_can_be_read_at_two_times() {
+        // The end of a file, followed by the whole file.
+        let graph = graph(
+            &[file(), trim(2, 0), CONCAT, NodeKind::Output],
+            &[(0, 1, 0), (1, 2, 0), (0, 2, 1), (2, 3, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 4))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [3.0, 4.0, 1.0, 2.0, 3.0, 4.0]);
+    }
+
+    #[test]
+    fn trims_a_concatenation_across_the_join() {
+        let graph = graph(
+            &[file(), file(), CONCAT, trim(2, 1), NodeKind::Output],
+            &[(0, 2, 0), (1, 2, 1), (2, 3, 0), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, counting(10, 3)), (1, counting(20, 3))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [12.0, 20.0, 21.0]);
+    }
+
+    #[test]
+    fn fades_from_and_to_silence() {
+        let fade = NodeKind::Fade {
+            fade_in: seconds(4),
+            fade_out: seconds(2),
+        };
+        let graph = graph(&[file(), fade, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+        let clips = HashMap::from([(0, constant(1.0, 8))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn pan_lowers_the_far_side() {
+        let sides = |pan| {
+            let graph = graph(
+                &[file(), NodeKind::Pan { pan }, NodeKind::Output],
+                &[(0, 1, 0), (1, 2, 0)],
+            );
+            let clips = HashMap::from([(0, constant(0.5, 8))]);
+            let (left, right) = render(&mut Plan::new(&graph, &clips, RATE).unwrap(), 0);
+            (left[0], right[0])
+        };
+        assert_eq!(sides(0.0), (0.5, 0.5));
+        assert_eq!(sides(-1.0), (0.5, 0.0));
+        assert_eq!(sides(0.5), (0.25, 0.5));
+    }
+
+    #[test]
+    fn a_mixer_takes_more_than_two_inputs() {
+        let graph = graph(
+            &[file(), NodeKind::Mixer { inputs: 3 }, NodeKind::Output],
+            &[(0, 1, 0), (0, 1, 1), (0, 1, 2), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, constant(0.25, 8))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(render(&mut plan, 0).0, vec![0.75; 8]);
+    }
+
+    #[test]
+    fn refuses_graphs_that_explode() {
+        // Each concatenation reads the previous one twice.
+        let mut kinds = vec![file()];
+        let mut wires = Vec::new();
+        for id in 1..=20 {
+            kinds.push(CONCAT);
+            wires.extend([(id - 1, id, 0), (id - 1, id, 1)]);
+        }
+        kinds.push(NodeKind::Output);
+        wires.push((20, 21, 0));
+        let graph = graph(&kinds, &wires);
+        let clips = HashMap::from([(0, constant(0.5, 8))]);
+        assert!(matches!(
+            Plan::new(&graph, &clips, RATE),
+            Err(GraphError::TooComplex)
+        ));
     }
 }

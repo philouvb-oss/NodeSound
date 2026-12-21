@@ -50,17 +50,21 @@ pub struct Playback {
 
 impl Playback {
     /// Sends the graph to the player if the sound changed. Returns a message if
-    /// the device was lost.
+    /// the graph cannot be played or the device was lost.
     pub fn update(&mut self, graph: &Graph, clips: Clips) -> Option<String> {
         if !self
             .sound
             .as_ref()
             .is_some_and(|sound| sound.matches(graph, &clips))
         {
-            // The editor only builds valid graphs.
-            if let Ok(plan) = Plan::new(graph, &clips, DEFAULT_SAMPLE_RATE) {
-                self.frames = plan.frames();
-                self.plan = Some(plan);
+            // The editor only builds valid graphs, but they can be too complex.
+            let mut failure = None;
+            match Plan::new(graph, &clips, DEFAULT_SAMPLE_RATE) {
+                Ok(plan) => {
+                    self.frames = plan.frames();
+                    self.plan = Some(plan);
+                }
+                Err(error) => failure = Some(format!("{}\n{error}", t!("error.graph"))),
             }
             self.sound = Some(Sound {
                 nodes: graph
@@ -71,6 +75,9 @@ impl Playback {
                 connections: graph.connections.clone(),
                 clips,
             });
+            if failure.is_some() {
+                return failure;
+            }
         }
         if self.player.as_ref().is_some_and(Player::failed) {
             self.position = self.position();

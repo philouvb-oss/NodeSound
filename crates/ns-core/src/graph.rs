@@ -4,7 +4,14 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-/// What a node does, with its settings.
+/// Most inputs a mixer or a concatenation can have.
+pub const MAX_INPUTS: usize = 16;
+
+fn two() -> usize {
+    2
+}
+
+/// What a node does, with its settings. Times are in seconds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NodeKind {
@@ -12,8 +19,22 @@ pub enum NodeKind {
     File { path: String },
     /// Changes the level, in decibels.
     Gain { db: f32 },
+    /// Raises the level from silence at the start, lowers it at the end.
+    Fade { fade_in: f64, fade_out: f64 },
+    /// Removes the start and the end.
+    Trim { head: f64, tail: f64 },
+    /// Moves the sound to the left (-1) or to the right (1).
+    Pan { pan: f32 },
+    /// Plays its inputs one after the other.
+    Concat {
+        #[serde(default = "two")]
+        inputs: usize,
+    },
     /// Adds its inputs together.
-    Mixer,
+    Mixer {
+        #[serde(default = "two")]
+        inputs: usize,
+    },
     /// What is heard and exported.
     Output,
 }
@@ -22,15 +43,19 @@ impl NodeKind {
     pub fn inputs(&self) -> usize {
         match self {
             Self::File { .. } => 0,
-            Self::Gain { .. } | Self::Output => 1,
-            Self::Mixer => 2,
+            Self::Gain { .. }
+            | Self::Fade { .. }
+            | Self::Trim { .. }
+            | Self::Pan { .. }
+            | Self::Output => 1,
+            Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
         }
     }
 
     pub fn outputs(&self) -> usize {
         match self {
             Self::Output => 0,
-            Self::File { .. } | Self::Gain { .. } | Self::Mixer => 1,
+            _ => 1,
         }
     }
 }
@@ -75,6 +100,10 @@ pub enum GraphError {
     InputTaken(Port),
     #[error("the graph contains a cycle")]
     Cycle,
+    #[error("node {0} has an invalid number of inputs")]
+    InputCount(u32),
+    #[error("the graph is too complex to be processed")]
+    TooComplex,
 }
 
 impl Graph {
@@ -84,6 +113,11 @@ impl Graph {
         for node in &self.nodes {
             if kinds.insert(node.id, &node.kind).is_some() {
                 return Err(GraphError::DuplicateNode(node.id));
+            }
+            if let NodeKind::Concat { inputs } | NodeKind::Mixer { inputs } = node.kind
+                && !(2..=MAX_INPUTS).contains(&inputs)
+            {
+                return Err(GraphError::InputCount(node.id));
             }
         }
         let kind = |id| kinds.get(&id).copied().ok_or(GraphError::UnknownNode(id));
@@ -189,9 +223,20 @@ mod tests {
     }
 
     #[test]
+    fn mixers_without_a_count_have_two_inputs() {
+        let mixer: NodeKind = serde_json::from_str(r#"{"type": "mixer"}"#).unwrap();
+        assert_eq!(mixer.inputs(), 2);
+        let graph = Graph {
+            nodes: vec![node(0, NodeKind::Mixer { inputs: 1000 })],
+            connections: vec![],
+        };
+        assert_eq!(graph.validate(), Err(GraphError::InputCount(0)));
+    }
+
+    #[test]
     fn rejects_duplicate_ids() {
         let graph = Graph {
-            nodes: vec![node(1, NodeKind::Mixer), node(1, NodeKind::Output)],
+            nodes: vec![node(1, NodeKind::Output), node(1, NodeKind::Output)],
             connections: vec![],
         };
         assert_eq!(graph.validate(), Err(GraphError::DuplicateNode(1)));

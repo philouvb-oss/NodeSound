@@ -4,10 +4,10 @@ use std::path::Path;
 
 use eframe::egui::{self, Color32, Pos2, Ui};
 use egui_snarl::{
-    InPin, NodeId, OutPin, Snarl,
+    InPin, InPinId, NodeId, OutPin, Snarl,
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
-use ns_core::{NodeKind, creates_cycle};
+use ns_core::{MAX_INPUTS, NodeKind, creates_cycle};
 use ns_media::Clip;
 use rust_i18n::t;
 
@@ -25,7 +25,17 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
             path: String::new(),
         },
         NodeKind::Gain { db: 0.0 },
-        NodeKind::Mixer,
+        NodeKind::Fade {
+            fade_in: 1.0,
+            fade_out: 1.0,
+        },
+        NodeKind::Trim {
+            head: 0.0,
+            tail: 0.0,
+        },
+        NodeKind::Pan { pan: 0.0 },
+        NodeKind::Mixer { inputs: 2 },
+        NodeKind::Concat { inputs: 2 },
         NodeKind::Output,
     ];
     let mut chosen = None;
@@ -42,7 +52,11 @@ fn name(kind: &NodeKind) -> String {
     match kind {
         NodeKind::File { .. } => t!("node.file"),
         NodeKind::Gain { .. } => t!("node.gain"),
-        NodeKind::Mixer => t!("node.mixer"),
+        NodeKind::Fade { .. } => t!("node.fade"),
+        NodeKind::Trim { .. } => t!("node.trim"),
+        NodeKind::Pan { .. } => t!("node.pan"),
+        NodeKind::Mixer { .. } => t!("node.mixer"),
+        NodeKind::Concat { .. } => t!("node.concat"),
         NodeKind::Output => t!("node.output"),
     }
     .into_owned()
@@ -108,6 +122,51 @@ fn describe(clip: &Clip) -> String {
     )
 }
 
+/// Labelled durations, in seconds.
+fn times(ui: &mut Ui, fields: [(&str, &mut f64); 2]) {
+    ui.vertical(|ui| {
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+        for (label, value) in fields {
+            ui.horizontal(|ui| {
+                ui.label(t!(label));
+                ui.add(
+                    egui::DragValue::new(value)
+                        .range(0.0..=36_000.0)
+                        .speed(0.05)
+                        .max_decimals(3)
+                        .suffix(" s"),
+                );
+            });
+        }
+    });
+}
+
+/// Buttons to add or remove inputs.
+fn input_count(ui: &mut Ui, inputs: &mut usize) {
+    ui.horizontal(|ui| {
+        let fewer = ui.add_enabled(*inputs > 2, egui::Button::new("−"));
+        if fewer.on_hover_text(t!("node.remove_input")).clicked() {
+            *inputs -= 1;
+        }
+        let more = ui.add_enabled(*inputs < MAX_INPUTS, egui::Button::new("+"));
+        if more.on_hover_text(t!("node.add_input")).clicked() {
+            *inputs += 1;
+        }
+    });
+}
+
+/// How a pan position is written: centre, or how far to one side.
+fn balance(pan: f64) -> String {
+    let percent = (pan.abs() * 100.0).round();
+    if percent == 0.0 {
+        t!("pan.center").into_owned()
+    } else if pan < 0.0 {
+        t!("pan.left", n = percent).into_owned()
+    } else {
+        t!("pan.right", n = percent).into_owned()
+    }
+}
+
 fn pin() -> impl SnarlPin + 'static {
     PinInfo::circle().with_fill(AUDIO_PIN)
 }
@@ -160,7 +219,7 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
     }
 
     fn has_body(&mut self, node: &NodeKind) -> bool {
-        matches!(node, NodeKind::File { .. } | NodeKind::Gain { .. })
+        !matches!(node, NodeKind::Output)
     }
 
     fn show_body(
@@ -171,12 +230,27 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<NodeKind>,
     ) {
+        let before = snarl[node].inputs();
         match &mut snarl[node] {
             NodeKind::File { path } => file_body(ui, path, self.library),
             NodeKind::Gain { db } => {
                 ui.add(egui::Slider::new(db, -60.0..=24.0).suffix(" dB"));
             }
-            NodeKind::Mixer | NodeKind::Output => {}
+            NodeKind::Fade { fade_in, fade_out } => {
+                times(ui, [("fade.in", fade_in), ("fade.out", fade_out)]);
+            }
+            NodeKind::Trim { head, tail } => {
+                times(ui, [("trim.head", head), ("trim.tail", tail)]);
+            }
+            NodeKind::Pan { pan } => {
+                ui.add(egui::Slider::new(pan, -1.0..=1.0).custom_formatter(|v, _| balance(v)));
+            }
+            NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
+            NodeKind::Output => {}
+        }
+        // Unplug the wires of removed inputs.
+        for input in snarl[node].inputs()..before {
+            snarl.drop_inputs(InPinId { node, input });
         }
     }
 

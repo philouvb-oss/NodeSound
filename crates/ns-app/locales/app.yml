@@ -211,3 +211,59 @@ export.nothing:
 export.not_loaded:
   en: "A connected file is still loading or unreadable."
   fr: "Un fichier relié est encore en chargement ou illisible."
+
+node.fade:
+  en: "Fade"
+  fr: "Fondu"
+
+node.trim:
+  en: "Trim"
+  fr: "Découpe"
+
+node.pan:
+  en: "Pan"
+  fr: "Panoramique"
+
+node.concat:
+  en: "Concatenate"
+  fr: "Concaténation"
+
+node.add_input:
+  en: "Add an input"
+  fr: "Ajouter une entrée"
+
+node.remove_input:
+  en: "Remove the last input"
+  fr: "Retirer la dernière entrée"
+
+fade.in:
+  en: "Fade in"
+  fr: "Fondu d’entrée"
+
+fade.out:
+  en: "Fade out"
+  fr: "Fondu de sortie"
+
+trim.head:
+  en: "Cut from the start"
+  fr: "Retirer au début"
+
+trim.tail:
+  en: "Cut from the end"
+  fr: "Retirer à la fin"
+
+pan.center:
+  en: "Centre"
+  fr: "Centre"
+
+pan.left:
+  en: "Left %{n} %"
+  fr: "Gauche %{n} %"
+
+pan.right:
+  en: "Right %{n} %"
+  fr: "Droite %{n} %"
+
+error.graph:
+  en: "This graph cannot be processed"
+  fr: "Ce graphe ne peut pas être traité"
