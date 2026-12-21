@@ -1,6 +1,7 @@
 # NodeSound
 
 A node-based audio editor for Linux, written in Rust with [egui](https://github.com/emilk/egui).
+The interface is available in English, French and Dutch.
 
 Early development: see [ROADMAP.md](ROADMAP.md).
 

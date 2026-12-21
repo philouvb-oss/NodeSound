@@ -18,6 +18,8 @@ use crate::{
 };
 
 const LANGUAGE_KEY: &str = "language";
+/// The languages of the interface, with their own names.
+const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
 
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
@@ -62,11 +64,7 @@ impl App {
             .and_then(|storage| storage.get_string(LANGUAGE_KEY))
             .or_else(system_locale)
             .unwrap_or_default();
-        rust_i18n::set_locale(if language.starts_with("fr") {
-            "fr"
-        } else {
-            "en"
-        });
+        rust_i18n::set_locale(interface_language(&language));
         let mut app = Self::default();
         if let Some(path) = project {
             app.open(path);
@@ -255,7 +253,7 @@ impl App {
                 }
             });
             ui.menu_button(t!("menu.language"), |ui| {
-                for (locale, label) in [("fr", "Français"), ("en", "English")] {
+                for (locale, label) in LANGUAGES {
                     if ui.radio(&*rust_i18n::locale() == locale, label).clicked() {
                         rust_i18n::set_locale(locale);
                         ui.close();
@@ -372,6 +370,16 @@ impl App {
     }
 }
 
+/// The interface language for a locale such as `nl_BE.UTF-8`: English if it
+/// is not translated.
+fn interface_language(locale: &str) -> &'static str {
+    LANGUAGES
+        .iter()
+        .map(|&(code, _)| code)
+        .find(|code| locale.starts_with(code))
+        .unwrap_or("en")
+}
+
 /// The locale for messages, following the POSIX precedence.
 fn system_locale() -> Option<String> {
     ["LC_ALL", "LC_MESSAGES", "LANG"]
@@ -459,6 +467,19 @@ mod tests {
         });
         // Nothing is painted.
         output.textures_delta.clear();
+    }
+
+    #[test]
+    fn picks_the_language_of_the_locale() {
+        for (locale, language) in [
+            ("fr_FR.UTF-8", "fr"),
+            ("nl_BE.UTF-8", "nl"),
+            ("nl", "nl"),
+            ("de_DE.UTF-8", "en"),
+            ("", "en"),
+        ] {
+            assert_eq!(interface_language(locale), language, "{locale}");
+        }
     }
 
     #[test]
