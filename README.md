@@ -23,7 +23,7 @@ The FFmpeg (6.1 or later) and ALSA development libraries are needed. On Debian o
 
 ```sh
 sudo apt install clang libclang-dev pkg-config ffmpeg libasound2-dev \
-  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+  libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 ```
 
 ```sh
@@ -41,6 +41,7 @@ What reaches an output node is heard: the space bar plays and pauses.
 | Node | What it does |
 |---|---|
 | Audio file | Any audio file, or the sound of a video |
+| Video | A video file: choose where it starts and ends, and use its sound (video output and export to come) |
 | Gain | Changes the level |
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
