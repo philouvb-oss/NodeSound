@@ -30,7 +30,13 @@ fn plan(amplitude: f32, gain: f32) -> Plan {
     let graph = Graph {
         nodes: vec![
             node(0, file),
-            node(1, NodeKind::Gain { db: gain }),
+            node(
+                1,
+                NodeKind::Gain {
+                    db: gain,
+                    depth: 1.0,
+                },
+            ),
             node(2, NodeKind::Output),
         ],
         connections: vec![wire(0, 1), wire(1, 2)],

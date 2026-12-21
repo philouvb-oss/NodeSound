@@ -6,12 +6,14 @@ pub mod effects;
 pub mod engine;
 pub mod graph;
 pub mod project;
+pub mod synth;
 pub mod transport;
 
 pub use audio::{AudioBuffer, DEFAULT_SAMPLE_RATE};
 pub use engine::Plan;
 pub use graph::{
-    Connection, FilterMode, Graph, GraphError, MAX_INPUTS, Node, NodeKind, Port, creates_cycle,
+    Connection, FilterMode, Graph, GraphError, MAX_INPUTS, Node, NodeKind, NoiseColor, Port,
+    PortKind, Waveshape, creates_cycle,
 };
 pub use project::{ProjectError, load, save};
 pub use transport::Transport;

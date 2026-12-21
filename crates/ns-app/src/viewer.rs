@@ -8,8 +8,9 @@ use egui_snarl::{
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{
-    FilterMode, MAX_INPUTS, NodeKind, creates_cycle,
+    FilterMode, MAX_INPUTS, NodeKind, NoiseColor, PortKind, Waveshape, creates_cycle,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
+    synth::{MAX_DURATION, MAX_OCTAVES},
 };
 use ns_media::Clip;
 use rust_i18n::t;
@@ -22,6 +23,7 @@ use crate::{
 };
 
 const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
+const CONTROL_PIN: Color32 = Color32::from_rgb(230, 160, 60);
 
 /// The "add a node" entries, shared by the menu bar and the right-click menu.
 pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
@@ -29,7 +31,34 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
         NodeKind::File {
             path: String::new(),
         },
-        NodeKind::Gain { db: 0.0 },
+        NodeKind::Oscillator {
+            wave: Waveshape::Sine,
+            frequency: 440.0,
+            level: -12.0,
+            duration: 5.0,
+            pitch: 1.0,
+            depth: 1.0,
+        },
+        NodeKind::Noise {
+            color: NoiseColor::White,
+            level: -18.0,
+            duration: 5.0,
+        },
+        NodeKind::Lfo {
+            wave: Waveshape::Sine,
+            rate: 2.0,
+        },
+        NodeKind::Envelope {
+            attack: 0.05,
+            decay: 0.2,
+            sustain: 0.7,
+            hold: 1.0,
+            release: 0.5,
+        },
+        NodeKind::Gain {
+            db: 0.0,
+            depth: 1.0,
+        },
         NodeKind::Fade {
             fade_in: 1.0,
             fade_out: 1.0,
@@ -38,13 +67,17 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
             head: 0.0,
             tail: 0.0,
         },
-        NodeKind::Pan { pan: 0.0 },
+        NodeKind::Pan {
+            pan: 0.0,
+            depth: 1.0,
+        },
         NodeKind::Mixer { inputs: 2 },
         NodeKind::Concat { inputs: 2 },
         NodeKind::Filter {
             mode: FilterMode::LowPass,
             frequency: 1_000.0,
             q: 0.707,
+            octaves: 2.0,
         },
         NodeKind::Equalizer {
             low: 0.0,
@@ -80,7 +113,11 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
         // The first node of each group.
         if matches!(
             kind,
-            NodeKind::Gain { .. } | NodeKind::Filter { .. } | NodeKind::Meter | NodeKind::Output
+            NodeKind::Lfo { .. }
+                | NodeKind::Gain { .. }
+                | NodeKind::Filter { .. }
+                | NodeKind::Meter
+                | NodeKind::Output
         ) {
             ui.separator();
         }
@@ -95,6 +132,10 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
 fn name(kind: &NodeKind) -> String {
     match kind {
         NodeKind::File { .. } => t!("node.file"),
+        NodeKind::Oscillator { .. } => t!("node.oscillator"),
+        NodeKind::Noise { .. } => t!("node.noise"),
+        NodeKind::Lfo { .. } => t!("node.lfo"),
+        NodeKind::Envelope { .. } => t!("node.envelope"),
         NodeKind::Gain { .. } => t!("node.gain"),
         NodeKind::Fade { .. } => t!("node.fade"),
         NodeKind::Trim { .. } => t!("node.trim"),
@@ -286,8 +327,59 @@ fn balance(pan: f64) -> String {
     }
 }
 
-fn pin() -> impl SnarlPin + 'static {
-    PinInfo::circle().with_fill(AUDIO_PIN)
+/// Sound pins are green circles, control pins orange squares.
+fn pin(kind: PortKind) -> impl SnarlPin + 'static {
+    match kind {
+        PortKind::Audio => PinInfo::circle().with_fill(AUDIO_PIN),
+        PortKind::Control => PinInfo::square().with_fill(CONTROL_PIN),
+    }
+}
+
+/// What a control input acts on.
+fn control_label(kind: &NodeKind, port: usize) -> &'static str {
+    match kind {
+        NodeKind::Gain { .. } => "pin.volume",
+        NodeKind::Pan { .. } => "pin.pan",
+        NodeKind::Filter { .. } => "pin.frequency",
+        _ if port == 0 => "pin.pitch",
+        _ => "pin.volume",
+    }
+}
+
+fn wave_buttons(ui: &mut Ui, wave: &mut Waveshape) {
+    ui.horizontal(|ui| {
+        for (value, label) in [
+            (Waveshape::Sine, "wave.sine"),
+            (Waveshape::Square, "wave.square"),
+            (Waveshape::Saw, "wave.saw"),
+            (Waveshape::Triangle, "wave.triangle"),
+        ] {
+            ui.selectable_value(wave, value, t!(label));
+        }
+    });
+}
+
+fn level_slider(value: &mut f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, -60.0..=0.0).suffix(" dB")
+}
+
+fn duration_value(value: &mut f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .range(0.0..=MAX_DURATION)
+        .speed(0.1)
+        .max_decimals(3)
+        .suffix(" s")
+}
+
+fn seconds_slider(value: &mut f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, 0.0..=60.0)
+        .logarithmic(true)
+        .max_decimals(3)
+        .suffix(" s")
+}
+
+fn octave_slider(value: &mut f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, -MAX_OCTAVES..=MAX_OCTAVES).max_decimals(2)
 }
 
 /// Offered first in the file dialog; FFmpeg reads many more.
@@ -319,12 +411,17 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<NodeKind>,
     ) -> impl SnarlPin + 'static {
-        if snarl[pin_id.id.node].inputs() > 1 {
-            ui.label(t!("pin.input_n", n = pin_id.id.input + 1));
-        } else {
-            ui.label(t!("pin.input"));
-        }
-        pin()
+        let node = &snarl[pin_id.id.node];
+        let port = pin_id.id.input;
+        let kind = node.input_kind(port);
+        match kind {
+            PortKind::Control => ui.label(t!(control_label(node, port))),
+            PortKind::Audio if matches!(node, NodeKind::Concat { .. } | NodeKind::Mixer { .. }) => {
+                ui.label(t!("pin.input_n", n = port + 1))
+            }
+            PortKind::Audio => ui.label(t!("pin.input")),
+        };
+        pin(kind)
     }
 
     fn outputs(&mut self, node: &NodeKind) -> usize {
@@ -333,12 +430,12 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
 
     fn show_output(
         &mut self,
-        _: &OutPin,
+        pin_id: &OutPin,
         ui: &mut Ui,
-        _: &mut Snarl<NodeKind>,
+        snarl: &mut Snarl<NodeKind>,
     ) -> impl SnarlPin + 'static {
         ui.label(t!("pin.output"));
-        pin()
+        pin(snarl[pin_id.id.node].output_kind())
     }
 
     fn has_body(&mut self, node: &NodeKind) -> bool {
@@ -348,17 +445,97 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
     fn show_body(
         &mut self,
         node: NodeId,
-        _: &[InPin],
+        inputs: &[InPin],
         _: &[OutPin],
         ui: &mut Ui,
         snarl: &mut Snarl<NodeKind>,
     ) {
+        // Settings of a control only show when something is wired to it.
+        let wired = |port: usize| inputs.get(port).is_some_and(|i| !i.remotes.is_empty());
         let before = snarl[node].inputs();
         let id = u32::try_from(node.0).expect("node id fits in u32");
         match &mut snarl[node] {
             NodeKind::File { path } => file_body(ui, path, self.library),
-            NodeKind::Gain { db } => {
-                ui.add(egui::Slider::new(db, -60.0..=24.0).suffix(" dB"));
+            NodeKind::Oscillator {
+                wave,
+                frequency,
+                level,
+                duration,
+                pitch,
+                depth,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    wave_buttons(ui, wave);
+                    egui::Grid::new(("settings", id)).show(ui, |ui| {
+                        row(ui, "filter.frequency", hertz_slider(frequency));
+                        row(ui, "synth.level", level_slider(level));
+                        row(ui, "synth.duration", duration_value(duration));
+                        if wired(0) {
+                            row(ui, "synth.pitch", octave_slider(pitch));
+                        }
+                        if wired(1) {
+                            row(ui, "control.depth", percent_slider(depth, 1.0));
+                        }
+                    });
+                });
+            }
+            NodeKind::Noise {
+                color,
+                level,
+                duration,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(color, NoiseColor::White, t!("noise.white"));
+                        ui.selectable_value(color, NoiseColor::Pink, t!("noise.pink"));
+                    });
+                    egui::Grid::new(("settings", id)).show(ui, |ui| {
+                        row(ui, "synth.level", level_slider(level));
+                        row(ui, "synth.duration", duration_value(duration));
+                    });
+                });
+            }
+            NodeKind::Lfo { wave, rate } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    wave_buttons(ui, wave);
+                    ui.horizontal(|ui| {
+                        ui.label(t!("lfo.rate"));
+                        ui.add(
+                            egui::Slider::new(rate, 0.01..=100.0)
+                                .logarithmic(true)
+                                .max_decimals(2)
+                                .suffix(" Hz"),
+                        );
+                    });
+                });
+            }
+            NodeKind::Envelope {
+                attack,
+                decay,
+                sustain,
+                hold,
+                release,
+            } => settings(ui, id, |ui| {
+                row(ui, "compressor.attack", seconds_slider(attack));
+                row(ui, "envelope.decay", seconds_slider(decay));
+                row(ui, "envelope.sustain", percent_slider(sustain, 1.0));
+                row(ui, "envelope.hold", seconds_slider(hold));
+                row(ui, "compressor.release", seconds_slider(release));
+            }),
+            NodeKind::Gain { db, depth } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.add(egui::Slider::new(db, -60.0..=24.0).suffix(" dB"));
+                    if wired(1) {
+                        ui.horizontal(|ui| {
+                            ui.label(t!("control.depth"));
+                            ui.add(percent_slider(depth, 1.0));
+                        });
+                    }
+                });
             }
             NodeKind::Fade { fade_in, fade_out } => {
                 times(ui, [("fade.in", fade_in), ("fade.out", fade_out)]);
@@ -366,11 +543,35 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
             NodeKind::Trim { head, tail } => {
                 times(ui, [("trim.head", head), ("trim.tail", tail)]);
             }
-            NodeKind::Pan { pan } => {
-                ui.add(egui::Slider::new(pan, -1.0..=1.0).custom_formatter(|v, _| balance(v)));
+            NodeKind::Pan { pan, depth } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.add(egui::Slider::new(pan, -1.0..=1.0).custom_formatter(|v, _| balance(v)));
+                    if wired(1) {
+                        ui.horizontal(|ui| {
+                            ui.label(t!("control.depth"));
+                            ui.add(percent_slider(depth, 1.0));
+                        });
+                    }
+                });
             }
             NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
-            NodeKind::Filter { mode, frequency, q } => filter_body(ui, mode, frequency, q),
+            NodeKind::Filter {
+                mode,
+                frequency,
+                q,
+                octaves,
+            } => {
+                ui.vertical(|ui| {
+                    filter_body(ui, mode, frequency, q);
+                    if wired(1) {
+                        ui.horizontal(|ui| {
+                            ui.label(t!("filter.octaves"));
+                            ui.add(octave_slider(octaves));
+                        });
+                    }
+                });
+            }
             NodeKind::Equalizer {
                 low,
                 mid,
@@ -445,6 +646,9 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
     }
 
     fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeKind>) {
+        if snarl[from.id.node].output_kind() != snarl[to.id.node].input_kind(to.id.input) {
+            return;
+        }
         let wires = snarl.wires().map(|(from, to)| (from.node, to.node));
         if creates_cycle(wires, from.id.node, to.id.node) {
             return;
