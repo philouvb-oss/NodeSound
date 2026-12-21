@@ -1,0 +1,371 @@
+//! Video files: what they contain, their sound, and pictures for the editor.
+
+use std::{path::Path, sync::Arc};
+
+use ffmpeg_next::{
+    self as ffmpeg, codec, format, format::Pixel, frame, media, software::scaling, threading,
+};
+use ns_core::AudioBuffer;
+
+use crate::{Clip, MAX_SAMPLES, MediaError, SourceInfo, decode_audio, open};
+
+/// Seconds ahead for which decoding up to a picture beats seeking to it.
+const SEEK_AHEAD: f64 = 2.0;
+const MICROSECONDS: f64 = 1e6;
+
+/// What a video contains.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VideoInfo {
+    /// In seconds.
+    pub duration: f64,
+    /// As shown, after rotation.
+    pub width: u32,
+    pub height: u32,
+    /// Pictures per second, on average; zero if unknown.
+    pub frame_rate: f64,
+    /// Clockwise turns of a quarter needed to show the pictures upright.
+    pub quarter_turns: u8,
+    pub codec: String,
+    pub has_audio: bool,
+}
+
+/// A picture, as rows of red, green and blue bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    pub width: usize,
+    pub height: usize,
+    pub rgb: Vec<u8>,
+}
+
+impl Picture {
+    /// Turned clockwise by quarters.
+    fn turned(self, quarters: u8) -> Self {
+        let (w, h) = (self.width, self.height);
+        let (width, height) = if quarters % 2 == 1 { (h, w) } else { (w, h) };
+        if quarters.is_multiple_of(4) {
+            return self;
+        }
+        let mut rgb = Vec::with_capacity(self.rgb.len());
+        for y in 0..height {
+            for x in 0..width {
+                let (from_x, from_y) = match quarters % 4 {
+                    1 => (y, h - 1 - x),
+                    2 => (w - 1 - x, h - 1 - y),
+                    _ => (w - 1 - y, x),
+                };
+                let start = (from_y * w + from_x) * 3;
+                rgb.extend_from_slice(&self.rgb[start..start + 3]);
+            }
+        }
+        Self { width, height, rgb }
+    }
+}
+
+/// The video track of a file: not a cover picture attached to music.
+fn video_stream(input: &format::context::Input) -> Result<format::stream::Stream<'_>, MediaError> {
+    input
+        .streams()
+        .best(media::Type::Video)
+        .filter(|s| {
+            !s.disposition()
+                .contains(format::stream::Disposition::ATTACHED_PIC)
+        })
+        .ok_or(MediaError::NoVideo)
+}
+
+/// When a stream starts, in seconds.
+fn start_of(stream: &format::stream::Stream) -> f64 {
+    match stream.start_time() {
+        ffmpeg::ffi::AV_NOPTS_VALUE => 0.0,
+        start => start as f64 * f64::from(stream.time_base()),
+    }
+}
+
+/// Clockwise quarter turns asked for by a display matrix: nine 16.16 numbers.
+fn quarter_turns(matrix: &[u8]) -> u8 {
+    let value = |index: usize| {
+        matrix
+            .get(index * 4..index * 4 + 4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0.0, |bytes| f64::from(i32::from_ne_bytes(bytes)))
+    };
+    let degrees = value(1).atan2(value(0)).to_degrees();
+    ((degrees / 90.0).round() as i32).rem_euclid(4) as u8
+}
+
+struct Decoded {
+    /// In seconds from the start of the video.
+    time: f64,
+    frame: frame::Video,
+}
+
+/// The pixel format and sizes a scaler was built for.
+type Scaling = (Pixel, u32, u32, u32, u32);
+
+/// Reads pictures of a video at chosen times.
+pub struct Reader {
+    input: format::context::Input,
+    decoder: codec::decoder::Video,
+    index: usize,
+    time_base: f64,
+    start: f64,
+    info: VideoInfo,
+    /// The last picture not after the time asked, and the one after it.
+    current: Option<Decoded>,
+    next: Option<Decoded>,
+    /// No more packets to read.
+    ended: bool,
+    scaler: Option<(Scaling, scaling::Context)>,
+}
+
+impl Reader {
+    pub fn open(path: &Path) -> Result<Self, MediaError> {
+        let input = open(path)?;
+        let stream = video_stream(&input)?;
+        let mut context = codec::context::Context::from_parameters(stream.parameters())?;
+        context.set_threading(threading::Config {
+            kind: threading::Type::Frame,
+            ..Default::default()
+        });
+        let decoder = context.decoder().video()?;
+        let index = stream.index();
+        let time_base = f64::from(stream.time_base());
+        let start = start_of(&stream);
+        let duration = match stream.duration() {
+            ticks if ticks > 0 => ticks as f64 * time_base,
+            // Some containers only know the length of the whole file.
+            _ => input.duration().max(0) as f64 / MICROSECONDS,
+        };
+        let frame_rate = stream.avg_frame_rate();
+        let frame_rate = if frame_rate.denominator() == 0 {
+            0.0
+        } else {
+            f64::from(frame_rate)
+        };
+        let turns = stream
+            .side_data()
+            .find(|d| d.kind() == codec::packet::side_data::Type::DisplayMatrix)
+            .map(|d| quarter_turns(d.data()));
+        let info = VideoInfo {
+            duration,
+            width: decoder.width(),
+            height: decoder.height(),
+            frame_rate,
+            quarter_turns: turns.unwrap_or(0),
+            codec: decoder.id().name().to_owned(),
+            has_audio: input.streams().best(media::Type::Audio).is_some(),
+        };
+        let mut reader = Self {
+            input,
+            decoder,
+            index,
+            time_base,
+            start,
+            info,
+            current: None,
+            next: None,
+            ended: false,
+            scaler: None,
+        };
+        // Depending on the FFmpeg version, only pictures carry the rotation.
+        let first = reader.decode()?.ok_or(MediaError::NoVideo)?;
+        if turns.is_none()
+            && let Some(data) = first.frame.side_data(frame::side_data::Type::DisplayMatrix)
+        {
+            reader.info.quarter_turns = quarter_turns(data.data());
+        }
+        if reader.info.quarter_turns % 2 == 1 {
+            std::mem::swap(&mut reader.info.width, &mut reader.info.height);
+        }
+        reader.next = Some(first);
+        Ok(reader)
+    }
+
+    pub fn info(&self) -> &VideoInfo {
+        &self.info
+    }
+
+    /// The picture shown `time` seconds after the start, shrunk to fit in
+    /// `width` by `height`.
+    pub fn picture(&mut self, time: f64, width: u32, height: u32) -> Result<Picture, MediaError> {
+        let time = time.max(0.0);
+        let behind = self.current.as_ref().is_some_and(|c| time < c.time);
+        let far = self
+            .current
+            .as_ref()
+            .is_some_and(|c| time > c.time + SEEK_AHEAD);
+        if behind || far {
+            self.seek(time)?;
+        }
+        // Half a millisecond forgives rounded times.
+        loop {
+            if self.next.is_none() {
+                self.next = self.decode()?;
+            }
+            match self.next.take() {
+                Some(next) if next.time <= time + 5e-4 || self.current.is_none() => {
+                    self.current = Some(next);
+                }
+                later => {
+                    self.next = later;
+                    break;
+                }
+            }
+        }
+        self.scaled(width, height)
+    }
+
+    /// Goes to the key picture at or before `time`.
+    fn seek(&mut self, time: f64) -> Result<(), MediaError> {
+        let target = ((self.start + time) * MICROSECONDS) as i64;
+        // Before the first key picture, there is only the start to go to.
+        if self.input.seek(target, ..target).is_err() {
+            self.input.seek(0, ..)?;
+        }
+        self.decoder.flush();
+        self.current = None;
+        self.next = None;
+        self.ended = false;
+        Ok(())
+    }
+
+    /// The next picture, or none at the end.
+    fn decode(&mut self) -> Result<Option<Decoded>, MediaError> {
+        let mut frame = frame::Video::empty();
+        loop {
+            if self.decoder.receive_frame(&mut frame).is_ok() {
+                let time = frame.timestamp().map_or_else(
+                    || self.current.as_ref().map_or(0.0, |c| c.time),
+                    |ticks| ticks as f64 * self.time_base - self.start,
+                );
+                return Ok(Some(Decoded { time, frame }));
+            }
+            if self.ended {
+                return Ok(None);
+            }
+            let packet = self
+                .input
+                .packets()
+                .find(|(stream, _)| stream.index() == self.index);
+            match packet {
+                Some((_, packet)) => match self.decoder.send_packet(&packet) {
+                    // A damaged packet is skipped.
+                    Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
+                    Err(error) => return Err(error.into()),
+                },
+                None => {
+                    self.decoder.send_eof()?;
+                    self.ended = true;
+                }
+            }
+        }
+    }
+
+    fn scaled(&mut self, width: u32, height: u32) -> Result<Picture, MediaError> {
+        let Some(current) = &self.current else {
+            return Err(MediaError::Empty);
+        };
+        let frame = &current.frame;
+        let turns = self.info.quarter_turns;
+        // The box to fit in, before turning.
+        let (width, height) = if turns % 2 == 1 {
+            (height, width)
+        } else {
+            (width, height)
+        };
+        let ratio = (f64::from(width) / f64::from(frame.width().max(1)))
+            .min(f64::from(height) / f64::from(frame.height().max(1)))
+            .min(1.0);
+        let size = |length: u32| ((f64::from(length) * ratio).round() as u32).max(1);
+        let (to_width, to_height) = (size(frame.width()), size(frame.height()));
+        let key = (
+            frame.format(),
+            frame.width(),
+            frame.height(),
+            to_width,
+            to_height,
+        );
+        if self.scaler.as_ref().is_none_or(|(k, _)| *k != key) {
+            let scaler = scaling::Context::get(
+                frame.format(),
+                frame.width(),
+                frame.height(),
+                Pixel::RGB24,
+                to_width,
+                to_height,
+                scaling::Flags::BILINEAR,
+            )?;
+            self.scaler = Some((key, scaler));
+        }
+        let Some((_, scaler)) = &mut self.scaler else {
+            unreachable!("set just above");
+        };
+        let mut output = frame::Video::empty();
+        scaler.run(frame, &mut output)?;
+        let row = to_width as usize * 3;
+        let rgb = output
+            .data(0)
+            .chunks(output.stride(0))
+            .take(to_height as usize)
+            .flat_map(|line| &line[..row])
+            .copied()
+            .collect();
+        let picture = Picture {
+            width: to_width as usize,
+            height: to_height as usize,
+            rgb,
+        };
+        Ok(picture.turned(turns))
+    }
+}
+
+/// The information and the sound of a video. The sound lasts exactly as long
+/// as the pictures and starts with them; it is silent if there is none.
+pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
+    let info = Reader::open(path)?.info;
+    let frames = (info.duration * f64::from(sample_rate)).round() as usize;
+    if frames == 0 {
+        return Err(MediaError::Empty);
+    }
+    let mut input = open(path)?;
+    let video_start = start_of(&video_stream(&input)?);
+    let audio_start = input
+        .streams()
+        .best(media::Type::Audio)
+        .map(|s| start_of(&s));
+    let (mut audio, source) = match decode_audio(&mut input, sample_rate) {
+        Ok(decoded) => decoded,
+        Err(MediaError::NoAudio | MediaError::Empty) => (
+            AudioBuffer {
+                sample_rate,
+                channels: vec![Vec::new()],
+            },
+            SourceInfo {
+                codec: String::new(),
+                sample_rate: 0,
+                channels: 0,
+            },
+        ),
+        Err(error) => return Err(error),
+    };
+    if frames.saturating_mul(audio.channels.len()) > MAX_SAMPLES {
+        return Err(MediaError::TooLong);
+    }
+    // Where the sound begins, relative to the pictures.
+    let delay =
+        ((audio_start.unwrap_or(video_start) - video_start) * f64::from(sample_rate)).round();
+    for channel in &mut audio.channels {
+        if delay > 0.0 {
+            let silence = (delay as usize).min(frames);
+            channel.splice(0..0, std::iter::repeat_n(0.0, silence));
+        } else {
+            channel.drain(..(-delay as usize).min(channel.len()));
+        }
+        channel.resize(frames, 0.0);
+    }
+    Ok(Clip {
+        audio: Arc::new(audio),
+        source,
+        video: Some(info),
+    })
+}

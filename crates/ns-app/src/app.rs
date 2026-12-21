@@ -13,6 +13,7 @@ use crate::{
     history::History,
     library::{Library, State},
     playback::{Clips, Playback},
+    videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
 };
@@ -47,6 +48,7 @@ pub struct App {
     playback: Playback,
     export: Export,
     views: Views,
+    videos: Videos,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -92,6 +94,7 @@ impl App {
                 self.history.reset(Graph::default());
                 self.library.clear();
                 self.views.clear();
+                self.videos.clear();
                 self.playback.stop();
                 self.path = None;
                 self.saved = Graph::default();
@@ -114,6 +117,7 @@ impl App {
                 self.snarl = from_graph(&graph);
                 self.library.clear();
                 self.views.clear();
+                self.videos.clear();
                 self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
@@ -292,17 +296,17 @@ impl App {
         }
     }
 
-    /// Frees the audio of removed nodes.
+    /// Frees the audio and the pictures of removed nodes.
     fn release_unused_files(&mut self) {
-        let used = self
-            .snarl
-            .nodes()
-            .filter_map(|kind| match kind {
-                NodeKind::File { path } => Some(path.as_str()),
-                _ => None,
-            })
-            .collect();
+        let used = self.snarl.nodes().filter_map(source).collect();
         self.library.retain(&used);
+        let videos = self
+            .snarl
+            .node_ids()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Video { .. }))
+            .filter_map(|(id, _)| u32::try_from(id.0).ok())
+            .collect();
+        self.videos.retain(&videos);
     }
 
     fn modal_open(&self) -> bool {
@@ -323,7 +327,7 @@ impl App {
         };
         let heard: Vec<u32> = plan.sources().collect();
         let missing = graph.nodes.iter().any(|node| {
-            matches!(&node.kind, NodeKind::File { path } if !path.is_empty())
+            source(&node.kind).is_some()
                 && heard.contains(&node.id)
                 && !clips.contains_key(&node.id)
         });
@@ -336,13 +340,12 @@ impl App {
         }
     }
 
-    /// The decoded audio of the file nodes, loading what is not yet.
+    /// The decoded audio of the file and video nodes, loading what is not yet.
     fn clips(&mut self, graph: &Graph, ctx: &egui::Context) -> Clips {
         let mut clips = Clips::new();
         for node in &graph.nodes {
-            if let NodeKind::File { path } = &node.kind
-                && !path.is_empty()
-                && let State::Ready(clip) = self.library.get(path, ctx)
+            if let Some((path, video)) = source(&node.kind)
+                && let State::Ready(clip) = self.library.get(path, video, ctx)
             {
                 clips.insert(node.id, clip.audio.clone());
             }
@@ -368,6 +371,16 @@ impl App {
         let mark = if self.modified() { "*" } else { "" };
         format!("{mark}{name} - NodeSound")
     }
+}
+
+/// The file a node reads, and whether it reads it as a video.
+fn source(kind: &NodeKind) -> Option<(&str, bool)> {
+    let (path, video) = match kind {
+        NodeKind::File { path } => (path, false),
+        NodeKind::Video { path, .. } => (path, true),
+        _ => return None,
+    };
+    (!path.is_empty()).then_some((path.as_str(), video))
 }
 
 /// The interface language for a locale such as `nl_BE.UTF-8`: English if it
@@ -422,6 +435,7 @@ impl eframe::App for App {
             let mut viewer = Viewer {
                 library: &mut self.library,
                 views: &mut self.views,
+                videos: &mut self.videos,
                 playback: &self.playback,
                 seek: None,
             };

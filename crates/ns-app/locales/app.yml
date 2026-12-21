@@ -624,3 +624,48 @@ menu.redo:
   en: "Redo"
   fr: "Rétablir"
   nl: "Opnieuw"
+
+node.video:
+  en: "Video"
+  fr: "Vidéo"
+  nl: "Video"
+
+pin.video:
+  en: "picture"
+  fr: "image"
+  nl: "beeld"
+
+pin.audio:
+  en: "sound"
+  fr: "son"
+  nl: "geluid"
+
+dialog.video_files:
+  en: "Videos"
+  fr: "Vidéos"
+  nl: "Video’s"
+
+video.start:
+  en: "Start"
+  fr: "Début"
+  nl: "Begin"
+
+video.end:
+  en: "End"
+  fr: "Fin"
+  nl: "Einde"
+
+video.selected:
+  en: "Selected: %{n}"
+  fr: "Sélection : %{n}"
+  nl: "Selectie: %{n}"
+
+video.frame_rate:
+  en: "%{n} fps"
+  fr: "%{n} img/s"
+  nl: "%{n} bps"
+
+video.silent:
+  en: "no sound"
+  fr: "sans son"
+  nl: "zonder geluid"

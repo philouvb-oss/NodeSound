@@ -1,0 +1,332 @@
+//! The pictures and the timeline of video nodes.
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::mpsc::{Receiver, Sender, channel},
+    thread,
+};
+
+use eframe::egui::{self, Color32, Rect, Sense, Stroke, Ui, pos2, vec2};
+use ns_media::{Picture, Reader, VideoInfo};
+use rust_i18n::t;
+
+use crate::format::duration;
+
+const WIDTH: f32 = 320.0;
+const HEIGHT: f32 = 180.0;
+const TIMELINE: f32 = 20.0;
+/// How close to a handle the pointer takes hold of it, in points.
+const REACH: f32 = 7.0;
+/// Shortest part that can be selected, in seconds.
+const SHORTEST: f64 = 0.04;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Handle {
+    Start,
+    End,
+    /// Only looks at a picture.
+    Cursor,
+}
+
+/// Puts a handle at `time`, keeping the selection inside the video. Returns
+/// where the handle ended up.
+fn place(handle: Handle, time: f64, start: &mut f64, end: &mut Option<f64>, length: f64) -> f64 {
+    let time = time.clamp(0.0, length);
+    match handle {
+        Handle::Start => {
+            let stop = end.unwrap_or(length).min(length);
+            *start = time.min((stop - SHORTEST).max(0.0));
+            *start
+        }
+        Handle::End => {
+            let stop = time.max(*start + SHORTEST).min(length);
+            // The end of the video stays the end if the file changes.
+            *end = (stop < length - 1e-3).then_some(stop);
+            stop
+        }
+        Handle::Cursor => time,
+    }
+}
+
+fn seconds(value: &mut f64, length: f64) -> egui::DragValue<'_> {
+    egui::DragValue::new(value)
+        .range(0.0..=length)
+        .speed(0.05)
+        .max_decimals(3)
+        .suffix(" s")
+}
+
+struct Entry {
+    path: String,
+    /// Times wanted from the decoding thread.
+    requests: Sender<f64>,
+    pictures: Receiver<Option<Picture>>,
+    texture: Option<egui::TextureHandle>,
+    failed: bool,
+    asked: Option<f64>,
+    /// Time of the picture to show.
+    cursor: f64,
+    held: Option<Handle>,
+}
+
+impl Entry {
+    fn new(path: &str, ctx: egui::Context) -> Self {
+        let (requests, wanted) = channel::<f64>();
+        let (send, pictures) = channel();
+        let file = PathBuf::from(path);
+        // Ends when the entry is dropped.
+        thread::spawn(move || {
+            let mut reader = Reader::open(&file);
+            while let Ok(mut time) = wanted.recv() {
+                // Only the latest request matters.
+                while let Ok(later) = wanted.try_recv() {
+                    time = later;
+                }
+                let picture = reader
+                    .as_mut()
+                    .ok()
+                    .and_then(|r| r.picture(time, WIDTH as u32, HEIGHT as u32).ok());
+                if send.send(picture).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+        });
+        Self {
+            path: path.to_owned(),
+            requests,
+            pictures,
+            texture: None,
+            failed: false,
+            asked: None,
+            cursor: 0.0,
+            held: None,
+        }
+    }
+
+    /// Takes what was decoded and asks for the picture at `time`.
+    fn want(&mut self, time: f64, ctx: &egui::Context) {
+        while let Ok(picture) = self.pictures.try_recv() {
+            self.failed = picture.is_none();
+            if let Some(picture) = picture {
+                let image =
+                    egui::ColorImage::from_rgb([picture.width, picture.height], &picture.rgb);
+                let options = egui::TextureOptions::LINEAR;
+                match &mut self.texture {
+                    Some(texture) => texture.set(image, options),
+                    None => self.texture = Some(ctx.load_texture("video", image, options)),
+                }
+            }
+        }
+        if self.asked != Some(time) {
+            self.asked = Some(time);
+            // The thread only stops with the entry.
+            let _ = self.requests.send(time);
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Videos {
+    entries: HashMap<u32, Entry>,
+}
+
+impl Videos {
+    /// Forgets the nodes that are gone.
+    pub fn retain(&mut self, nodes: &HashSet<u32>) {
+        self.entries.retain(|id, _| nodes.contains(id));
+    }
+
+    /// Makes node `id` read its file again.
+    pub fn forget(&mut self, id: u32) {
+        self.entries.remove(&id);
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// The picture, the timeline and the two times of a video node.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        id: u32,
+        path: &str,
+        info: &VideoInfo,
+        start: &mut f64,
+        end: &mut Option<f64>,
+    ) {
+        if self.entries.get(&id).is_none_or(|e| e.path != path) {
+            self.entries.insert(id, Entry::new(path, ui.ctx().clone()));
+        }
+        let Some(entry) = self.entries.get_mut(&id) else {
+            return;
+        };
+        let length = info.duration;
+
+        // The picture first, though the timeline below may move the cursor:
+        // the change shows on the next frame.
+        let (screen, _) = ui.allocate_exact_size(vec2(WIDTH, HEIGHT), Sense::hover());
+        let from = start.clamp(0.0, length);
+        let stop = end.unwrap_or(length).clamp(from, length);
+        // The last picture selected starts one picture before the end.
+        let step = if info.frame_rate > 0.0 {
+            1.0 / info.frame_rate
+        } else {
+            SHORTEST
+        };
+        let shown = entry.cursor.clamp(from, (stop - step).max(from));
+        entry.want(shown, ui.ctx());
+        ui.painter().rect_filled(screen, 2.0, Color32::BLACK);
+        if let Some(texture) = &entry.texture {
+            let size = texture.size_vec2();
+            let size = size * (WIDTH / size.x).min(HEIGHT / size.y);
+            let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+            let at = Rect::from_center_size(screen.center(), size);
+            ui.painter().image(texture.id(), at, uv, Color32::WHITE);
+        }
+        if entry.failed {
+            // Over the picture, so that nothing below moves.
+            ui.painter().text(
+                screen.center(),
+                egui::Align2::CENTER_CENTER,
+                t!("file.unreadable"),
+                egui::FontId::default(),
+                ui.visuals().error_fg_color,
+            );
+        }
+
+        let (bar, response) =
+            ui.allocate_exact_size(vec2(WIDTH, TIMELINE), Sense::click_and_drag());
+        let x = |time: f64| bar.left() + (time / length.max(SHORTEST)) as f32 * bar.width();
+        if (response.is_pointer_button_down_on() || response.clicked())
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let handle = *entry.held.get_or_insert_with(|| {
+                let (to_start, to_end) = ((pointer.x - x(from)).abs(), (pointer.x - x(stop)).abs());
+                if to_start <= REACH && to_start <= to_end {
+                    Handle::Start
+                } else if to_end <= REACH {
+                    Handle::End
+                } else {
+                    Handle::Cursor
+                }
+            });
+            let time = f64::from((pointer.x - bar.left()) / bar.width()) * length;
+            entry.cursor = place(handle, time, start, end, length);
+        }
+        if !response.is_pointer_button_down_on() {
+            entry.held = None;
+        }
+        let painter = ui.painter();
+        let track = bar.shrink2(vec2(0.0, 6.0));
+        painter.rect_filled(track, 2.0, ui.visuals().extreme_bg_color);
+        let selected = Rect::from_x_y_ranges(x(from)..=x(stop), track.y_range());
+        painter.rect_filled(selected, 2.0, ui.visuals().selection.bg_fill);
+        painter.vline(x(shown), bar.y_range(), Stroke::new(1.0, Color32::WHITE));
+        for time in [from, stop] {
+            let handle =
+                Rect::from_center_size(pos2(x(time), bar.center().y), vec2(5.0, bar.height()));
+            painter.rect_filled(handle, 1.0, ui.visuals().strong_text_color());
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(t!("video.start"));
+            let mut time = from;
+            if ui.add(seconds(&mut time, length)).changed() {
+                entry.cursor = place(Handle::Start, time, start, end, length);
+            }
+            ui.label(t!("video.end"));
+            let mut time = stop;
+            if ui.add(seconds(&mut time, length)).changed() {
+                entry.cursor = place(Handle::End, time, start, end, length);
+            }
+        });
+        ui.weak(t!("video.selected", n = duration(stop - from)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn handles_stay_in_order_inside_the_video() {
+        let (mut start, mut end) = (0.0, None);
+        assert_eq!(place(Handle::Start, 2.0, &mut start, &mut end, 10.0), 2.0);
+        assert_eq!(place(Handle::End, 6.0, &mut start, &mut end, 10.0), 6.0);
+        assert_eq!((start, end), (2.0, Some(6.0)));
+        place(Handle::Start, 8.0, &mut start, &mut end, 10.0);
+        assert!((start - (6.0 - SHORTEST)).abs() < 1e-9);
+        place(Handle::End, 1.0, &mut start, &mut end, 10.0);
+        assert!((end.unwrap() - 6.0).abs() < 1e-9);
+        // Dragged to the far right: no fixed end.
+        place(Handle::End, 99.0, &mut start, &mut end, 10.0);
+        assert_eq!(end, None);
+        assert_eq!(place(Handle::Cursor, -3.0, &mut start, &mut end, 10.0), 0.0);
+    }
+
+    #[test]
+    fn handles_are_dragged_with_the_pointer() {
+        let info = VideoInfo {
+            duration: 8.0,
+            width: 64,
+            height: 32,
+            frame_rate: 25.0,
+            quarter_turns: 0,
+            codec: String::new(),
+            has_audio: false,
+        };
+        let ctx = egui::Context::default();
+        let mut videos = Videos::default();
+        let (mut start, mut end) = (0.0, None);
+        let mut origin = egui::Pos2::ZERO;
+        let mut spacing = 0.0;
+        let mut frame = |events: Vec<egui::Event>, origin: &mut egui::Pos2, spacing: &mut f32| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                *origin = ui.cursor().min;
+                *spacing = ui.spacing().item_spacing.y;
+                videos.show(ui, 0, "/nonexistent.mp4", &info, &mut start, &mut end);
+            });
+            output.textures_delta.clear();
+            (start, end)
+        };
+        frame(vec![], &mut origin, &mut spacing);
+        // The point of the timeline at a time.
+        let at = |time: f32| {
+            let y = origin.y + HEIGHT + spacing + TIMELINE / 2.0;
+            pos2(origin.x + time / 8.0 * WIDTH, y)
+        };
+        let moved = |time| egui::Event::PointerMoved(at(time));
+        let button = |time, pressed| egui::Event::PointerButton {
+            pos: at(time),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut drag = |from: f32, to: f32| {
+            let mut ignored = (egui::Pos2::ZERO, 0.0);
+            let mut send = |event| frame(vec![event], &mut ignored.0, &mut ignored.1);
+            send(moved(from));
+            send(button(from, true));
+            send(moved(to));
+            send(button(to, false))
+        };
+        let near = |value: f64, expected: f64| (value - expected).abs() < 0.05;
+
+        let (start, end) = drag(0.0, 2.0);
+        assert!(near(start, 2.0) && end.is_none(), "{start} {end:?}");
+        let (start, end) = drag(8.0, 6.0);
+        assert!(
+            near(start, 2.0) && near(end.unwrap(), 6.0),
+            "{start} {end:?}"
+        );
+        // Between the handles, only the picture changes.
+        assert_eq!(drag(4.0, 5.0), (start, end));
+    }
+}

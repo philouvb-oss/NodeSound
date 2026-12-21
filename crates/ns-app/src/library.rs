@@ -1,4 +1,4 @@
-//! The audio files used by the project, decoded in background threads.
+//! The audio and video files used by the project, decoded in background threads.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -23,14 +23,17 @@ struct Entry {
     state: State,
 }
 
+/// A path, and whether it is loaded as a video.
+type Key = (String, bool);
+
 struct Loaded {
-    path: String,
+    key: Key,
     generation: u64,
     result: Result<Clip, MediaError>,
 }
 
 pub struct Library {
-    entries: HashMap<String, Entry>,
+    entries: HashMap<Key, Entry>,
     generation: u64,
     sender: Sender<Loaded>,
     receiver: Receiver<Loaded>,
@@ -50,30 +53,36 @@ impl Default for Library {
 
 impl Library {
     /// The state of a file, starting to load it if it is new.
-    pub fn get(&mut self, path: &str, ctx: &egui::Context) -> &State {
-        if !self.entries.contains_key(path) {
-            self.load(path, ctx.clone());
+    pub fn get(&mut self, path: &str, video: bool, ctx: &egui::Context) -> &State {
+        let key = (path.to_owned(), video);
+        if !self.entries.contains_key(&key) {
+            self.load(key.clone(), ctx.clone());
         }
-        &self.entries[path].state
+        &self.entries[&key].state
     }
 
-    fn load(&mut self, path: &str, ctx: egui::Context) {
+    fn load(&mut self, key: Key, ctx: egui::Context) {
         self.generation += 1;
         let generation = self.generation;
         self.entries.insert(
-            path.to_owned(),
+            key.clone(),
             Entry {
                 generation,
                 state: State::Loading,
             },
         );
         let sender = self.sender.clone();
-        let path = path.to_owned();
         thread::spawn(move || {
-            let result = ns_media::load(Path::new(&path), DEFAULT_SAMPLE_RATE);
+            let (path, video) = &key;
+            let load = if *video {
+                ns_media::load_video
+            } else {
+                ns_media::load
+            };
+            let result = load(Path::new(path), DEFAULT_SAMPLE_RATE);
             // Failing to send only means the window is closing.
             let _ = sender.send(Loaded {
-                path,
+                key,
                 generation,
                 result,
             });
@@ -84,7 +93,7 @@ impl Library {
     /// Collects the files that finished loading.
     pub fn poll(&mut self) {
         while let Ok(loaded) = self.receiver.try_recv() {
-            if let Some(entry) = self.entries.get_mut(&loaded.path)
+            if let Some(entry) = self.entries.get_mut(&loaded.key)
                 && entry.generation == loaded.generation
             {
                 entry.state = match loaded.result {
@@ -97,12 +106,13 @@ impl Library {
 
     /// Makes the next `get` read the file again.
     pub fn forget(&mut self, path: &str) {
-        self.entries.remove(path);
+        self.entries.retain(|(known, _), _| known != path);
     }
 
     /// Releases the files no node uses any more.
-    pub fn retain(&mut self, used: &HashSet<&str>) {
-        self.entries.retain(|path, _| used.contains(path.as_str()));
+    pub fn retain(&mut self, used: &HashSet<(&str, bool)>) {
+        self.entries
+            .retain(|(path, video), _| used.contains(&(path.as_str(), *video)));
     }
 
     pub fn clear(&mut self) {
@@ -121,13 +131,13 @@ mod tests {
         let mut library = Library::default();
         let ctx = egui::Context::default();
         let path = "/nonexistent/sound.wav";
-        assert!(matches!(library.get(path, &ctx), State::Loading));
+        assert!(matches!(library.get(path, false, &ctx), State::Loading));
         let start = Instant::now();
-        while matches!(library.get(path, &ctx), State::Loading) {
+        while matches!(library.get(path, false, &ctx), State::Loading) {
             assert!(start.elapsed() < Duration::from_secs(10), "never loaded");
             thread::yield_now();
             library.poll();
         }
-        assert!(matches!(library.get(path, &ctx), State::Failed(_)));
+        assert!(matches!(library.get(path, false, &ctx), State::Failed(_)));
     }
 }

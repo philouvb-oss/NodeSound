@@ -26,7 +26,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg libasound2-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libxkbcommon-x11-0
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libxkbcommon-x11-0
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2

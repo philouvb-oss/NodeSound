@@ -21,7 +21,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg libasound2-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2

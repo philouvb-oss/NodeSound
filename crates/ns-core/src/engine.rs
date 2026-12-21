@@ -29,7 +29,12 @@ type Block = [Vec<f32>; 2];
 
 /// Times and lengths are in frames.
 enum Operation {
-    Source(Option<Arc<AudioBuffer>>),
+    /// Plays `length` frames of a clip, from its frame `from`.
+    Source {
+        clip: Option<Arc<AudioBuffer>>,
+        from: u64,
+        length: u64,
+    },
     /// Multiplies each side by a level: gain and pan.
     Level {
         current: [f32; 2],
@@ -44,14 +49,9 @@ enum Operation {
         length: u64,
     },
     /// Silences what is outside of `0..length`.
-    Trim {
-        length: u64,
-    },
+    Trim { length: u64 },
     /// An effect with a memory, silent outside of `0..length`.
-    Effect {
-        effect: Effect,
-        length: u64,
-    },
+    Effect { effect: Effect, length: u64 },
     /// Adds the inputs together: mixer, output, and concatenation, whose
     /// inputs never overlap.
     Sum,
@@ -169,6 +169,14 @@ impl Plan {
         let frames_in =
             |seconds: f64| (seconds.clamp(0.0, 1e6) * f64::from(sample_rate)).round() as u64;
 
+        // The part of its clip that a video plays.
+        let part = |node: u32, start: f64, end: Option<f64>| {
+            let frames = clips.get(&node).map_or(0, |c| c.frames() as u64);
+            let from = frames_in(start).min(frames);
+            let to = end.map_or(frames, |end| frames_in(end).min(frames));
+            (from, to.saturating_sub(from))
+        };
+
         let order = processing_order(roots, &feeds);
         let mut lengths: HashMap<u32, u64> = HashMap::new();
         for &node in &order {
@@ -179,6 +187,7 @@ impl Plan {
                 .map(|f| lengths[&f.1]);
             let length = match kinds[&node] {
                 NodeKind::File { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
                 NodeKind::Trim { head, tail } => inputs
                     .next()
                     .unwrap_or(0)
@@ -244,7 +253,16 @@ impl Plan {
                 return Err(GraphError::TooComplex);
             }
             let operation = match *kinds[&node] {
-                NodeKind::File { .. } => Operation::Source(clips.get(&node).cloned()),
+                NodeKind::File { .. } => Operation::Source {
+                    clip: clips.get(&node).cloned(),
+                    from: 0,
+                    length: lengths[&node],
+                },
+                NodeKind::Video { start, end, .. } => Operation::Source {
+                    clip: clips.get(&node).cloned(),
+                    from: part(node, start, end).0,
+                    length: lengths[&node],
+                },
                 NodeKind::Gain { db, depth } => {
                     let level = [10f32.powf(db / 20.0); 2];
                     Operation::Level {
@@ -372,7 +390,7 @@ impl Plan {
     pub fn sources(&self) -> impl Iterator<Item = u32> + '_ {
         self.steps
             .iter()
-            .filter(|step| matches!(step.operation, Operation::Source(_)))
+            .filter(|step| matches!(step.operation, Operation::Source { .. }))
             .map(|step| step.node)
     }
 
@@ -463,12 +481,16 @@ impl Plan {
                 .zip(&mut second[..length])
                 .zip(start..);
             match &mut step.operation {
-                Operation::Source(Some(clip)) => {
+                Operation::Source {
+                    clip: Some(clip),
+                    from,
+                    length,
+                } => {
                     for ((a, b), time) in frames {
-                        let Some(time) = usize::try_from(time).ok().filter(|&t| t < clip.frames())
-                        else {
+                        let Some(time) = u64::try_from(time).ok().filter(|t| t < length) else {
                             continue;
                         };
+                        let time = (*from + time) as usize;
                         // A mono clip feeds both sides.
                         *a = clip.channels[0][time];
                         *b = clip.channels[1.min(clip.channels.len() - 1)][time];
@@ -528,7 +550,7 @@ impl Plan {
                     }
                 }
                 // Effects are handled above.
-                Operation::Source(None)
+                Operation::Source { clip: None, .. }
                 | Operation::Sum
                 | Operation::Effect { .. }
                 | Operation::Generator(_) => {}
@@ -914,6 +936,26 @@ pub(crate) mod tests {
             Plan::new(&graph, &HashMap::new(), RATE).unwrap().frames(),
             0
         );
+    }
+
+    #[test]
+    fn a_video_plays_the_sound_between_its_cursors() {
+        let video = NodeKind::Video {
+            path: String::new(),
+            start: seconds(2),
+            end: Some(seconds(5)),
+        };
+        let mut graph = graph(&[video, NodeKind::Output], &[(0, 1, 0)]);
+        // The sound is the second output.
+        graph.connections[0].from.port = 1;
+        let ramp = (0..8).map(|i| i as f32).collect();
+        let clip = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![ramp],
+        };
+        let clips = HashMap::from([(0, Arc::new(clip))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [2.0, 3.0, 4.0]);
     }
 
     #[test]

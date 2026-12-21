@@ -42,6 +42,8 @@ pub enum PortKind {
     Audio,
     /// A signal that changes a setting.
     Control,
+    /// Pictures.
+    Video,
 }
 
 fn full() -> f32 {
@@ -60,6 +62,15 @@ pub enum NodeKind {
     /// Plays an audio file.
     File {
         path: String,
+    },
+    /// Plays a video file from `start` to `end`, or to its end if unset.
+    /// Its first output carries the pictures, its second the sound.
+    Video {
+        path: String,
+        #[serde(default)]
+        start: f64,
+        #[serde(default)]
+        end: Option<f64>,
     },
     /// Changes the level, in decibels.
     Gain {
@@ -171,7 +182,11 @@ pub enum NodeKind {
 impl NodeKind {
     pub fn inputs(&self) -> usize {
         match self {
-            Self::File { .. } | Self::Noise { .. } | Self::Lfo { .. } | Self::Envelope { .. } => 0,
+            Self::File { .. }
+            | Self::Video { .. }
+            | Self::Noise { .. }
+            | Self::Lfo { .. }
+            | Self::Envelope { .. } => 0,
             Self::Fade { .. }
             | Self::Trim { .. }
             | Self::Equalizer { .. }
@@ -194,6 +209,7 @@ impl NodeKind {
     pub fn outputs(&self) -> usize {
         match self {
             Self::Output => 0,
+            Self::Video { .. } => 2,
             _ => 1,
         }
     }
@@ -215,8 +231,9 @@ impl NodeKind {
         }
     }
 
-    pub fn output_kind(&self) -> PortKind {
+    pub fn output_kind(&self, port: usize) -> PortKind {
         match self {
+            Self::Video { .. } if port == 0 => PortKind::Video,
             Self::Lfo { .. } | Self::Envelope { .. } => PortKind::Control,
             _ => PortKind::Audio,
         }
@@ -265,7 +282,7 @@ pub enum GraphError {
     Cycle,
     #[error("node {0} has an invalid number of inputs")]
     InputCount(u32),
-    #[error("a sound and a control cannot be wired together")]
+    #[error("these two ports carry different things and cannot be wired together")]
     PortKind,
     #[error("the graph is too complex to be processed")]
     TooComplex,
@@ -322,7 +339,7 @@ impl Graph {
             if to.port >= kind(to.node)?.inputs() {
                 return Err(GraphError::UnknownPort(to));
             }
-            if kind(from.node)?.output_kind() != kind(to.node)?.input_kind(to.port) {
+            if kind(from.node)?.output_kind(from.port) != kind(to.node)?.input_kind(to.port) {
                 return Err(GraphError::PortKind);
             }
             if !taken.insert(to) {
@@ -443,6 +460,21 @@ mod tests {
             gains(vec![wire(0, 1, 1)]).validate(),
             Err(GraphError::PortKind)
         );
+    }
+
+    #[test]
+    fn a_video_gives_pictures_then_sound() {
+        let video: NodeKind = serde_json::from_str(r#"{"type": "video", "path": "a"}"#).unwrap();
+        assert_eq!((video.inputs(), video.outputs()), (0, 2));
+        let wired = |port| Graph {
+            nodes: vec![node(0, video.clone()), node(1, NodeKind::Output)],
+            connections: vec![Connection {
+                from: Port { node: 0, port },
+                to: Port { node: 1, port: 0 },
+            }],
+        };
+        assert_eq!(wired(0).validate(), Err(GraphError::PortKind));
+        assert_eq!(wired(1).validate(), Ok(()));
     }
 
     #[test]
