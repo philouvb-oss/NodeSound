@@ -2,11 +2,13 @@
 
 mod export;
 mod video;
+mod video_export;
 
 use std::{collections::HashMap, path::Path, sync::Arc};
 
 pub use export::{Format, Report, Settings, export};
 pub use video::{Picture, Reader, VideoInfo};
+pub use video_export::{Quality, VideoFormat, VideoJob, VideoSettings, export_video};
 
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, codec, format,
@@ -49,6 +51,10 @@ pub enum MediaError {
     NoAudio,
     #[error("no video track")]
     NoVideo,
+    #[error("nothing is wired to the picture input of a video output")]
+    NoVideoOutput,
+    #[error("the file to write is the video being read")]
+    SameFile,
     #[error("no audio could be decoded")]
     Empty,
     #[error("too long to be held in memory")]
@@ -75,12 +81,32 @@ pub struct SourceError {
     pub error: MediaError,
 }
 
-/// Decodes the files of a graph that can be heard, by node id.
+/// Which of a graph's two sounds is wanted.
+type Compile =
+    fn(&Graph, &HashMap<u32, Arc<AudioBuffer>>, u32) -> Result<Plan, ns_core::GraphError>;
+
+/// Decodes the files needed to export the audio of a graph, by node id.
 pub fn load_sources(
     graph: &Graph,
     sample_rate: u32,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
-    let heard: Vec<u32> = match Plan::audio(graph, &HashMap::new(), sample_rate) {
+    load_heard(graph, sample_rate, Plan::audio)
+}
+
+/// Decodes the files needed to export the video of a graph, by node id.
+pub fn load_video_sources(
+    graph: &Graph,
+    sample_rate: u32,
+) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+    load_heard(graph, sample_rate, Plan::new)
+}
+
+fn load_heard(
+    graph: &Graph,
+    sample_rate: u32,
+    compile: Compile,
+) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+    let heard: Vec<u32> = match compile(graph, &HashMap::new(), sample_rate) {
         Ok(plan) => plan.sources().collect(),
         // An invalid graph has nothing to load; building the plan reports it.
         Err(_) => Vec::new(),

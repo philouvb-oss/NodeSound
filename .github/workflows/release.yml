@@ -31,8 +31,11 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: packaging/build-appimage.sh
-      - name: Create a test sound
-        run: ffmpeg -hide_banner -loglevel error -f lavfi -i sine=duration=2 dist/test-tone.wav
+      - name: Create a test sound and a test video
+        run: |
+          ffmpeg -hide_banner -loglevel error -f lavfi -i sine=duration=2 dist/test-tone.wav
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=2:size=320x240 \
+            -f lavfi -i sine=duration=2 -pix_fmt yuv420p dist/test-video.mp4
       - uses: actions/upload-artifact@v7
         with:
           name: appimage
@@ -64,6 +67,17 @@ jobs:
           END
           for format in wav flac mp3 ogg opus m4a aiff; do
             ./NodeSound-*.AppImage --appimage-extract-and-run render project.nsound -o "out.$format"
+            test -s "out.$format"
+          done
+          cat > video.nsound <<END
+          {"version":1,"graph":{"nodes":[
+          {"id":0,"kind":{"type":"video","path":"$PWD/test-video.mp4"},"pos":[0,0]},
+          {"id":1,"kind":{"type":"video_output"},"pos":[0,0]}],
+          "connections":[{"from":{"node":0,"port":0},"to":{"node":1,"port":0}},
+          {"from":{"node":0,"port":1},"to":{"node":1,"port":1}}]}}
+          END
+          for format in mp4 webm; do
+            ./NodeSound-*.AppImage --appimage-extract-and-run render video.nsound -o "out.$format"
             test -s "out.$format"
           done
 

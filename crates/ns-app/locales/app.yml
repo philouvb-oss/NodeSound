@@ -674,3 +674,38 @@ node.video_output:
   en: "Video output"
   fr: "Sortie vidéo"
   nl: "Video-uitgang"
+
+menu.export_video:
+  en: "Export video…"
+  fr: "Exporter la vidéo…"
+  nl: "Video exporteren…"
+
+export.video_title:
+  en: "Export video"
+  fr: "Exporter la vidéo"
+  nl: "Video exporteren"
+
+export.quality:
+  en: "Picture quality"
+  fr: "Qualité de l’image"
+  nl: "Beeldkwaliteit"
+
+export.high:
+  en: "High"
+  fr: "Haute"
+  nl: "Hoog"
+
+export.medium:
+  en: "Medium"
+  fr: "Moyenne"
+  nl: "Gemiddeld"
+
+export.low:
+  en: "Small file"
+  fr: "Fichier léger"
+  nl: "Klein bestand"
+
+export.no_video:
+  en: "Nothing to export: wire a video to a video output."
+  fr: "Rien à exporter : reliez une vidéo à une Sortie vidéo."
+  nl: "Niets te exporteren: verbind een video met een video-uitgang."
