@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand, pos2};
 use egui_snarl::{Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
+use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
@@ -27,6 +28,8 @@ const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
 const SAVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::S);
 const EXPORT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
+const EXPORT_VIDEO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::E);
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
@@ -186,6 +189,10 @@ impl App {
         if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
             self.save(false);
         }
+        // First: the audio export shortcut also matches with Shift held.
+        if ctx.input_mut(|input| input.consume_shortcut(&EXPORT_VIDEO)) {
+            self.start_video_export(ctx);
+        }
         if ctx.input_mut(|input| input.consume_shortcut(&EXPORT)) {
             self.start_export(ctx);
         }
@@ -228,6 +235,9 @@ impl App {
                 ui.separator();
                 if item(ui, "menu.export", &EXPORT) {
                     self.start_export(&ctx);
+                }
+                if item(ui, "menu.export_video", &EXPORT_VIDEO) {
+                    self.start_video_export(&ctx);
                 }
                 ui.separator();
                 if ui.button(t!("menu.quit")).clicked() {
@@ -325,18 +335,40 @@ impl App {
                 return;
             }
         };
-        let heard: Vec<u32> = plan.sources().collect();
-        let missing = graph.nodes.iter().any(|node| {
-            source(&node.kind).is_some()
-                && heard.contains(&node.id)
-                && !clips.contains_key(&node.id)
-        });
-        if missing {
+        if missing_file(&graph, &plan, &clips) {
             self.export.refuse(t!("export.not_loaded").into_owned());
         } else if plan.frames() == 0 {
             self.export.refuse(t!("export.nothing").into_owned());
         } else {
             self.export.open(plan);
+        }
+    }
+
+    /// Exports what the video output gives, once its files are loaded.
+    fn start_video_export(&mut self, ctx: &egui::Context) {
+        let graph = to_graph(&self.snarl);
+        let clips = self.clips(&graph, ctx);
+        if graph.video_output().is_none() {
+            let message = t!("export.no_video").into_owned();
+            self.export.refuse(message);
+            return;
+        }
+        match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+            Ok(plan) if missing_file(&graph, &plan, &clips) => {
+                self.export.refuse(t!("export.not_loaded").into_owned());
+                return;
+            }
+            _ => {}
+        }
+        match VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+            Ok(job) if job.is_empty() => {
+                self.export.refuse(t!("export.no_video").into_owned());
+            }
+            Ok(job) => self.export.open_video(job),
+            Err(error) => {
+                self.export
+                    .refuse(format!("{}\n{error}", t!("error.graph")));
+            }
         }
     }
 
@@ -371,6 +403,14 @@ impl App {
         let mark = if self.modified() { "*" } else { "" };
         format!("{mark}{name} - NodeSound")
     }
+}
+
+/// Whether a file that `plan` plays is not decoded yet.
+fn missing_file(graph: &Graph, plan: &Plan, clips: &Clips) -> bool {
+    let heard: Vec<u32> = plan.sources().collect();
+    graph.nodes.iter().any(|node| {
+        source(&node.kind).is_some() && heard.contains(&node.id) && !clips.contains_key(&node.id)
+    })
 }
 
 /// The file a node reads, and whether it reads it as a video.

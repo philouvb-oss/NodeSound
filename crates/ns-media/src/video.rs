@@ -3,7 +3,8 @@
 use std::{path::Path, sync::Arc};
 
 use ffmpeg_next::{
-    self as ffmpeg, codec, format, format::Pixel, frame, media, software::scaling, threading,
+    self as ffmpeg, Rational, codec, format, format::Pixel, frame, media, software::scaling,
+    threading,
 };
 use ns_core::AudioBuffer;
 
@@ -93,10 +94,10 @@ fn quarter_turns(matrix: &[u8]) -> u8 {
     ((degrees / 90.0).round() as i32).rem_euclid(4) as u8
 }
 
-struct Decoded {
+pub(crate) struct Decoded {
     /// In seconds from the start of the video.
-    time: f64,
-    frame: frame::Video,
+    pub(crate) time: f64,
+    pub(crate) frame: frame::Video,
 }
 
 /// The pixel format and sizes a scaler was built for.
@@ -115,6 +116,8 @@ pub struct Reader {
     next: Option<Decoded>,
     /// No more packets to read.
     ended: bool,
+    /// Of the picture decoded last, for those that carry none.
+    last_time: f64,
     scaler: Option<(Scaling, scaling::Context)>,
 }
 
@@ -165,6 +168,7 @@ impl Reader {
             current: None,
             next: None,
             ended: false,
+            last_time: 0.0,
             scaler: None,
         };
         // Depending on the FFmpeg version, only pictures carry the rotation.
@@ -179,6 +183,13 @@ impl Reader {
         }
         reader.next = Some(first);
         Ok(reader)
+    }
+
+    /// Seconds per tick of the timestamps of the file.
+    pub(crate) fn time_base(&self) -> Rational {
+        self.input
+            .stream(self.index)
+            .map_or(Rational::new(1, 1000), |s| s.time_base())
     }
 
     pub fn info(&self) -> &VideoInfo {
@@ -216,7 +227,7 @@ impl Reader {
     }
 
     /// Goes to the key picture at or before `time`.
-    fn seek(&mut self, time: f64) -> Result<(), MediaError> {
+    pub(crate) fn seek(&mut self, time: f64) -> Result<(), MediaError> {
         let target = ((self.start + time) * MICROSECONDS) as i64;
         // Before the first key picture, there is only the start to go to.
         if self.input.seek(target, ..target).is_err() {
@@ -226,18 +237,20 @@ impl Reader {
         self.current = None;
         self.next = None;
         self.ended = false;
+        self.last_time = time;
         Ok(())
     }
 
     /// The next picture, or none at the end.
-    fn decode(&mut self) -> Result<Option<Decoded>, MediaError> {
+    pub(crate) fn decode(&mut self) -> Result<Option<Decoded>, MediaError> {
         let mut frame = frame::Video::empty();
         loop {
             if self.decoder.receive_frame(&mut frame).is_ok() {
-                let time = frame.timestamp().map_or_else(
-                    || self.current.as_ref().map_or(0.0, |c| c.time),
-                    |ticks| ticks as f64 * self.time_base - self.start,
-                );
+                let next = self.last_time + 1.0 / self.info.frame_rate.max(1.0);
+                let time = frame
+                    .timestamp()
+                    .map_or(next, |ticks| ticks as f64 * self.time_base - self.start);
+                self.last_time = time;
                 return Ok(Some(Decoded { time, frame }));
             }
             if self.ended {

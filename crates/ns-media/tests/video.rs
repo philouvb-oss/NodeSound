@@ -6,7 +6,11 @@ use std::{
     process::Command,
 };
 
-use ns_media::{MediaError, Picture, Reader, load_video};
+use ns_core::{Connection, Graph, Node, NodeKind, Port};
+use ns_media::{
+    MediaError, Picture, Quality, Reader, VideoFormat, VideoJob, VideoSettings, export_video,
+    load_video, load_video_sources,
+};
 
 const RATE: u32 = 48_000;
 
@@ -181,4 +185,190 @@ fn refuses_what_has_no_pictures() {
     let directory = Directory::new("nopictures");
     let path = directory.generate("tone.wav", &["-f", "lavfi", "-i", TONE]);
     assert!(matches!(load_video(&path, RATE), Err(MediaError::NoVideo)));
+}
+
+/// A video node playing `path` from `start` to `end`, wired to a video output.
+fn project(path: &Path, start: f64, end: Option<f64>) -> Graph {
+    let video = NodeKind::Video {
+        path: path.to_str().unwrap().to_owned(),
+        start,
+        end,
+    };
+    let node = |id, kind| Node {
+        id,
+        kind,
+        pos: [0.0, 0.0],
+    };
+    let wire = |port| Connection {
+        from: Port { node: 0, port },
+        to: Port { node: 1, port },
+    };
+    Graph {
+        nodes: vec![node(0, video), node(1, NodeKind::VideoOutput)],
+        connections: vec![wire(0), wire(1)],
+    }
+}
+
+fn job(graph: &Graph) -> VideoJob {
+    let clips = load_video_sources(graph, RATE).unwrap();
+    VideoJob::new(graph, &clips, RATE).unwrap()
+}
+
+fn settings(format: VideoFormat) -> VideoSettings {
+    VideoSettings {
+        format,
+        quality: Quality::Medium,
+    }
+}
+
+/// What `ffprobe` says of one entry of the first video or audio stream.
+fn probe(path: &Path, stream: &str, entry: &str) -> String {
+    let output = Command::new("ffprobe")
+        .args(["-v", "error", "-count_frames", "-select_streams", stream])
+        .args([
+            "-show_entries",
+            &format!("stream={entry}"),
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(path)
+        .output()
+        .expect("the ffprobe command is needed to run the tests");
+    String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .trim_end_matches(',')
+        .to_owned()
+}
+
+#[test]
+fn exports_exactly_the_selected_part() {
+    let directory = Directory::new("export");
+    // Key pictures only every five seconds: cutting on them would not do.
+    let source = directory.generate(
+        "colours.mp4",
+        &[
+            "-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE, "-g", "50",
+        ],
+    );
+    let graph = project(&source, 0.9, Some(2.2));
+    for (name, format, codecs) in [
+        ("cut.mp4", VideoFormat::Mp4, ("h264", "aac")),
+        ("cut.webm", VideoFormat::Webm, ("vp9", "opus")),
+    ] {
+        let path = directory.0.join(name);
+        let mut last = 0.0;
+        export_video(&mut job(&graph), settings(format), &path, &mut |done| {
+            assert!(done >= last);
+            last = done;
+            true
+        })
+        .unwrap();
+        assert_eq!(probe(&path, "v:0", "codec_name"), codecs.0);
+        assert_eq!(probe(&path, "a:0", "codec_name"), codecs.1);
+        assert_eq!(probe(&path, "v:0", "nb_read_frames"), "13", "{name}");
+        assert_eq!(
+            colours_at(&path, &[0.0, 0.15, 1.05, 1.15]),
+            "rbbg",
+            "{name}"
+        );
+        let clip = load_video(&path, RATE).unwrap();
+        let seconds = clip.video.unwrap().duration;
+        assert!((seconds - 1.3).abs() < 0.08, "{name}: {seconds} s");
+        assert!(clip.audio.channels[0].iter().any(|&s| s.abs() > 0.05));
+    }
+}
+
+#[test]
+fn exported_sound_stays_in_step() {
+    let directory = Directory::new("exportsync");
+    // Silent, except for the second second.
+    let source = directory.generate(
+        "late.mkv",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            COLOURS,
+            "-itsoffset",
+            "1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=1",
+            "-c:a",
+            "pcm_s16le",
+        ],
+    );
+    let path = directory.0.join("out.mp4");
+    let graph = project(&source, 0.5, None);
+    export_video(
+        &mut job(&graph),
+        settings(VideoFormat::Mp4),
+        &path,
+        &mut |_| true,
+    )
+    .unwrap();
+    let clip = load_video(&path, RATE).unwrap();
+    let first_loud = clip.audio.channels[0]
+        .iter()
+        .position(|s| s.abs() > 0.05)
+        .unwrap();
+    let seconds = first_loud as f64 / f64::from(RATE);
+    assert!((seconds - 0.5).abs() < 0.05, "{seconds} s");
+}
+
+#[test]
+fn exports_turned_videos_upright() {
+    let directory = Directory::new("exportturned");
+    let halves = "color=red:s=64x32:d=1[a];color=blue:s=64x32:d=1[b];[a][b]hstack";
+    let flat = directory.generate("flat.mp4", &["-f", "lavfi", "-i", halves]);
+    let turned = directory.generate(
+        "turned.mp4",
+        &[
+            "-display_rotation",
+            "90",
+            "-i",
+            flat.to_str().unwrap(),
+            "-c",
+            "copy",
+        ],
+    );
+    let path = directory.0.join("out.mp4");
+    let graph = project(&turned, 0.0, None);
+    export_video(
+        &mut job(&graph),
+        settings(VideoFormat::Mp4),
+        &path,
+        &mut |_| true,
+    )
+    .unwrap();
+    let mut reader = Reader::open(&path).unwrap();
+    let info = reader.info();
+    assert_eq!((info.width, info.height, info.quarter_turns), (32, 128, 0));
+    let picture = reader.picture(0.0, 320, 240).unwrap();
+    assert_eq!(colour(&picture, 8, 8), 'b');
+    assert_eq!(colour(&picture, 8, picture.height - 8), 'r');
+}
+
+#[test]
+fn a_cancelled_or_refused_export_loses_nothing() {
+    let directory = Directory::new("exportcancel");
+    let source = directory.generate("colours.mp4", &["-f", "lavfi", "-i", COLOURS]);
+    let graph = project(&source, 0.0, None);
+    let size = fs::metadata(&source).unwrap().len();
+    let mp4 = settings(VideoFormat::Mp4);
+    let onto_itself = export_video(&mut job(&graph), mp4, &source, &mut |_| true);
+    assert!(matches!(onto_itself, Err(MediaError::SameFile)));
+    assert_eq!(fs::metadata(&source).unwrap().len(), size);
+
+    let path = directory.0.join("out.mp4");
+    let cancelled = export_video(&mut job(&graph), mp4, &path, &mut |done| done < 0.3);
+    assert!(matches!(cancelled, Err(MediaError::Cancelled)));
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+
+    let nothing = Graph::default();
+    assert!(matches!(
+        VideoJob::new(&nothing, &Default::default(), RATE),
+        Err(MediaError::NoVideoOutput)
+    ));
 }
