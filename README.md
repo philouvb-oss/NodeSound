@@ -35,6 +35,19 @@ Right-click on the canvas to add a node, drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.
 What reaches an output node is heard: the space bar plays and pauses.
 
+## Nodes
+
+| Node | What it does |
+|---|---|
+| Audio file | Any audio file, or the sound of a video |
+| Gain | Changes the level |
+| Fade | Fades in at the start and out at the end |
+| Trim | Cuts off the start and the end |
+| Pan | Moves the sound to the left or right |
+| Mixer | Plays up to 16 inputs together |
+| Concatenate | Plays up to 16 inputs one after the other |
+| Output | What is heard and exported |
+
 ## Export
 
 *File > Export…* (Ctrl+E) writes WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (`.m4a`)

@@ -265,8 +265,13 @@ impl App {
     fn start_export(&mut self, ctx: &egui::Context) {
         let graph = to_graph(&self.snarl);
         let clips = self.clips(&graph, ctx);
-        let Ok(plan) = Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) else {
-            return;
+        let plan = match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
+            Ok(plan) => plan,
+            Err(error) => {
+                self.export
+                    .refuse(format!("{}\n{error}", t!("error.graph")));
+                return;
+            }
         };
         let heard: Vec<u32> = plan.sources().collect();
         let missing = graph.nodes.iter().any(|node| {
