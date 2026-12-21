@@ -86,6 +86,11 @@ nodesound render --help
 (H.264 and AAC) or WebM (VP9 and Opus). The pictures are re-encoded, so the cuts
 fall exactly where chosen.
 
+*Copy the pictures without re-encoding* (`--copy`) is fast and loses nothing, in
+the container of the source or in MKV. The video then starts on the key picture
+before the chosen start, sometimes several seconds earlier, and may end a few
+pictures late.
+
 ```sh
 nodesound render project.nsound -o clip.mp4 --quality medium
 ```

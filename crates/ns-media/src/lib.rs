@@ -55,6 +55,8 @@ pub enum MediaError {
     NoVideoOutput,
     #[error("the file to write is the video being read")]
     SameFile,
+    #[error("the video carries no timestamps and cannot be copied")]
+    NoTimestamps,
     #[error("no audio could be decoded")]
     Empty,
     #[error("too long to be held in memory")]

@@ -32,7 +32,7 @@ pub struct Render {
     project: PathBuf,
     /// File to write; its extension chooses the format:
     /// wav, flac, mp3, ogg, opus, m4a or aiff for the sound,
-    /// mp4 or webm for the video
+    /// mp4, webm, mkv or mov for the video
     #[arg(short, long)]
     output: PathBuf,
     /// Sample rate in Hz
@@ -50,6 +50,10 @@ pub struct Render {
     /// Picture quality of mp4 and webm; the sound options above do not apply
     #[arg(long, value_enum, default_value_t = PictureQuality::High)]
     quality: PictureQuality,
+    /// Copy the pictures without encoding them again: the video then starts on
+    /// the key picture before the chosen start
+    #[arg(long)]
+    copy: bool,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -62,6 +66,7 @@ enum PictureQuality {
 pub fn render(arguments: &Render) -> Result<(), Box<dyn std::error::Error>> {
     let report = match VideoFormat::from_path(&arguments.output) {
         Some(format) => render_video(arguments, format)?,
+        None if arguments.copy => return Err("--copy only applies to videos".into()),
         None => render_audio(arguments)?,
     };
     if report.clipped > 0 {
@@ -79,6 +84,7 @@ fn render_video(
 ) -> Result<Report, Box<dyn std::error::Error>> {
     let settings = VideoSettings {
         format,
+        copy: arguments.copy,
         quality: match arguments.quality {
             PictureQuality::High => Quality::High,
             PictureQuality::Medium => Quality::Medium,
@@ -88,6 +94,12 @@ fn render_video(
     let graph = load_project(&arguments.project)?;
     let clips = ns_media::load_video_sources(&graph, DEFAULT_SAMPLE_RATE)?;
     let mut job = VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
+    if arguments.copy {
+        let key = job.key_picture()?;
+        if (key - job.start()).abs() > 1e-3 {
+            eprintln!("note: the video starts at {key:.3} s, on a key picture");
+        }
+    }
     Ok(ns_media::export_video(
         &mut job,
         settings,

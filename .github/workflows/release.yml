@@ -80,6 +80,8 @@ jobs:
             ./NodeSound-*.AppImage --appimage-extract-and-run render video.nsound -o "out.$format"
             test -s "out.$format"
           done
+          ./NodeSound-*.AppImage --appimage-extract-and-run render video.nsound --copy -o copy.mkv
+          test -s copy.mkv
 
   publish:
     needs: smoke-test

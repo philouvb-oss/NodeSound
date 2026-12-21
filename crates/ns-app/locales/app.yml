@@ -709,3 +709,13 @@ export.no_video:
   en: "Nothing to export: wire a video to a video output."
   fr: "Rien à exporter : reliez une vidéo à une Sortie vidéo."
   nl: "Niets te exporteren: verbind een video met een video-uitgang."
+
+export.copy:
+  en: "Copy the pictures without re-encoding"
+  fr: "Copier l’image sans réencoder"
+  nl: "Beeld kopiëren zonder opnieuw te coderen"
+
+export.copy_start:
+  en: "The video will start at %{time}, on a key picture."
+  fr: "La vidéo commencera à %{time}, sur une image clé."
+  nl: "De video begint op %{time}, op een sleutelbeeld."
