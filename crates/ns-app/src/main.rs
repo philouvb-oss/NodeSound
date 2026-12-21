@@ -3,6 +3,7 @@ mod cli;
 mod convert;
 mod export;
 mod format;
+mod history;
 mod library;
 mod playback;
 mod viewer;

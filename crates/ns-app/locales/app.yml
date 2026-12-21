@@ -487,3 +487,15 @@ envelope.sustain:
 envelope.hold:
   en: "Sustain time"
   fr: "Durée du maintien"
+
+menu.edit:
+  en: "Edit"
+  fr: "Édition"
+
+menu.undo:
+  en: "Undo"
+  fr: "Annuler"
+
+menu.redo:
+  en: "Redo"
+  fr: "Rétablir"

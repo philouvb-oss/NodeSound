@@ -3,11 +3,11 @@
 use std::collections::HashMap;
 
 use eframe::egui::pos2;
-use egui_snarl::{InPinId, OutPinId, Snarl};
+use egui_snarl::{InPinId, NodeId, OutPinId, Snarl};
 use ns_core::{Connection, Graph, Node, NodeKind, Port};
 
 pub fn to_graph(snarl: &Snarl<NodeKind>) -> Graph {
-    let id = |node: egui_snarl::NodeId| u32::try_from(node.0).expect("node id fits in u32");
+    let id = |node: NodeId| u32::try_from(node.0).expect("node id fits in u32");
     let nodes = snarl
         .nodes_pos_ids()
         .map(|(node, pos, kind)| Node {
@@ -32,6 +32,40 @@ pub fn to_graph(snarl: &Snarl<NodeKind>) -> Graph {
     // Wires are unordered in the editor: sort them so graphs can be compared.
     connections.sort_unstable();
     Graph { nodes, connections }
+}
+
+/// Rebuilds a graph that came from the editor, keeping the numbers of its
+/// nodes, so that it compares equal to what it was.
+pub fn restore(graph: &Graph) -> Snarl<NodeKind> {
+    let mut nodes: Vec<_> = graph.nodes.iter().collect();
+    nodes.sort_unstable_by_key(|node| node.id);
+    let mut snarl = Snarl::new();
+    // The editor numbers nodes in order: fill the gaps, then empty them.
+    let mut gaps = Vec::new();
+    let mut next = 0;
+    for node in nodes {
+        for _ in next..node.id {
+            gaps.push(snarl.insert_node(pos2(0.0, 0.0), NodeKind::Output));
+        }
+        next = node.id + 1;
+        snarl.insert_node(pos2(node.pos[0], node.pos[1]), node.kind.clone());
+    }
+    for gap in gaps {
+        snarl.remove_node(gap);
+    }
+    for Connection { from, to } in &graph.connections {
+        snarl.connect(
+            OutPinId {
+                node: NodeId(from.node as usize),
+                output: from.port,
+            },
+            InPinId {
+                node: NodeId(to.node as usize),
+                input: to.port,
+            },
+        );
+    }
+    snarl
 }
 
 /// Builds the editor's graph from a validated one.
@@ -63,6 +97,27 @@ pub fn from_graph(graph: &Graph) -> Snarl<NodeKind> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restoring_keeps_node_numbers() {
+        let mut snarl = Snarl::new();
+        let first = snarl.insert_node(pos2(0.0, 0.0), NodeKind::Meter);
+        let second = snarl.insert_node(pos2(1.0, 2.0), NodeKind::Waveform);
+        let third = snarl.insert_node(pos2(3.0, 4.0), NodeKind::Output);
+        snarl.connect(
+            OutPinId {
+                node: second,
+                output: 0,
+            },
+            InPinId {
+                node: third,
+                input: 0,
+            },
+        );
+        snarl.remove_node(first);
+        let graph = to_graph(&snarl);
+        assert_eq!(to_graph(&restore(&graph)), graph);
+    }
 
     #[test]
     fn round_trip() {
