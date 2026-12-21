@@ -3,499 +3,624 @@ _version: 2
 menu.file:
   en: "File"
   fr: "Fichier"
+  nl: "Bestand"
 
 menu.new:
   en: "New"
   fr: "Nouveau"
+  nl: "Nieuw"
 
 menu.open:
   en: "Open…"
   fr: "Ouvrir…"
+  nl: "Openen…"
 
 menu.save:
   en: "Save"
   fr: "Enregistrer"
+  nl: "Opslaan"
 
 menu.save_as:
   en: "Save as…"
   fr: "Enregistrer sous…"
+  nl: "Opslaan als…"
 
 menu.quit:
   en: "Quit"
   fr: "Quitter"
+  nl: "Afsluiten"
 
 menu.add:
   en: "Add node"
   fr: "Ajouter un nœud"
+  nl: "Knooppunt toevoegen"
 
 menu.remove_node:
   en: "Remove node"
   fr: "Supprimer le nœud"
+  nl: "Knooppunt verwijderen"
 
 menu.language:
   en: "Language"
   fr: "Langue"
+  nl: "Taal"
 
 node.file:
   en: "Audio file"
   fr: "Fichier audio"
+  nl: "Audiobestand"
 
 node.gain:
   en: "Gain"
   fr: "Gain"
+  nl: "Versterking"
 
 node.mixer:
   en: "Mixer"
   fr: "Mélangeur"
+  nl: "Mixer"
 
 node.output:
   en: "Output"
   fr: "Sortie"
+  nl: "Uitgang"
 
 node.browse:
   en: "Choose…"
   fr: "Choisir…"
+  nl: "Kiezen…"
 
 node.no_file:
   en: "No file"
   fr: "Aucun fichier"
+  nl: "Geen bestand"
 
 pin.input:
   en: "in"
   fr: "entrée"
+  nl: "in"
 
 pin.input_n:
   en: "in %{n}"
   fr: "entrée %{n}"
+  nl: "in %{n}"
 
 pin.output:
   en: "out"
   fr: "sortie"
+  nl: "uit"
 
 editor.empty:
   en: "Right-click to add a node"
   fr: "Clic droit pour ajouter un nœud"
+  nl: "Klik met de rechtermuisknop om een knooppunt toe te voegen"
 
 project.untitled:
   en: "Untitled"
   fr: "Sans titre"
+  nl: "Naamloos"
 
 dialog.unsaved:
   en: "Unsaved changes will be lost."
   fr: "Les modifications non enregistrées seront perdues."
+  nl: "Niet-opgeslagen wijzigingen gaan verloren."
 
 dialog.discard:
   en: "Discard"
   fr: "Abandonner"
+  nl: "Verwerpen"
 
 dialog.cancel:
   en: "Cancel"
   fr: "Annuler"
+  nl: "Annuleren"
 
 error.open:
   en: "Could not open the project"
   fr: "Impossible d’ouvrir le projet"
+  nl: "Kan het project niet openen"
 
 error.save:
   en: "Could not save the project"
   fr: "Impossible d’enregistrer le projet"
+  nl: "Kan het project niet opslaan"
 
 dialog.media_files:
   en: "Audio and video"
   fr: "Audio et vidéo"
+  nl: "Audio en video"
 
 dialog.all_files:
   en: "All files"
   fr: "Tous les fichiers"
+  nl: "Alle bestanden"
 
 file.loading:
   en: "Loading…"
   fr: "Chargement…"
+  nl: "Laden…"
 
 file.unreadable:
   en: "Unreadable file"
   fr: "Fichier illisible"
+  nl: "Onleesbaar bestand"
 
 file.mono:
   en: "mono"
   fr: "mono"
+  nl: "mono"
 
 file.stereo:
   en: "stereo"
   fr: "stéréo"
+  nl: "stereo"
 
 file.channels:
   en: "%{n} channels"
   fr: "%{n} canaux"
+  nl: "%{n} kanalen"
 
 transport.play:
   en: "Play (space)"
   fr: "Lecture (espace)"
+  nl: "Afspelen (spatie)"
 
 transport.pause:
   en: "Pause (space)"
   fr: "Pause (espace)"
+  nl: "Pauzeren (spatie)"
 
 transport.stop:
   en: "Stop"
   fr: "Arrêt"
+  nl: "Stoppen"
 
 transport.nothing:
   en: "Wire an audio file to an output node"
   fr: "Reliez un fichier audio à un nœud Sortie"
+  nl: "Verbind een audiobestand met een uitgang"
 
 error.device:
   en: "Could not open the audio output"
   fr: "Impossible d’ouvrir la sortie audio"
+  nl: "Kan de audio-uitgang niet openen"
 
 error.device_lost:
   en: "The audio output was disconnected"
   fr: "La sortie audio a été déconnectée"
+  nl: "De verbinding met de audio-uitgang is verbroken"
 
 menu.export:
   en: "Export…"
   fr: "Exporter…"
+  nl: "Exporteren…"
 
 export.title:
   en: "Export"
   fr: "Exporter"
+  nl: "Exporteren"
 
 export.format:
   en: "Format"
   fr: "Format"
+  nl: "Formaat"
 
 export.rate:
   en: "Sample rate"
   fr: "Fréquence"
+  nl: "Samplefrequentie"
 
 export.channels:
   en: "Channels"
   fr: "Canaux"
+  nl: "Kanalen"
 
 export.bitrate:
   en: "Bit rate"
   fr: "Débit"
+  nl: "Bitsnelheid"
 
 export.bits:
   en: "Bits per sample"
   fr: "Bits par échantillon"
+  nl: "Bits per sample"
 
 export.start:
   en: "Export…"
   fr: "Exporter…"
+  nl: "Exporteren…"
 
 export.running:
   en: "Exporting…"
   fr: "Export en cours…"
+  nl: "Bezig met exporteren…"
 
 export.done:
   en: "Exported to"
   fr: "Exporté vers"
+  nl: "Geëxporteerd naar"
 
 export.failed:
   en: "The export failed"
   fr: "L’export a échoué"
+  nl: "Het exporteren is mislukt"
 
 export.clipped:
   en: "Warning: %{n} samples were too loud and were cut off. Lower the gain."
   fr: "Attention : %{n} échantillons trop forts ont été écrêtés. Baissez le gain."
+  nl: "Let op: %{n} samples waren te luid en zijn afgekapt. Verlaag de versterking."
 
 export.exists:
   en: "%{path} already exists. Type its full name to replace it."
   fr: "%{path} existe déjà. Saisissez son nom complet pour le remplacer."
+  nl: "%{path} bestaat al. Typ de volledige naam om het te vervangen."
 
 export.nothing:
   en: "Nothing to export: wire an audio file to an output node."
   fr: "Rien à exporter : reliez un fichier audio à un nœud Sortie."
+  nl: "Niets te exporteren: verbind een audiobestand met een uitgang."
 
 export.not_loaded:
   en: "A connected file is still loading or unreadable."
   fr: "Un fichier relié est encore en chargement ou illisible."
+  nl: "Een verbonden bestand wordt nog geladen of is onleesbaar."
 
 node.fade:
   en: "Fade"
   fr: "Fondu"
+  nl: "Fade"
 
 node.trim:
   en: "Trim"
   fr: "Découpe"
+  nl: "Bijsnijden"
 
 node.pan:
   en: "Pan"
   fr: "Panoramique"
+  nl: "Panorama"
 
 node.concat:
   en: "Concatenate"
   fr: "Concaténation"
+  nl: "Aaneenschakelen"
 
 node.add_input:
   en: "Add an input"
   fr: "Ajouter une entrée"
+  nl: "Een ingang toevoegen"
 
 node.remove_input:
   en: "Remove the last input"
   fr: "Retirer la dernière entrée"
+  nl: "De laatste ingang verwijderen"
 
 fade.in:
   en: "Fade in"
   fr: "Fondu d’entrée"
+  nl: "Fade-in"
 
 fade.out:
   en: "Fade out"
   fr: "Fondu de sortie"
+  nl: "Fade-out"
 
 trim.head:
   en: "Cut from the start"
   fr: "Retirer au début"
+  nl: "Aan het begin wegknippen"
 
 trim.tail:
   en: "Cut from the end"
   fr: "Retirer à la fin"
+  nl: "Aan het einde wegknippen"
 
 pan.center:
   en: "Centre"
   fr: "Centre"
+  nl: "Midden"
 
 pan.left:
   en: "Left %{n} %"
   fr: "Gauche %{n} %"
+  nl: "Links %{n} %"
 
 pan.right:
   en: "Right %{n} %"
   fr: "Droite %{n} %"
+  nl: "Rechts %{n} %"
 
 error.graph:
   en: "This graph cannot be processed"
   fr: "Ce graphe ne peut pas être traité"
+  nl: "Deze graaf kan niet worden verwerkt"
 
 node.meter:
   en: "Meters"
   fr: "Vumètres"
+  nl: "Niveaumeters"
 
 node.waveform:
   en: "Waveform"
   fr: "Forme d’onde"
+  nl: "Golfvorm"
 
 node.spectrum:
   en: "Spectrum"
   fr: "Spectre"
+  nl: "Spectrum"
 
 node.spectrogram:
   en: "Spectrogram"
   fr: "Spectrogramme"
+  nl: "Spectrogram"
 
 view.computing:
   en: "Computing…"
   fr: "Calcul…"
+  nl: "Berekenen…"
 
 view.too_long:
   en: "Too long to be shown"
   fr: "Trop long pour être affiché"
+  nl: "Te lang om weer te geven"
 
 view.no_sound:
   en: "No sound"
   fr: "Aucun son"
+  nl: "Geen geluid"
 
 node.filter:
   en: "Filter"
   fr: "Filtre"
+  nl: "Filter"
 
 node.equalizer:
   en: "Equalizer"
   fr: "Égaliseur"
+  nl: "Equalizer"
 
 node.compressor:
   en: "Compressor"
   fr: "Compresseur"
+  nl: "Compressor"
 
 node.delay:
   en: "Delay"
   fr: "Delay (écho)"
+  nl: "Delay (echo)"
 
 node.reverb:
   en: "Reverb"
   fr: "Réverbération"
+  nl: "Galm"
 
 filter.low_pass:
   en: "Low-pass"
   fr: "Passe-bas"
+  nl: "Laagdoorlaat"
 
 filter.high_pass:
   en: "High-pass"
   fr: "Passe-haut"
+  nl: "Hoogdoorlaat"
 
 filter.band_pass:
   en: "Band-pass"
   fr: "Passe-bande"
+  nl: "Banddoorlaat"
 
 filter.notch:
   en: "Notch"
   fr: "Coupe-bande"
+  nl: "Bandsper"
 
 filter.frequency:
   en: "Frequency"
   fr: "Fréquence"
+  nl: "Frequentie"
 
 filter.q:
   en: "Resonance (Q)"
   fr: "Résonance (Q)"
+  nl: "Resonantie (Q)"
 
 eq.low:
   en: "Bass"
   fr: "Graves"
+  nl: "Lage tonen"
 
 eq.mid:
   en: "Middle"
   fr: "Médiums"
+  nl: "Middentonen"
 
 eq.mid_frequency:
   en: "Middle frequency"
   fr: "Fréquence des médiums"
+  nl: "Middenfrequentie"
 
 eq.high:
   en: "Treble"
   fr: "Aigus"
+  nl: "Hoge tonen"
 
 compressor.threshold:
   en: "Threshold"
   fr: "Seuil"
+  nl: "Drempel"
 
 compressor.ratio:
   en: "Ratio"
   fr: "Taux"
+  nl: "Verhouding"
 
 compressor.attack:
   en: "Attack"
   fr: "Attaque"
+  nl: "Aanzettijd"
 
 compressor.release:
   en: "Release"
   fr: "Relâchement"
+  nl: "Hersteltijd"
 
 compressor.makeup:
   en: "Make-up gain"
   fr: "Gain de compensation"
+  nl: "Compensatieversterking"
 
 delay.time:
   en: "Time"
   fr: "Temps"
+  nl: "Tijd"
 
 delay.feedback:
   en: "Feedback"
   fr: "Répétitions"
+  nl: "Herhalingen"
 
 reverb.decay:
   en: "Duration"
   fr: "Durée"
+  nl: "Duur"
 
 reverb.damping:
   en: "Damping"
   fr: "Amortissement"
+  nl: "Demping"
 
 effect.mix:
   en: "Effect amount"
   fr: "Dosage de l’effet"
+  nl: "Hoeveelheid effect"
 
 node.oscillator:
   en: "Oscillator"
   fr: "Oscillateur"
+  nl: "Oscillator"
 
 node.noise:
   en: "Noise"
   fr: "Bruit"
+  nl: "Ruis"
 
 node.lfo:
   en: "LFO"
   fr: "LFO (oscillation lente)"
+  nl: "LFO (trage oscillatie)"
 
 node.envelope:
   en: "Envelope"
   fr: "Enveloppe"
+  nl: "Omhullende"
 
 pin.volume:
   en: "volume"
   fr: "volume"
+  nl: "volume"
 
 pin.pan:
   en: "panning"
   fr: "balance"
+  nl: "balans"
 
 pin.frequency:
   en: "frequency"
   fr: "fréquence"
+  nl: "frequentie"
 
 pin.pitch:
   en: "pitch"
   fr: "hauteur"
+  nl: "toonhoogte"
 
 wave.sine:
   en: "Sine"
   fr: "Sinus"
+  nl: "Sinus"
 
 wave.square:
   en: "Square"
   fr: "Carré"
+  nl: "Blokgolf"
 
 wave.saw:
   en: "Saw"
   fr: "Dents de scie"
+  nl: "Zaagtand"
 
 wave.triangle:
   en: "Triangle"
   fr: "Triangle"
+  nl: "Driehoek"
 
 noise.white:
   en: "White"
   fr: "Blanc"
+  nl: "Wit"
 
 noise.pink:
   en: "Pink"
   fr: "Rose"
+  nl: "Roze"
 
 synth.level:
   en: "Level"
   fr: "Niveau"
+  nl: "Niveau"
 
 synth.duration:
   en: "Duration"
   fr: "Durée"
+  nl: "Duur"
 
 synth.pitch:
   en: "Pitch range (octaves)"
   fr: "Variation de hauteur (octaves)"
+  nl: "Toonhoogtebereik (octaven)"
 
 filter.octaves:
   en: "Sweep (octaves)"
   fr: "Balayage (octaves)"
+  nl: "Zwaai (octaven)"
 
 control.depth:
   en: "Control amount"
   fr: "Dosage du contrôle"
+  nl: "Mate van sturing"
 
 lfo.rate:
   en: "Speed"
   fr: "Vitesse"
+  nl: "Snelheid"
 
 envelope.decay:
   en: "Decay"
   fr: "Déclin"
+  nl: "Vervaltijd"
 
 envelope.sustain:
   en: "Sustain level"
   fr: "Niveau de maintien"
+  nl: "Aanhoudniveau"
 
 envelope.hold:
   en: "Sustain time"
   fr: "Durée du maintien"
+  nl: "Aanhoudduur"
 
 menu.edit:
   en: "Edit"
   fr: "Édition"
+  nl: "Bewerken"
 
 menu.undo:
   en: "Undo"
   fr: "Annuler"
+  nl: "Ongedaan maken"
 
 menu.redo:
   en: "Redo"
   fr: "Rétablir"
+  nl: "Opnieuw"

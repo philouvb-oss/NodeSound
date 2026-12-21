@@ -47,12 +47,13 @@ fn edit(project: Option<PathBuf>) -> eframe::Result {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn every_text_has_both_languages() {
+    fn every_text_has_all_languages() {
         let locales = include_str!("../locales/app.yml");
         let mut entries = 0;
         for block in locales.split("\n\n").skip(1) {
             assert!(block.contains("\n  en: "), "missing English: {block}");
             assert!(block.contains("\n  fr: "), "missing French: {block}");
+            assert!(block.contains("\n  nl: "), "missing Dutch: {block}");
             entries += 1;
         }
         assert!(entries > 0);
