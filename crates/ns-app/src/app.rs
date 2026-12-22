@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Key, KeyboardShortcut, Modifiers, Rect, ViewportCommand, emath::TSTransform, pos2,
+    self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, ViewportCommand, emath::TSTransform, pos2,
 };
 use egui_snarl::{Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
@@ -73,6 +73,9 @@ pub struct App {
     quitting: bool,
     nodes_added: usize,
     quick_add: Option<QuickAdd>,
+    /// "a" was typed and is still held: where the list opens, on screen and in
+    /// the graph.
+    quick_add_typed: Option<(Pos2, Pos2)>,
     help: Help,
     stretches: Stretches,
 }
@@ -109,6 +112,7 @@ impl App {
         match action {
             Action::New => {
                 self.quick_add = None;
+                self.quick_add_typed = None;
                 self.snarl = Snarl::new();
                 self.history.reset(Graph::default());
                 self.library.clear();
@@ -135,6 +139,7 @@ impl App {
         match ns_core::load(&path) {
             Ok(graph) => {
                 self.quick_add = None;
+                self.quick_add_typed = None;
                 self.snarl = from_graph(&graph);
                 self.library.clear();
                 self.views.clear();
@@ -338,6 +343,19 @@ impl App {
     /// Opens the list of nodes when "a" is typed over an empty part of the
     /// editor, which covers `area`.
     fn open_quick_add(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        if let Some((pointer, position)) = self.quick_add_typed {
+            // The list only opens once the key is up. Its text field turns the
+            // input method on, which would take the release of a key still
+            // held: the system would then repeat it forever.
+            take_typed_a(ctx);
+            if self.modal_open() {
+                self.quick_add_typed = None;
+            } else if !ctx.input(|input| input.key_down(Key::A)) {
+                self.quick_add_typed = None;
+                self.quick_add = Some(QuickAdd::new(pointer, position));
+            }
+            return;
+        }
         if self.quick_add.is_some()
             || self.modal_open()
             || ctx.text_edit_focused()
@@ -363,17 +381,11 @@ impl App {
         {
             return;
         }
-        // The character, not the key: "A" does nothing. It is removed so that
-        // it is not typed in the search field.
-        let typed = ctx.input_mut(|input| {
-            let before = input.events.len();
-            input
-                .events
-                .retain(|event| !matches!(event, egui::Event::Text(text) if text == "a"));
-            input.events.len() < before
-        });
-        if typed {
-            self.quick_add = Some(QuickAdd::new(pointer, position));
+        // The character, not the key: "A" does nothing.
+        if take_typed_a(ctx) {
+            self.quick_add_typed = Some((pointer, position));
+            // Opens at once if the key is already up.
+            self.open_quick_add(ctx, area, viewer_nodes);
         }
     }
 
@@ -516,6 +528,18 @@ impl App {
         let mark = if self.modified() { "*" } else { "" };
         format!("{mark}{name} - NodeSound")
     }
+}
+
+/// Removes the "a" typed during this frame, so that it is not written in the
+/// search field. Returns whether there was one.
+fn take_typed_a(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|input| {
+        let before = input.events.len();
+        input
+            .events
+            .retain(|event| !matches!(event, egui::Event::Text(text) if text == "a"));
+        input.events.len() < before
+    })
 }
 
 /// Whether a file that `plan` plays is not decoded yet, directly or through a
@@ -719,6 +743,16 @@ mod tests {
         }
     }
 
+    fn release(key: Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
     fn text(text: &str) -> egui::Event {
         egui::Event::Text(text.to_owned())
     }
@@ -741,6 +775,10 @@ mod tests {
         let mut app = App::default();
         let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
         window(&mut app, &ctx, vec![press(Key::A), text("a")]);
+        // Not while the key is held, however long it repeats.
+        window(&mut app, &ctx, vec![press(Key::A), text("a")]);
+        assert!(app.quick_add.is_none());
+        window(&mut app, &ctx, vec![release(Key::A)]);
         assert!(app.quick_add.is_some());
         // The "a" that opened the list is not part of the search.
         window(&mut app, &ctx, vec![text("mix")]);
