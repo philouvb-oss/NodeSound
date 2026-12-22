@@ -74,6 +74,7 @@ mod tests {
                     id,
                     kind: NodeKind::Output,
                     pos: [0.0, 0.0],
+                    disabled: false,
                 })
                 .collect(),
             connections: vec![],

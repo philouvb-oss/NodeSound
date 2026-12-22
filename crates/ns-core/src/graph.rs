@@ -291,6 +291,9 @@ pub struct Node {
     pub kind: NodeKind,
     /// Position in the editor.
     pub pos: [f32; 2],
+    /// Left out of what is heard and exported: see [`Graph::active`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disabled: bool,
 }
 
 /// One input or output of a node.
@@ -347,6 +350,48 @@ impl Graph {
             })
             .map(|wire| (wire.to.node, wire.from.node))
             .min()
+    }
+
+    /// The graph without its disabled nodes, which is the one to play and
+    /// export: the rest of the program does not look at `disabled`. The sound
+    /// that reaches the first wired sound input of a disabled node goes on to
+    /// what the node feeds; a node without one gives nothing.
+    pub fn active(&self) -> Graph {
+        let disabled: HashMap<u32, &NodeKind> = self
+            .nodes
+            .iter()
+            .filter(|node| node.disabled)
+            .map(|node| (node.id, &node.kind))
+            .collect();
+        // Where the sound going out of `from` comes from.
+        let origin = |mut from: Port| {
+            // A valid graph has no loop: this only guards against others.
+            for _ in 0..=disabled.len() {
+                let Some(kind) = disabled.get(&from.node) else {
+                    return Some(from);
+                };
+                if kind.output_kind(from.port) != PortKind::Audio {
+                    return None;
+                }
+                from = self
+                    .connections
+                    .iter()
+                    .filter(|wire| wire.to.node == from.node)
+                    .filter(|wire| kind.input_kind(wire.to.port) == PortKind::Audio)
+                    .min_by_key(|wire| wire.to.port)?
+                    .from;
+            }
+            None
+        };
+        Graph {
+            nodes: self.nodes.iter().filter(|n| !n.disabled).cloned().collect(),
+            connections: self
+                .connections
+                .iter()
+                .filter(|wire| !disabled.contains_key(&wire.to.node))
+                .filter_map(|wire| origin(wire.from).map(|from| Connection { from, to: wire.to }))
+                .collect(),
+        }
     }
 
     /// The part of the graph that node `id` depends on, itself included.
@@ -462,6 +507,7 @@ mod tests {
             id,
             kind,
             pos: [0.0, 0.0],
+            disabled: false,
         }
     }
 
@@ -556,6 +602,72 @@ mod tests {
         assert_eq!(shown.validate(), Ok(()));
         assert_eq!(shown.video_output(), Some((1, 0)));
         assert_eq!(wired(1).validate(), Ok(()));
+    }
+
+    /// Disables `ids` and gives the wires left, as (from, to, input).
+    fn wires_without(mut graph: Graph, ids: &[u32]) -> Vec<(u32, u32, usize)> {
+        for node in &mut graph.nodes {
+            node.disabled = ids.contains(&node.id);
+        }
+        assert_eq!(graph.validate(), Ok(()));
+        let active = graph.active();
+        assert_eq!(active.validate(), Ok(()));
+        assert_eq!(active.nodes.len(), graph.nodes.len() - ids.len());
+        let wires = active.connections.iter();
+        wires.map(|w| (w.from.node, w.to.node, w.to.port)).collect()
+    }
+
+    #[test]
+    fn sound_goes_through_disabled_nodes() {
+        let chain = gains(vec![wire(0, 1, 0), wire(1, 2, 0)]);
+        assert_eq!(wires_without(chain.clone(), &[]), [(0, 1, 0), (1, 2, 0)]);
+        assert_eq!(wires_without(chain.clone(), &[1]), [(0, 2, 0)]);
+        assert_eq!(wires_without(chain.clone(), &[0, 1]), []);
+        let mut longer = chain;
+        longer.nodes.push(node(3, NodeKind::Output));
+        longer.connections.push(wire(2, 3, 0));
+        assert_eq!(wires_without(longer.clone(), &[1, 2]), [(0, 3, 0)]);
+        assert_eq!(wires_without(longer, &[3]), [(0, 1, 0), (1, 2, 0)]);
+    }
+
+    #[test]
+    fn a_disabled_mixer_keeps_its_first_wired_input() {
+        let mut graph = gains(vec![wire(1, 3, 2), wire(0, 3, 1), wire(3, 2, 0)]);
+        graph.nodes.push(node(3, NodeKind::Mixer { inputs: 3 }));
+        assert_eq!(wires_without(graph.clone(), &[3]), [(0, 2, 0)]);
+        // A disabled source leaves the mixer.
+        assert_eq!(wires_without(graph, &[0]), [(1, 3, 2), (3, 2, 0)]);
+    }
+
+    #[test]
+    fn disabled_controls_and_controlled_nodes() {
+        let mut graph = gains(vec![wire(0, 1, 0), wire(3, 1, 1), wire(1, 2, 0)]);
+        let wave = Waveshape::Sine;
+        graph.nodes.push(node(3, NodeKind::Lfo { wave, rate: 1.0 }));
+        assert_eq!(wires_without(graph.clone(), &[3]), [(0, 1, 0), (1, 2, 0)]);
+        // The control does not go on as a sound.
+        assert_eq!(wires_without(graph.clone(), &[1]), [(0, 2, 0)]);
+        graph.connections.remove(0);
+        assert_eq!(wires_without(graph, &[1]), []);
+    }
+
+    #[test]
+    fn a_disabled_video_or_video_output_shows_nothing() {
+        let video = NodeKind::Video {
+            path: "a".into(),
+            start: 0.0,
+            end: None,
+        };
+        let mut graph = Graph {
+            nodes: vec![node(0, video), node(1, NodeKind::VideoOutput)],
+            connections: vec![wire(0, 1, 0)],
+        };
+        assert_eq!(graph.active().video_output(), Some((1, 0)));
+        for id in 0..2 {
+            graph.nodes[id].disabled = true;
+            assert_eq!(graph.active().video_output(), None);
+            graph.nodes[id].disabled = false;
+        }
     }
 
     #[test]
