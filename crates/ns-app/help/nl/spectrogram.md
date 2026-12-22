@@ -1,0 +1,15 @@
+Tekent de frequenties van het hele geluid in de tijd. Het geluid gaat er onveranderd doorheen.
+
+## In- en uitgangen
+- in: het geluid.
+- uit: hetzelfde geluid.
+
+## Weergave
+- Tijd van links naar rechts, lage frequenties onderaan, hoge bovenaan.
+- Donker is stil, daarna blauw, groen en geel voor luider.
+- De witte streep is de weergavepositie; klik of sleep om daarheen te gaan.
+
+Geluiden langer dan een uur worden niet getoond.
+
+## Voorbeeld
+Audiobestand > Spectrogram, om een fluittoon te vinden voor u hem met een Bandsperfilter verwijdert.

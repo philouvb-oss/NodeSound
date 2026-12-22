@@ -729,3 +729,28 @@ export.copy_start:
   en: "The video will start at %{time}, on a key picture."
   fr: "La vidéo commencera à %{time}, sur une image clé."
   nl: "De video begint op %{time}, op een sleutelbeeld."
+
+menu.help:
+  en: "Help"
+  fr: "Aide"
+  nl: "Help"
+
+help.title:
+  en: "Help"
+  fr: "Aide"
+  nl: "Hulp"
+
+help.general:
+  en: "General help"
+  fr: "Aide générale"
+  nl: "Algemene hulp"
+
+help.nodes:
+  en: "Nodes"
+  fr: "Nœuds"
+  nl: "Knooppunten"
+
+help.node:
+  en: "Help"
+  fr: "Aide"
+  nl: "Hulp"

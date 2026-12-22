@@ -18,6 +18,7 @@ use rust_i18n::t;
 
 use crate::{
     format::duration,
+    help,
     library::{Library, State},
     playback::Playback,
     videos::{Clock, Videos},
@@ -480,6 +481,8 @@ pub struct Viewer<'a> {
     pub to_global: TSTransform,
     /// Where the nodes were drawn, in the graph.
     pub node_rects: Vec<Rect>,
+    /// Help page asked for by a node.
+    pub help: Option<&'static str>,
 }
 
 impl SnarlViewer<NodeKind> for Viewer<'_> {
@@ -493,6 +496,27 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
 
     fn final_node_rect(&mut self, _: NodeId, rect: Rect, _: &mut Ui, _: &mut Snarl<NodeKind>) {
         self.node_rects.push(rect);
+    }
+
+    fn show_header(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<NodeKind>,
+    ) {
+        let kind = &snarl[node];
+        ui.horizontal(|ui| {
+            ui.label(name(kind));
+            if ui
+                .small_button("?")
+                .on_hover_text(t!("help.node"))
+                .clicked()
+            {
+                self.help = Some(help::page(kind));
+            }
+        });
     }
 
     fn inputs(&mut self, node: &NodeKind) -> usize {
@@ -798,6 +822,10 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<NodeKind>,
     ) {
+        if ui.button(t!("help.node")).clicked() {
+            self.help = Some(help::page(&snarl[node]));
+            ui.close();
+        }
         if ui.button(t!("menu.remove_node")).clicked() {
             snarl.remove_node(node);
             ui.close();
