@@ -141,6 +141,26 @@ pub enum NodeKind {
         damping: f32,
         mix: f32,
     },
+    /// Raises or lowers the pitch without changing the duration.
+    Pitch {
+        semitones: f32,
+        /// Added to the semitones; a hundred make one.
+        #[serde(default)]
+        cents: f32,
+        /// Keeps the timbre of voices and instruments.
+        #[serde(default)]
+        formants: bool,
+    },
+    /// Plays faster or slower, the pitch following as on a tape.
+    Speed {
+        /// 1 changes nothing, 2 is twice as fast and an octave higher.
+        speed: f32,
+    },
+    /// Plays faster or slower without changing the pitch.
+    Tempo {
+        /// 1 changes nothing, 2 is twice as fast.
+        tempo: f32,
+    },
     /// A periodic wave. `pitch` is in octaves per unit of its control.
     Oscillator {
         wave: Waveshape,
@@ -200,6 +220,9 @@ impl NodeKind {
             | Self::Waveform
             | Self::Spectrum
             | Self::Spectrogram
+            | Self::Pitch { .. }
+            | Self::Speed { .. }
+            | Self::Tempo { .. }
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
@@ -208,6 +231,21 @@ impl NodeKind {
             Self::VideoOutput => 2,
             Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
         }
+    }
+
+    /// Whether the node cannot work as the sound goes: what feeds it is
+    /// rendered and transformed whole beforehand, and the engine reads the
+    /// result as it reads a file.
+    pub fn renders_ahead(&self) -> bool {
+        matches!(
+            self,
+            Self::Pitch { .. } | Self::Speed { .. } | Self::Tempo { .. }
+        )
+    }
+
+    /// Whether what comes out does not keep the time of what goes in.
+    pub fn changes_duration(&self) -> bool {
+        matches!(self, Self::Speed { .. } | Self::Tempo { .. })
     }
 
     pub fn outputs(&self) -> usize {
@@ -336,6 +374,22 @@ impl Graph {
                 .copied()
                 .collect(),
         }
+    }
+
+    /// The nodes rendered ahead, each after those it depends on.
+    pub fn rendered_ahead(&self) -> Vec<u32> {
+        let mut nodes: Vec<(usize, u32)> = self
+            .nodes
+            .iter()
+            .filter(|node| node.kind.renders_ahead())
+            .map(|node| {
+                let upstream = self.upstream(node.id);
+                let before = upstream.nodes.iter().filter(|n| n.kind.renders_ahead());
+                (before.count(), node.id)
+            })
+            .collect();
+        nodes.sort_unstable();
+        nodes.into_iter().map(|(_, id)| id).collect()
     }
 
     /// Checks that the graph can be processed.

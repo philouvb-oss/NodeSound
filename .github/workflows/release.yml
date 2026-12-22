@@ -69,6 +69,16 @@ jobs:
             ./NodeSound-*.AppImage --appimage-extract-and-run render project.nsound -o "out.$format"
             test -s "out.$format"
           done
+          cat > pitch.nsound <<END
+          {"version":1,"graph":{"nodes":[
+          {"id":0,"kind":{"type":"file","path":"$PWD/test-tone.wav"},"pos":[0,0]},
+          {"id":1,"kind":{"type":"pitch","semitones":3},"pos":[0,0]},
+          {"id":2,"kind":{"type":"output"},"pos":[0,0]}],
+          "connections":[{"from":{"node":0,"port":0},"to":{"node":1,"port":0}},
+          {"from":{"node":1,"port":0},"to":{"node":2,"port":0}}]}}
+          END
+          ./NodeSound-*.AppImage --appimage-extract-and-run render pitch.nsound -o pitch.wav
+          test -s pitch.wav
           cat > video.nsound <<END
           {"version":1,"graph":{"nodes":[
           {"id":0,"kind":{"type":"video","path":"$PWD/test-video.mp4"},"pos":[0,0]},

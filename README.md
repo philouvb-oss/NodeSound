@@ -19,10 +19,11 @@ It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 
 
 ## Build
 
-The FFmpeg (6.1 or later) and ALSA development libraries are needed. On Debian or Ubuntu:
+The FFmpeg (6.1 or later) and ALSA development libraries are needed, and a C++
+compiler for Rubber Band, which is built from source. On Debian or Ubuntu:
 
 ```sh
-sudo apt install clang libclang-dev pkg-config ffmpeg libasound2-dev \
+sudo apt install g++ clang libclang-dev pkg-config ffmpeg libasound2-dev \
   libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 ```
 
@@ -57,6 +58,9 @@ right-click menu, opens the page about that node.
 | Compressor | Turns down what is loud |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
+| Pitch | Raises or lowers the pitch, keeping the duration |
+| Speed | Plays faster or slower, the pitch following |
+| Tempo | Plays faster or slower, keeping the pitch |
 | Oscillator | Sine, square, saw or triangle wave |
 | Noise | White or pink noise |
 | LFO | A slow wave that drives a setting |

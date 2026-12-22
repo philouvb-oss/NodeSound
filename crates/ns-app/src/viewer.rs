@@ -21,6 +21,7 @@ use crate::{
     help,
     library::{Library, State},
     playback::Playback,
+    stretch::{Rendering, Stretches},
     videos::{Clock, Videos},
     views::Views,
 };
@@ -111,6 +112,13 @@ pub fn default_kinds() -> Vec<NodeKind> {
             damping: 0.5,
             mix: 0.25,
         },
+        NodeKind::Pitch {
+            semitones: 0.0,
+            cents: 0.0,
+            formants: false,
+        },
+        NodeKind::Speed { speed: 1.0 },
+        NodeKind::Tempo { tempo: 1.0 },
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -162,6 +170,9 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
+        NodeKind::Pitch { .. } => t!("node.pitch"),
+        NodeKind::Speed { .. } => t!("node.speed"),
+        NodeKind::Tempo { .. } => t!("node.tempo"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -207,6 +218,30 @@ fn loading(ui: &mut Ui) {
 fn unreadable(ui: &mut Ui, error: &MediaError) {
     ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
         .on_hover_text(error.to_string());
+}
+
+/// The new duration of a node rendered ahead, once known.
+fn rendered_length(ui: &mut Ui, stretches: &Stretches, id: u32) {
+    if let Some(seconds) = stretches.seconds(id) {
+        ui.weak(t!("stretch.duration", n = duration(seconds)));
+    }
+    rendering_state(ui, stretches.state(id));
+}
+
+/// Whether the result of a node rendered ahead is still on its way.
+fn rendering_state(ui: &mut Ui, state: Rendering) {
+    match state {
+        Rendering::Ready => {}
+        Rendering::Pending => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(t!("view.computing"));
+            });
+        }
+        Rendering::Failed => {
+            ui.colored_label(ui.visuals().error_fg_color, t!("stretch.failed"));
+        }
+    }
 }
 
 fn file_body(ui: &mut Ui, path: &mut String, library: &mut Library) {
@@ -354,6 +389,17 @@ fn percent_slider(value: &mut f32, highest: f32) -> egui::Slider<'_> {
         })
 }
 
+/// A factor shown as a percentage, with as much room for slower as for faster.
+fn speed_slider(value: &mut f32, slowest: f32, fastest: f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, slowest..=fastest)
+        .logarithmic(true)
+        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+        .custom_parser(|text| {
+            let number: f64 = text.trim().trim_end_matches('%').trim().parse().ok()?;
+            Some(number / 100.0)
+        })
+}
+
 fn filter_body(ui: &mut Ui, mode: &mut FilterMode, frequency: &mut f32, q: &mut f32) {
     ui.vertical(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -475,6 +521,7 @@ pub struct Viewer<'a> {
     pub views: &'a mut Views,
     pub videos: &'a mut Videos,
     pub playback: &'a Playback,
+    pub stretches: &'a Stretches,
     /// Position chosen by clicking in a view.
     pub seek: Option<u64>,
     /// From the graph to the screen.
@@ -742,6 +789,39 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                 let slider = egui::Slider::new(makeup, 0.0..=36.0).suffix(" dB");
                 row(ui, "compressor.makeup", slider);
             }),
+            NodeKind::Pitch {
+                semitones,
+                cents,
+                formants,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    egui::Grid::new(("settings", id)).show(ui, |ui| {
+                        let slider = egui::Slider::new(semitones, -24.0..=24.0).integer();
+                        row(ui, "pitch.semitones", slider);
+                        let slider = egui::Slider::new(cents, -100.0..=100.0).integer();
+                        row(ui, "pitch.cents", slider);
+                    });
+                    ui.checkbox(formants, t!("pitch.formants"));
+                    rendering_state(ui, self.stretches.state(id));
+                });
+            }
+            NodeKind::Speed { speed } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.add(speed_slider(speed, 0.25, 4.0));
+                    let semitones = 12.0 * speed.log2();
+                    ui.weak(t!("speed.semitones", n = format!("{semitones:+.1}")));
+                    rendered_length(ui, self.stretches, id);
+                });
+            }
+            NodeKind::Tempo { tempo } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.add(speed_slider(tempo, 0.5, 2.0));
+                    rendered_length(ui, self.stretches, id);
+                });
+            }
             NodeKind::Delay {
                 time,
                 feedback,
@@ -771,8 +851,16 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
             | NodeKind::Spectrum
             | NodeKind::Spectrogram) => {
                 let offset = self.playback.offset(id);
-                let time = self.playback.position() as i64 + offset;
-                if let Some(chosen) = self.views.show(ui, id, kind, time) {
+                // No position where the time is not that of what is heard.
+                let timed = self.playback.timed(id);
+                let time = if timed {
+                    self.playback.position() as i64 + offset
+                } else {
+                    -1
+                };
+                if let Some(chosen) = self.views.show(ui, id, kind, time)
+                    && timed
+                {
                     self.seek = Some(u64::try_from(chosen - offset).unwrap_or(0));
                 }
             }

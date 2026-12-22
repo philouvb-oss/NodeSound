@@ -754,3 +754,53 @@ help.node:
   en: "Help"
   fr: "Aide"
   nl: "Hulp"
+
+node.pitch:
+  en: "Pitch"
+  fr: "Hauteur"
+  nl: "Toonhoogte"
+
+pitch.semitones:
+  en: "Semitones"
+  fr: "Demi-tons"
+  nl: "Halve tonen"
+
+pitch.cents:
+  en: "Cents"
+  fr: "Centièmes"
+  nl: "Cents"
+
+pitch.formants:
+  en: "Preserve formants"
+  fr: "Préserver les formants"
+  nl: "Formanten behouden"
+
+stretch.failed:
+  en: "The sound could not be transformed: it may be too long"
+  fr: "Le son n’a pas pu être transformé : il est peut-être trop long"
+  nl: "Het geluid kon niet worden bewerkt: het is misschien te lang"
+
+export.computing:
+  en: "A node is still computing."
+  fr: "Un nœud est encore en cours de calcul."
+  nl: "Een knooppunt is nog aan het rekenen."
+
+node.speed:
+  en: "Speed"
+  fr: "Vitesse"
+  nl: "Snelheid"
+
+speed.semitones:
+  en: "%{n} semitones"
+  fr: "%{n} demi-tons"
+  nl: "%{n} halve tonen"
+
+stretch.duration:
+  en: "Duration: %{n}"
+  fr: "Durée : %{n}"
+  nl: "Duur: %{n}"
+
+node.tempo:
+  en: "Tempo"
+  fr: "Tempo"
+  nl: "Tempo"

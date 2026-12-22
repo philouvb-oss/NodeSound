@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{
-    self, Key, KeyboardShortcut, Modifiers, Rect, ViewportCommand, emath::TSTransform, pos2,
+    self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, ViewportCommand, emath::TSTransform, pos2,
 };
 use egui_snarl::{Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
@@ -18,6 +18,7 @@ use crate::{
     library::{Library, State},
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
+    stretch::{Rendering, Stretches},
     videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
@@ -72,7 +73,11 @@ pub struct App {
     quitting: bool,
     nodes_added: usize,
     quick_add: Option<QuickAdd>,
+    /// "a" was typed and is still held: where the list opens, on screen and in
+    /// the graph.
+    quick_add_typed: Option<(Pos2, Pos2)>,
     help: Help,
+    stretches: Stretches,
 }
 
 impl App {
@@ -107,11 +112,13 @@ impl App {
         match action {
             Action::New => {
                 self.quick_add = None;
+                self.quick_add_typed = None;
                 self.snarl = Snarl::new();
                 self.history.reset(Graph::default());
                 self.library.clear();
                 self.views.clear();
                 self.videos.clear();
+                self.stretches.clear();
                 self.playback.stop();
                 self.path = None;
                 self.saved = Graph::default();
@@ -132,10 +139,12 @@ impl App {
         match ns_core::load(&path) {
             Ok(graph) => {
                 self.quick_add = None;
+                self.quick_add_typed = None;
                 self.snarl = from_graph(&graph);
                 self.library.clear();
                 self.views.clear();
                 self.videos.clear();
+                self.stretches.clear();
                 self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
@@ -334,6 +343,19 @@ impl App {
     /// Opens the list of nodes when "a" is typed over an empty part of the
     /// editor, which covers `area`.
     fn open_quick_add(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        if let Some((pointer, position)) = self.quick_add_typed {
+            // The list only opens once the key is up. Its text field turns the
+            // input method on, which would take the release of a key still
+            // held: the system would then repeat it forever.
+            take_typed_a(ctx);
+            if self.modal_open() {
+                self.quick_add_typed = None;
+            } else if !ctx.input(|input| input.key_down(Key::A)) {
+                self.quick_add_typed = None;
+                self.quick_add = Some(QuickAdd::new(pointer, position));
+            }
+            return;
+        }
         if self.quick_add.is_some()
             || self.modal_open()
             || ctx.text_edit_focused()
@@ -359,17 +381,11 @@ impl App {
         {
             return;
         }
-        // The character, not the key: "A" does nothing. It is removed so that
-        // it is not typed in the search field.
-        let typed = ctx.input_mut(|input| {
-            let before = input.events.len();
-            input
-                .events
-                .retain(|event| !matches!(event, egui::Event::Text(text) if text == "a"));
-            input.events.len() < before
-        });
-        if typed {
-            self.quick_add = Some(QuickAdd::new(pointer, position));
+        // The character, not the key: "A" does nothing.
+        if take_typed_a(ctx) {
+            self.quick_add_typed = Some((pointer, position));
+            // Opens at once if the key is already up.
+            self.open_quick_add(ctx, area, viewer_nodes);
         }
     }
 
@@ -419,8 +435,8 @@ impl App {
                 return;
             }
         };
-        if missing_file(&graph, &plan, &clips) {
-            self.export.refuse(t!("export.not_loaded").into_owned());
+        if let Some(message) = self.not_ready(&graph, &plan, &clips) {
+            self.export.refuse(message);
         } else if plan.frames() == 0 {
             self.export.refuse(t!("export.nothing").into_owned());
         } else {
@@ -437,12 +453,11 @@ impl App {
             self.export.refuse(message);
             return;
         }
-        match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
-            Ok(plan) if missing_file(&graph, &plan, &clips) => {
-                self.export.refuse(t!("export.not_loaded").into_owned());
-                return;
-            }
-            _ => {}
+        if let Ok(plan) = Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE)
+            && let Some(message) = self.not_ready(&graph, &plan, &clips)
+        {
+            self.export.refuse(message);
+            return;
         }
         match VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
             Ok(job) if job.is_empty() => {
@@ -456,7 +471,32 @@ impl App {
         }
     }
 
-    /// The decoded audio of the file and video nodes, loading what is not yet.
+    /// Why what `plan` plays cannot be written yet, if it cannot.
+    fn not_ready(&self, graph: &Graph, plan: &Plan, clips: &Clips) -> Option<String> {
+        if missing_file(graph, plan, clips) {
+            return Some(t!("export.not_loaded").into_owned());
+        }
+        let states: Vec<_> = plan
+            .sources()
+            .filter(|&id| {
+                graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == id && n.kind.renders_ahead())
+            })
+            .map(|id| self.stretches.state(id))
+            .collect();
+        if states.contains(&Rendering::Failed) {
+            Some(t!("stretch.failed").into_owned())
+        } else if states.contains(&Rendering::Pending) {
+            Some(t!("export.computing").into_owned())
+        } else {
+            None
+        }
+    }
+
+    /// The decoded audio of the file and video nodes and the result of those
+    /// rendered ahead, loading and computing what is not yet.
     fn clips(&mut self, graph: &Graph, ctx: &egui::Context) -> Clips {
         let mut clips = Clips::new();
         for node in &graph.nodes {
@@ -466,6 +506,7 @@ impl App {
                 clips.insert(node.id, clip.audio.clone());
             }
         }
+        self.stretches.update(graph, &mut clips, ctx);
         clips
     }
 
@@ -489,12 +530,24 @@ impl App {
     }
 }
 
-/// Whether a file that `plan` plays is not decoded yet.
-fn missing_file(graph: &Graph, plan: &Plan, clips: &Clips) -> bool {
-    let heard: Vec<u32> = plan.sources().collect();
-    graph.nodes.iter().any(|node| {
-        source(&node.kind).is_some() && heard.contains(&node.id) && !clips.contains_key(&node.id)
+/// Removes the "a" typed during this frame, so that it is not written in the
+/// search field. Returns whether there was one.
+fn take_typed_a(ctx: &egui::Context) -> bool {
+    ctx.input_mut(|input| {
+        let before = input.events.len();
+        input
+            .events
+            .retain(|event| !matches!(event, egui::Event::Text(text) if text == "a"));
+        input.events.len() < before
     })
+}
+
+/// Whether a file that `plan` plays is not decoded yet, directly or through a
+/// node rendered ahead.
+fn missing_file(graph: &Graph, plan: &Plan, clips: &Clips) -> bool {
+    plan.sources()
+        .flat_map(|id| graph.upstream(id).nodes)
+        .any(|node| source(&node.kind).is_some() && !clips.contains_key(&node.id))
 }
 
 /// The file a node reads, and whether it reads it as a video.
@@ -572,6 +625,7 @@ impl App {
                 views: &mut self.views,
                 videos: &mut self.videos,
                 playback: &self.playback,
+                stretches: &self.stretches,
                 seek: None,
                 to_global: TSTransform::IDENTITY,
                 node_rects: Vec::new(),
@@ -607,6 +661,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::viewer::default_kinds;
 
     /// One frame in which `key` is pressed, or nothing happens.
     fn frame(app: &mut App, ctx: &egui::Context, key: Option<(Key, Modifiers)>) {
@@ -688,6 +743,16 @@ mod tests {
         }
     }
 
+    fn release(key: Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
     fn text(text: &str) -> egui::Event {
         egui::Event::Text(text.to_owned())
     }
@@ -710,6 +775,10 @@ mod tests {
         let mut app = App::default();
         let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
         window(&mut app, &ctx, vec![press(Key::A), text("a")]);
+        // Not while the key is held, however long it repeats.
+        window(&mut app, &ctx, vec![press(Key::A), text("a")]);
+        assert!(app.quick_add.is_none());
+        window(&mut app, &ctx, vec![release(Key::A)]);
         assert!(app.quick_add.is_some());
         // The "a" that opened the list is not part of the search.
         window(&mut app, &ctx, vec![text("mix")]);
@@ -753,6 +822,46 @@ mod tests {
         let ctx = pointing_at(&mut app, pos2(600.0, 5.0));
         window(&mut app, &ctx, vec![text("a")]);
         assert!(app.quick_add.is_none());
+    }
+
+    #[test]
+    fn nothing_is_exported_while_a_node_computes() {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        let tone = default_kinds()
+            .into_iter()
+            .find(|kind| matches!(kind, NodeKind::Oscillator { .. }))
+            .expect("an oscillator");
+        let pitch = NodeKind::Pitch {
+            semitones: 3.0,
+            cents: 0.0,
+            formants: true,
+        };
+        let ids =
+            [tone, pitch, NodeKind::Output].map(|kind| app.snarl.insert_node(pos2(0.0, 0.0), kind));
+        for pair in ids.windows(2) {
+            let from = egui_snarl::OutPinId {
+                node: pair[0],
+                output: 0,
+            };
+            let to = egui_snarl::InPinId {
+                node: pair[1],
+                input: 0,
+            };
+            app.snarl.connect(from, to);
+        }
+        let graph = to_graph(&app.snarl);
+        let refusal = |app: &mut App| {
+            let clips = app.clips(&graph, &ctx);
+            let plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE).expect("a valid graph");
+            app.not_ready(&graph, &plan, &clips)
+        };
+        assert_eq!(refusal(&mut app), Some(t!("export.computing").into_owned()));
+        let start = std::time::Instant::now();
+        while refusal(&mut app).is_some() {
+            assert!(start.elapsed().as_secs() < 60, "never computed");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[test]

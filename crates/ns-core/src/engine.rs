@@ -120,7 +120,8 @@ fn processing_order(roots: &[u32], feeds: &Feeds) -> Vec<u32> {
 impl Plan {
     /// Prepares what is heard: the video output if pictures are wired to one,
     /// else the outputs. `clips` gives the decoded audio of file and video
-    /// nodes; such a node without one is silent and empty.
+    /// nodes, and the result of the nodes rendered ahead; such a node without
+    /// one is silent and empty.
     pub fn new(
         graph: &Graph,
         clips: &HashMap<u32, Arc<AudioBuffer>>,
@@ -176,6 +177,8 @@ impl Plan {
                 .or_default()
                 .push((connection.to.port, connection.from.node));
         }
+        // What feeds a node rendered ahead is already in its clip.
+        feeds.retain(|node, _| !kinds[node].renders_ahead());
         feeds.values_mut().for_each(|f| f.sort_unstable());
         let feeding = |node| feeds.get(&node).map_or(&[][..], Vec::as_slice);
         // Negative and absurdly large times count as their nearest bound.
@@ -199,7 +202,10 @@ impl Plan {
                 .filter(|f| kinds[&node].control(f.0).is_none())
                 .map(|f| lengths[&f.1]);
             let length = match kinds[&node] {
-                NodeKind::File { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                NodeKind::File { .. }
+                | NodeKind::Pitch { .. }
+                | NodeKind::Speed { .. }
+                | NodeKind::Tempo { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
                 // As long as its pictures, whatever its sound lasts.
                 NodeKind::VideoOutput => feeding(node)
@@ -271,7 +277,10 @@ impl Plan {
                 return Err(GraphError::TooComplex);
             }
             let operation = match *kinds[&node] {
-                NodeKind::File { .. } => Operation::Source {
+                NodeKind::File { .. }
+                | NodeKind::Pitch { .. }
+                | NodeKind::Speed { .. }
+                | NodeKind::Tempo { .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: 0,
                     length: lengths[&node],
