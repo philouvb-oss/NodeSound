@@ -13,7 +13,7 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 
 ## Désactiver un nœud
 - Cochez Désactivé dans le nœud, ou faites un clic droit dessus et choisissez Désactiver, ou placez la souris dessus et tapez m (minuscule). Faites de même pour le réactiver.
-- Le son traverse un nœud désactivé sans changer : pratique pour comparer avec et sans un effet. D'un Mixeur ou d'une Concaténation, seule la première entrée branchée passe.
+- Le son traverse un nœud désactivé sans changer : pratique pour comparer avec et sans un effet. D'un Mélangeur ou d'une Concaténation, seule la première entrée branchée passe.
 - Un fichier, une vidéo ou un générateur désactivé ne donne plus rien, et ne prend plus de place dans une Concaténation. Un réglage commandé par un LFO ou une Enveloppe désactivé garde sa valeur.
 - Une Sortie désactivée n'est ni entendue ni exportée. Sans Sortie vidéo active, on entend les nœuds Sortie.
 

@@ -84,6 +84,10 @@ pub fn default_kinds() -> Vec<NodeKind> {
             pan: 0.0,
             depth: 1.0,
         },
+        NodeKind::Invert {
+            left: true,
+            right: true,
+        },
         NodeKind::Mixer { inputs: 2 },
         NodeKind::Concat { inputs: 2 },
         NodeKind::Filter {
@@ -166,6 +170,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Fade { .. } => t!("node.fade"),
         NodeKind::Trim { .. } => t!("node.trim"),
         NodeKind::Pan { .. } => t!("node.pan"),
+        NodeKind::Invert { .. } => t!("node.invert"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
         NodeKind::Concat { .. } => t!("node.concat"),
         NodeKind::Filter { .. } => t!("node.filter"),
@@ -764,6 +769,12 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                             ui.add(percent_slider(depth, 1.0));
                         });
                     }
+                });
+            }
+            NodeKind::Invert { left, right } => {
+                ui.horizontal(|ui| {
+                    ui.checkbox(left, t!("invert.left"));
+                    ui.checkbox(right, t!("invert.right"));
                 });
             }
             NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
