@@ -84,6 +84,10 @@ pub fn default_kinds() -> Vec<NodeKind> {
             pan: 0.0,
             depth: 1.0,
         },
+        NodeKind::Invert {
+            left: true,
+            right: true,
+        },
         NodeKind::Mixer { inputs: 2 },
         NodeKind::Concat { inputs: 2 },
         NodeKind::Filter {
@@ -122,6 +126,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
         },
         NodeKind::Speed { speed: 1.0 },
         NodeKind::Tempo { tempo: 1.0 },
+        NodeKind::Reverse,
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -166,6 +171,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Fade { .. } => t!("node.fade"),
         NodeKind::Trim { .. } => t!("node.trim"),
         NodeKind::Pan { .. } => t!("node.pan"),
+        NodeKind::Invert { .. } => t!("node.invert"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
         NodeKind::Concat { .. } => t!("node.concat"),
         NodeKind::Filter { .. } => t!("node.filter"),
@@ -176,6 +182,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Pitch { .. } => t!("node.pitch"),
         NodeKind::Speed { .. } => t!("node.speed"),
         NodeKind::Tempo { .. } => t!("node.tempo"),
+        NodeKind::Reverse => t!("node.reverse"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -766,6 +773,12 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     }
                 });
             }
+            NodeKind::Invert { left, right } => {
+                ui.horizontal(|ui| {
+                    ui.checkbox(left, t!("invert.left"));
+                    ui.checkbox(right, t!("invert.right"));
+                });
+            }
             NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
             NodeKind::Filter {
                 mode,
@@ -843,6 +856,11 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                         rendered_length(ui, self.stretches, id);
                     }
                 });
+            }
+            NodeKind::Reverse => {
+                if !disabled {
+                    rendering_state(ui, self.stretches.state(id));
+                }
             }
             NodeKind::Tempo { tempo } => {
                 ui.vertical(|ui| {

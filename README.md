@@ -54,6 +54,7 @@ right-click menu, opens the page about that node.
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
 | Pan | Moves the sound to the left or right |
+| Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |
 | Concatenate | Plays up to 16 inputs one after the other |
 | Filter | Low-pass, high-pass, band-pass or notch |
@@ -64,6 +65,7 @@ right-click menu, opens the page about that node.
 | Pitch | Raises or lowers the pitch, keeping the duration |
 | Speed | Plays faster or slower, the pitch following |
 | Tempo | Plays faster or slower, keeping the pitch |
+| Reverse | Plays backwards |
 | Oscillator | Sine, square, saw or triangle wave |
 | Noise | White or pink noise |
 | LFO | A slow wave that drives a setting |

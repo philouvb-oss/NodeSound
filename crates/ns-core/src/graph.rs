@@ -95,6 +95,11 @@ pub enum NodeKind {
         #[serde(default = "full")]
         depth: f32,
     },
+    /// Turns the wave upside down on the chosen sides.
+    Invert {
+        left: bool,
+        right: bool,
+    },
     /// Plays its inputs one after the other.
     Concat {
         #[serde(default = "two")]
@@ -161,6 +166,8 @@ pub enum NodeKind {
         /// 1 changes nothing, 2 is twice as fast.
         tempo: f32,
     },
+    /// Plays from the end to the start.
+    Reverse,
     /// A periodic wave. `pitch` is in octaves per unit of its control.
     Oscillator {
         wave: Waveshape,
@@ -212,6 +219,7 @@ impl NodeKind {
             | Self::Envelope { .. } => 0,
             Self::Fade { .. }
             | Self::Trim { .. }
+            | Self::Invert { .. }
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
             | Self::Delay { .. }
@@ -223,6 +231,7 @@ impl NodeKind {
             | Self::Pitch { .. }
             | Self::Speed { .. }
             | Self::Tempo { .. }
+            | Self::Reverse
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
@@ -239,13 +248,16 @@ impl NodeKind {
     pub fn renders_ahead(&self) -> bool {
         matches!(
             self,
-            Self::Pitch { .. } | Self::Speed { .. } | Self::Tempo { .. }
+            Self::Pitch { .. } | Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse
         )
     }
 
     /// Whether what comes out does not keep the time of what goes in.
-    pub fn changes_duration(&self) -> bool {
-        matches!(self, Self::Speed { .. } | Self::Tempo { .. })
+    pub fn changes_time(&self) -> bool {
+        matches!(
+            self,
+            Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse
+        )
     }
 
     pub fn outputs(&self) -> usize {

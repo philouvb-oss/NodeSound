@@ -310,6 +310,21 @@ node.pan:
   fr: "Panoramique"
   nl: "Panorama"
 
+node.invert:
+  en: "Invert phase"
+  fr: "Inversion de phase"
+  nl: "Fase omkeren"
+
+invert.left:
+  en: "Left"
+  fr: "Gauche"
+  nl: "Links"
+
+invert.right:
+  en: "Right"
+  fr: "Droite"
+  nl: "Rechts"
+
 node.concat:
   en: "Concatenate"
   fr: "Concaténation"
@@ -819,6 +834,11 @@ stretch.duration:
   en: "Duration: %{n}"
   fr: "Durée : %{n}"
   nl: "Duur: %{n}"
+
+node.reverse:
+  en: "Reverse"
+  fr: "Lecture à l'envers"
+  nl: "Achterstevoren"
 
 node.tempo:
   en: "Tempo"
