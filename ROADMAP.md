@@ -16,3 +16,4 @@
 - [x] 13. Video output and playback
 - [x] 14. Video export
 - [x] 15. Video export without re-encoding (v0.3.0)
+- [x] 16. Add a node by typing "a" and searching its name

@@ -2,7 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, ViewportCommand, pos2};
+use eframe::egui::{
+    self, Key, KeyboardShortcut, Modifiers, Rect, ViewportCommand, emath::TSTransform, pos2,
+};
 use egui_snarl::{Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use ns_media::VideoJob;
@@ -14,6 +16,7 @@ use crate::{
     history::History,
     library::{Library, State},
     playback::{Clips, Playback},
+    quick_add::{Outcome, QuickAdd},
     videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
@@ -43,6 +46,12 @@ enum Action {
     Quit,
 }
 
+/// Where the nodes were drawn, to find the empty parts of the editor.
+struct Nodes {
+    to_global: TSTransform,
+    rects: Vec<Rect>,
+}
+
 #[derive(Default)]
 pub struct App {
     snarl: Snarl<NodeKind>,
@@ -60,6 +69,7 @@ pub struct App {
     error: Option<String>,
     quitting: bool,
     nodes_added: usize,
+    quick_add: Option<QuickAdd>,
 }
 
 impl App {
@@ -93,6 +103,7 @@ impl App {
     fn perform(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::New => {
+                self.quick_add = None;
                 self.snarl = Snarl::new();
                 self.history.reset(Graph::default());
                 self.library.clear();
@@ -117,6 +128,7 @@ impl App {
     fn open(&mut self, path: PathBuf) {
         match ns_core::load(&path) {
             Ok(graph) => {
+                self.quick_add = None;
                 self.snarl = from_graph(&graph);
                 self.library.clear();
                 self.views.clear();
@@ -306,6 +318,65 @@ impl App {
         }
     }
 
+    /// Opens the list of nodes when "a" is typed over an empty part of the
+    /// editor, which covers `area`.
+    fn open_quick_add(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        if self.quick_add.is_some()
+            || self.modal_open()
+            || ctx.text_edit_focused()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.input(|input| input.pointer.any_down())
+        {
+            return;
+        }
+        let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) else {
+            return;
+        };
+        // Windows and menus are above the background.
+        let covered = ctx
+            .layer_id_at(pointer)
+            .is_some_and(|layer| layer.order != egui::Order::Background);
+        let position = viewer_nodes.to_global.inverse() * pointer;
+        if covered
+            || !area.contains(pointer)
+            || viewer_nodes
+                .rects
+                .iter()
+                .any(|rect| rect.contains(position))
+        {
+            return;
+        }
+        // The character, not the key: "A" does nothing. It is removed so that
+        // it is not typed in the search field.
+        let typed = ctx.input_mut(|input| {
+            let before = input.events.len();
+            input
+                .events
+                .retain(|event| !matches!(event, egui::Event::Text(text) if text == "a"));
+            input.events.len() < before
+        });
+        if typed {
+            self.quick_add = Some(QuickAdd::new(pointer, position));
+        }
+    }
+
+    fn show_quick_add(&mut self, ctx: &egui::Context) {
+        if self.modal_open() {
+            self.quick_add = None;
+        }
+        let Some(list) = &mut self.quick_add else {
+            return;
+        };
+        match list.show(ctx) {
+            Outcome::Stay => {}
+            Outcome::Close => self.quick_add = None,
+            Outcome::Add(kind, position) => {
+                self.snarl.insert_node(position, kind);
+                self.quick_add = None;
+            }
+        }
+    }
+
     /// Frees the audio and the pictures of removed nodes.
     fn release_unused_files(&mut self) {
         let used = self.snarl.nodes().filter_map(source).collect();
@@ -447,6 +518,17 @@ fn dialog() -> rfd::FileDialog {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
+    }
+}
+
+impl App {
+    /// One frame of the window.
+    fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         if ctx.input(|input| input.viewport().close_requested())
             && !self.quitting
@@ -478,24 +560,29 @@ impl eframe::App for App {
                 videos: &mut self.videos,
                 playback: &self.playback,
                 seek: None,
+                to_global: TSTransform::IDENTITY,
+                node_rects: Vec::new(),
             };
+            let area = ui.available_rect_before_wrap();
             SnarlWidget::new()
                 .id_salt("editor")
                 .show(&mut self.snarl, &mut viewer, ui);
+            let nodes = Nodes {
+                to_global: viewer.to_global,
+                rects: viewer.node_rects,
+            };
             if let Some(position) = viewer.seek {
                 self.playback.seek(position);
             }
+            self.open_quick_add(&ctx, area, &nodes);
         });
+        self.show_quick_add(&ctx);
         self.record(&ctx);
         self.release_unused_files();
         self.update_sound(&ctx);
         self.dialogs(&ctx);
         self.export.show(&ctx, self.path.as_deref());
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
-    }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
     }
 }
 
@@ -560,5 +647,93 @@ mod tests {
         frame(&mut app, &ctx, Some((Key::Z, Modifiers::COMMAND)));
         // Back to the saved state.
         assert!(!app.modified());
+    }
+
+    /// One frame of the whole window, with these events.
+    fn window(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        output.textures_delta.clear();
+    }
+
+    fn press(key: Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn text(text: &str) -> egui::Event {
+        egui::Event::Text(text.to_owned())
+    }
+
+    /// A window that has been drawn, with the pointer at `pointer`.
+    fn pointing_at(app: &mut App, pointer: egui::Pos2) -> egui::Context {
+        let ctx = egui::Context::default();
+        window(app, &ctx, vec![]);
+        window(app, &ctx, vec![egui::Event::PointerMoved(pointer)]);
+        window(app, &ctx, vec![]);
+        ctx
+    }
+
+    fn kinds(app: &App) -> Vec<&NodeKind> {
+        app.snarl.nodes().collect()
+    }
+
+    #[test]
+    fn typing_a_over_an_empty_part_adds_a_node_there() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        window(&mut app, &ctx, vec![press(Key::A), text("a")]);
+        assert!(app.quick_add.is_some());
+        // The "a" that opened the list is not part of the search.
+        window(&mut app, &ctx, vec![text("mix")]);
+        window(&mut app, &ctx, vec![press(Key::Enter)]);
+        assert!(app.quick_add.is_none());
+        assert_eq!(kinds(&app), [&NodeKind::Mixer { inputs: 2 }]);
+        let (_, position, _) = app.snarl.nodes_pos_ids().next().expect("a node");
+        window(&mut app, &ctx, vec![]);
+        // The view does not move, so the node is under the pointer.
+        window(&mut app, &ctx, vec![text("a")]);
+        assert!(
+            app.quick_add.is_none(),
+            "opened over the node at {position}"
+        );
+    }
+
+    #[test]
+    fn arrows_choose_and_escape_closes() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        window(&mut app, &ctx, vec![text("a")]);
+        window(&mut app, &ctx, vec![press(Key::ArrowDown)]);
+        window(&mut app, &ctx, vec![press(Key::Enter)]);
+        assert!(matches!(kinds(&app)[..], [NodeKind::Video { .. }]));
+
+        let ctx = pointing_at(&mut app, pos2(1000.0, 600.0));
+        window(&mut app, &ctx, vec![text("a")]);
+        assert!(app.quick_add.is_some());
+        window(&mut app, &ctx, vec![press(Key::Escape)]);
+        assert!(app.quick_add.is_none());
+        assert_eq!(app.snarl.nodes().count(), 1);
+    }
+
+    #[test]
+    fn only_a_lowercase_a_over_the_editor_opens_the_list() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        window(&mut app, &ctx, vec![text("A")]);
+        assert!(app.quick_add.is_none());
+        // Over the menu bar.
+        let ctx = pointing_at(&mut app, pos2(600.0, 5.0));
+        window(&mut app, &ctx, vec![text("a")]);
+        assert!(app.quick_add.is_none());
     }
 }

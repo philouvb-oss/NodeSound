@@ -6,6 +6,7 @@ mod format;
 mod history;
 mod library;
 mod playback;
+mod quick_add;
 mod videos;
 mod viewer;
 mod views;
