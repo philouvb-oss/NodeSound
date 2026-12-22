@@ -20,4 +20,4 @@
 - [x] 17. General help and a help page per node (v0.4.0)
 - [x] 18. Pitch node (Rubber Band)
 - [x] 19. Speed node, changing speed and pitch together
-- [x] 20. Tempo node, changing the speed and keeping the pitch
+- [x] 20. Tempo node, changing the speed and keeping the pitch (v0.5.0)
