@@ -1,7 +1,11 @@
 //! Keeps the audio output in step with the edited graph, and shows the
 //! transport bar.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use eframe::egui::{self, Key, Modifiers};
 use ns_audio::Player;
@@ -58,6 +62,8 @@ pub struct Playback {
     frames: u64,
     /// When each node heard is read, the first time.
     offsets: HashMap<u32, i64>,
+    /// Nodes only heard through a change of duration.
+    untimed: HashSet<u32>,
     /// Position while there is no player.
     position: u64,
 }
@@ -84,6 +90,20 @@ impl Playback {
                             *known = 0;
                         }
                     }
+                    self.untimed = graph
+                        .nodes
+                        .iter()
+                        .filter(|node| node.kind.changes_duration())
+                        .flat_map(|node| {
+                            let upstream = graph.upstream(node.id).nodes;
+                            let own = node.id;
+                            upstream
+                                .into_iter()
+                                .map(|n| n.id)
+                                .filter(move |&n| n != own)
+                        })
+                        .filter(|id| !self.offsets.contains_key(id))
+                        .collect();
                     self.plan = Some(plan);
                 }
                 Err(error) => failure = Some(format!("{}\n{error}", t!("error.graph"))),
@@ -139,6 +159,11 @@ impl Playback {
     /// The offset of a node, or none if it is not heard.
     pub fn heard(&self, node: u32) -> Option<i64> {
         self.offsets.get(&node).copied()
+    }
+
+    /// Whether the playback position means something in the time of a node.
+    pub fn timed(&self, node: u32) -> bool {
+        !self.untimed.contains(&node)
     }
 
     pub fn position(&self) -> u64 {
@@ -238,9 +263,41 @@ impl Playback {
 
 #[cfg(test)]
 mod tests {
-    use ns_core::Node;
+    use ns_core::{Node, Port};
 
     use super::*;
+
+    #[test]
+    fn nodes_before_a_change_of_speed_have_no_position() {
+        let kinds = [
+            NodeKind::Meter,
+            NodeKind::Speed { speed: 2.0 },
+            NodeKind::Output,
+        ];
+        let graph = Graph {
+            nodes: (0..)
+                .zip(kinds)
+                .map(|(id, kind)| Node {
+                    id,
+                    kind,
+                    pos: [0.0, 0.0],
+                })
+                .collect(),
+            connections: [(0, 1), (1, 2)]
+                .map(|(from, to)| Connection {
+                    from: Port {
+                        node: from,
+                        port: 0,
+                    },
+                    to: Port { node: to, port: 0 },
+                })
+                .to_vec(),
+        };
+        let mut playback = Playback::default();
+        playback.update(&graph, Clips::new());
+        assert!(!playback.timed(0));
+        assert!(playback.timed(1) && playback.timed(2));
+    }
 
     #[test]
     fn moving_a_node_does_not_change_the_sound() {

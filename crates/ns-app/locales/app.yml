@@ -784,3 +784,18 @@ export.computing:
   en: "A node is still computing."
   fr: "Un nœud est encore en cours de calcul."
   nl: "Een knooppunt is nog aan het rekenen."
+
+node.speed:
+  en: "Speed"
+  fr: "Vitesse"
+  nl: "Snelheid"
+
+speed.semitones:
+  en: "%{n} semitones"
+  fr: "%{n} demi-tons"
+  nl: "%{n} halve tonen"
+
+stretch.duration:
+  en: "Duration: %{n}"
+  fr: "Durée : %{n}"
+  nl: "Duur: %{n}"

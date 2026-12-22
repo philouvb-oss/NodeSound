@@ -151,6 +151,11 @@ pub enum NodeKind {
         #[serde(default)]
         formants: bool,
     },
+    /// Plays faster or slower, the pitch following as on a tape.
+    Speed {
+        /// 1 changes nothing, 2 is twice as fast and an octave higher.
+        speed: f32,
+    },
     /// A periodic wave. `pitch` is in octaves per unit of its control.
     Oscillator {
         wave: Waveshape,
@@ -211,6 +216,7 @@ impl NodeKind {
             | Self::Spectrum
             | Self::Spectrogram
             | Self::Pitch { .. }
+            | Self::Speed { .. }
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
@@ -225,7 +231,12 @@ impl NodeKind {
     /// rendered and transformed whole beforehand, and the engine reads the
     /// result as it reads a file.
     pub fn renders_ahead(&self) -> bool {
-        matches!(self, Self::Pitch { .. })
+        matches!(self, Self::Pitch { .. } | Self::Speed { .. })
+    }
+
+    /// Whether what comes out does not keep the time of what goes in.
+    pub fn changes_duration(&self) -> bool {
+        matches!(self, Self::Speed { .. })
     }
 
     pub fn outputs(&self) -> usize {

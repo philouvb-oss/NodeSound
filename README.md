@@ -59,6 +59,7 @@ right-click menu, opens the page about that node.
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
 | Pitch | Raises or lowers the pitch, keeping the duration |
+| Speed | Plays faster or slower, the pitch following |
 | Oscillator | Sine, square, saw or triangle wave |
 | Noise | White or pink noise |
 | LFO | A slow wave that drives a setting |
