@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{
     self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, ViewportCommand, emath::TSTransform, pos2,
 };
-use egui_snarl::{Snarl, ui::SnarlWidget};
+use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
-    convert::{from_graph, restore, to_graph},
+    convert::{EditorNode, from_graph, restore, to_graph},
     export::Export,
     help::{self, Help},
     history::History,
@@ -49,15 +49,26 @@ enum Action {
     Quit,
 }
 
-/// Where the nodes were drawn, to find the empty parts of the editor.
+/// Where the nodes were drawn, to find what is under the pointer.
 struct Nodes {
     to_global: TSTransform,
-    rects: Vec<Rect>,
+    /// Those on top last.
+    rects: Vec<(NodeId, Rect)>,
+}
+
+impl Nodes {
+    /// The node drawn at `position` in the graph, the one on top if several.
+    fn at(&self, position: Pos2) -> Option<NodeId> {
+        let mut nodes = self.rects.iter().rev();
+        nodes
+            .find(|(_, rect)| rect.contains(position))
+            .map(|(id, _)| *id)
+    }
 }
 
 #[derive(Default)]
 pub struct App {
-    snarl: Snarl<NodeKind>,
+    snarl: Snarl<EditorNode>,
     history: History,
     library: Library,
     playback: Playback,
@@ -290,7 +301,7 @@ impl App {
                     let offset = (self.nodes_added % 8) as f32 * 30.0;
                     self.nodes_added += 1;
                     self.snarl
-                        .insert_node(pos2(80.0 + offset, 80.0 + offset), kind);
+                        .insert_node(pos2(80.0 + offset, 80.0 + offset), kind.into());
                 }
             });
             ui.menu_button(t!("menu.language"), |ui| {
@@ -347,7 +358,7 @@ impl App {
             // The list only opens once the key is up. Its text field turns the
             // input method on, which would take the release of a key still
             // held: the system would then repeat it forever.
-            take_typed_a(ctx);
+            take_typed(ctx, "a");
             if self.modal_open() {
                 self.quick_add_typed = None;
             } else if !ctx.input(|input| input.key_down(Key::A)) {
@@ -356,37 +367,67 @@ impl App {
             }
             return;
         }
+        let Some(pointer) = self.typing_over(ctx, area) else {
+            return;
+        };
+        let position = viewer_nodes.to_global.inverse() * pointer;
+        // The character, not the key: "A" does nothing.
+        if viewer_nodes.at(position).is_none() && take_typed(ctx, "a") {
+            self.quick_add_typed = Some((pointer, position));
+            // Opens at once if the key is already up.
+            self.open_quick_add(ctx, area, viewer_nodes);
+        }
+    }
+
+    /// Disables or enables the node under the pointer when "m" is typed.
+    fn toggle_node(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        let Some(pointer) = self.typing_over(ctx, area) else {
+            return;
+        };
+        let Some(id) = viewer_nodes.at(viewer_nodes.to_global.inverse() * pointer) else {
+            return;
+        };
+        // Once, however long the key is held.
+        let repeated = ctx.input(|input| {
+            input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::M,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        });
+        if take_typed(ctx, "m")
+            && !repeated
+            && let Some(node) = self.snarl.get_node_mut(id)
+        {
+            node.disabled = !node.disabled;
+            // This frame shows it as it was.
+            ctx.request_repaint();
+        }
+    }
+
+    /// Where the pointer is over the editor, which covers `area`, if a letter
+    /// typed now is meant for what is there.
+    fn typing_over(&self, ctx: &egui::Context, area: Rect) -> Option<Pos2> {
         if self.quick_add.is_some()
+            || self.quick_add_typed.is_some()
             || self.modal_open()
             || ctx.text_edit_focused()
             || egui::Popup::is_any_open(ctx)
             || ctx.input(|input| input.pointer.any_down())
         {
-            return;
+            return None;
         }
-        let Some(pointer) = ctx.input(|input| input.pointer.hover_pos()) else {
-            return;
-        };
+        let pointer = ctx.input(|input| input.pointer.hover_pos())?;
         // Windows and menus are above the background.
         let covered = ctx
             .layer_id_at(pointer)
             .is_some_and(|layer| layer.order != egui::Order::Background);
-        let position = viewer_nodes.to_global.inverse() * pointer;
-        if covered
-            || !area.contains(pointer)
-            || viewer_nodes
-                .rects
-                .iter()
-                .any(|rect| rect.contains(position))
-        {
-            return;
-        }
-        // The character, not the key: "A" does nothing.
-        if take_typed_a(ctx) {
-            self.quick_add_typed = Some((pointer, position));
-            // Opens at once if the key is already up.
-            self.open_quick_add(ctx, area, viewer_nodes);
-        }
+        (!covered && area.contains(pointer)).then_some(pointer)
     }
 
     fn show_quick_add(&mut self, ctx: &egui::Context) {
@@ -400,7 +441,7 @@ impl App {
             Outcome::Stay => {}
             Outcome::Close => self.quick_add = None,
             Outcome::Add(kind, position) => {
-                self.snarl.insert_node(position, kind);
+                self.snarl.insert_node(position, kind.into());
                 self.quick_add = None;
             }
         }
@@ -408,12 +449,16 @@ impl App {
 
     /// Frees the audio and the pictures of removed nodes.
     fn release_unused_files(&mut self) {
-        let used = self.snarl.nodes().filter_map(source).collect();
+        let used = self
+            .snarl
+            .nodes()
+            .filter_map(|node| source(&node.kind))
+            .collect();
         self.library.retain(&used);
         let videos = self
             .snarl
             .node_ids()
-            .filter(|(_, kind)| matches!(kind, NodeKind::Video { .. }))
+            .filter(|(_, node)| matches!(node.kind, NodeKind::Video { .. }))
             .filter_map(|(id, _)| u32::try_from(id.0).ok())
             .collect();
         self.videos.retain(&videos);
@@ -425,7 +470,7 @@ impl App {
 
     /// Exports what is heard, once all its files are loaded.
     fn start_export(&mut self, ctx: &egui::Context) {
-        let graph = to_graph(&self.snarl);
+        let graph = to_graph(&self.snarl).active();
         let clips = self.clips(&graph, ctx);
         let plan = match Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE) {
             Ok(plan) => plan,
@@ -446,7 +491,7 @@ impl App {
 
     /// Exports what the video output gives, once its files are loaded.
     fn start_video_export(&mut self, ctx: &egui::Context) {
-        let graph = to_graph(&self.snarl);
+        let graph = to_graph(&self.snarl).active();
         let clips = self.clips(&graph, ctx);
         if graph.video_output().is_none() {
             let message = t!("export.no_video").into_owned();
@@ -512,7 +557,9 @@ impl App {
 
     /// Loads the files of the graph and passes it on to the audio output.
     fn update_sound(&mut self, ctx: &egui::Context) {
-        let graph = to_graph(&self.snarl);
+        let whole = to_graph(&self.snarl);
+        self.stretches.retain(&whole);
+        let graph = whole.active();
         let clips = self.clips(&graph, ctx);
         self.views.update(&graph, &clips, ctx);
         if let Some(error) = self.playback.update(&graph, clips) {
@@ -530,14 +577,14 @@ impl App {
     }
 }
 
-/// Removes the "a" typed during this frame, so that it is not written in the
-/// search field. Returns whether there was one.
-fn take_typed_a(ctx: &egui::Context) -> bool {
+/// Removes the `letter` typed during this frame, so that nothing else, such as
+/// the search field, receives it. Returns whether there was one.
+fn take_typed(ctx: &egui::Context, letter: &str) -> bool {
     ctx.input_mut(|input| {
         let before = input.events.len();
         input
             .events
-            .retain(|event| !matches!(event, egui::Event::Text(text) if text == "a"));
+            .retain(|event| !matches!(event, egui::Event::Text(text) if text == letter));
         input.events.len() < before
     })
 }
@@ -646,6 +693,7 @@ impl App {
                 self.playback.seek(position);
             }
             self.open_quick_add(&ctx, area, &nodes);
+            self.toggle_node(&ctx, area, &nodes);
         });
         self.help.show(&ctx);
         self.show_quick_add(&ctx);
@@ -701,7 +749,8 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = App::default();
         for nodes in 1..=2 {
-            app.snarl.insert_node(pos2(0.0, 0.0), NodeKind::Meter);
+            app.snarl
+                .insert_node(pos2(0.0, 0.0), NodeKind::Meter.into());
             frame(&mut app, &ctx, None);
             assert_eq!(app.snarl.nodes().count(), nodes);
         }
@@ -767,7 +816,7 @@ mod tests {
     }
 
     fn kinds(app: &App) -> Vec<&NodeKind> {
-        app.snarl.nodes().collect()
+        app.snarl.nodes().map(|node| &node.kind).collect()
     }
 
     #[test]
@@ -825,6 +874,59 @@ mod tests {
     }
 
     #[test]
+    fn typing_m_over_a_node_disables_and_enables_it() {
+        let over = pos2(600.0, 400.0);
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, over);
+        // Over an empty part.
+        window(&mut app, &ctx, vec![text("m")]);
+        window(&mut app, &ctx, vec![text("a")]);
+        window(&mut app, &ctx, vec![text("mix")]);
+        window(&mut app, &ctx, vec![press(Key::Enter)]);
+        window(&mut app, &ctx, vec![]);
+        let disabled = |app: &App| app.snarl.nodes().next().expect("a node").disabled;
+        assert!(!disabled(&app));
+        window(&mut app, &ctx, vec![text("M")]);
+        assert!(!disabled(&app));
+        window(&mut app, &ctx, vec![press(Key::M), text("m")]);
+        assert!(disabled(&app));
+        // Held.
+        window(&mut app, &ctx, vec![press(Key::M), text("m")]);
+        window(&mut app, &ctx, vec![press(Key::M), text("m")]);
+        assert!(disabled(&app));
+        window(&mut app, &ctx, vec![release(Key::M)]);
+        window(&mut app, &ctx, vec![press(Key::M), text("m")]);
+        assert!(!disabled(&app));
+        window(&mut app, &ctx, vec![release(Key::M)]);
+        app.undo();
+        assert!(disabled(&app));
+        app.redo();
+        assert!(!disabled(&app));
+        // Under the search list.
+        app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
+        window(&mut app, &ctx, vec![text("m")]);
+        assert!(!disabled(&app));
+    }
+
+    #[test]
+    fn m_reaches_the_node_on_top() {
+        let nodes = Nodes {
+            to_global: TSTransform::IDENTITY,
+            rects: [0.0, 50.0]
+                .into_iter()
+                .enumerate()
+                .map(|(id, x)| {
+                    let rect = Rect::from_min_max(pos2(x, 0.0), pos2(x + 100.0, 100.0));
+                    (NodeId(id), rect)
+                })
+                .collect(),
+        };
+        assert_eq!(nodes.at(pos2(20.0, 50.0)), Some(NodeId(0)));
+        assert_eq!(nodes.at(pos2(70.0, 50.0)), Some(NodeId(1)));
+        assert_eq!(nodes.at(pos2(200.0, 50.0)), None);
+    }
+
+    #[test]
     fn nothing_is_exported_while_a_node_computes() {
         let ctx = egui::Context::default();
         let mut app = App::default();
@@ -837,8 +939,8 @@ mod tests {
             cents: 0.0,
             formants: true,
         };
-        let ids =
-            [tone, pitch, NodeKind::Output].map(|kind| app.snarl.insert_node(pos2(0.0, 0.0), kind));
+        let ids = [tone, pitch, NodeKind::Output]
+            .map(|kind| app.snarl.insert_node(pos2(0.0, 0.0), kind.into()));
         for pair in ids.windows(2) {
             let from = egui_snarl::OutPinId {
                 node: pair[0],

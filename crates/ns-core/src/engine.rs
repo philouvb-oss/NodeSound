@@ -616,6 +616,7 @@ pub(crate) mod tests {
                     id,
                     kind: kind.clone(),
                     pos: [0.0, 0.0],
+                    disabled: false,
                 })
                 .collect(),
             connections: wires

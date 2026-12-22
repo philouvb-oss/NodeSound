@@ -198,6 +198,7 @@ fn project(path: &Path, start: f64, end: Option<f64>) -> Graph {
         id,
         kind,
         pos: [0.0, 0.0],
+        disabled: false,
     };
     let wire = |port| Connection {
         from: Port { node: 0, port },

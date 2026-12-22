@@ -183,6 +183,7 @@ mod tests {
             id,
             kind,
             pos: [0.0; 2],
+            disabled: false,
         };
         let file = NodeKind::File {
             path: String::new(),

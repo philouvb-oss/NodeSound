@@ -17,18 +17,21 @@ use ns_media::{Clip, MediaError, VideoInfo};
 use rust_i18n::t;
 
 use crate::{
+    convert::EditorNode,
     format::duration,
     help,
     library::{Library, State},
     playback::Playback,
     stretch::{Rendering, Stretches},
     videos::{Clock, Videos},
-    views::Views,
+    views::{Views, is_view, show_disabled},
 };
 
 const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
 const CONTROL_PIN: Color32 = Color32::from_rgb(230, 160, 60);
 const VIDEO_PIN: Color32 = Color32::from_rgb(170, 120, 230);
+
+const DISABLED_OPACITY: f32 = 0.4;
 
 /// Every node that can be added, with its initial settings, in menu order.
 pub fn default_kinds() -> Vec<NodeKind> {
@@ -218,6 +221,13 @@ fn loading(ui: &mut Ui) {
 fn unreadable(ui: &mut Ui, error: &MediaError) {
     ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
         .on_hover_text(error.to_string());
+}
+
+/// Fades what follows in `ui` if its node is disabled.
+fn dim(ui: &mut Ui, disabled: bool) {
+    if disabled {
+        ui.multiply_opacity(DISABLED_OPACITY);
+    }
 }
 
 /// The new duration of a node rendered ahead, once known.
@@ -526,23 +536,23 @@ pub struct Viewer<'a> {
     pub seek: Option<u64>,
     /// From the graph to the screen.
     pub to_global: TSTransform,
-    /// Where the nodes were drawn, in the graph.
-    pub node_rects: Vec<Rect>,
+    /// Where the nodes were drawn, in the graph, those on top last.
+    pub node_rects: Vec<(NodeId, Rect)>,
     /// Help page asked for by a node.
     pub help: Option<&'static str>,
 }
 
-impl SnarlViewer<NodeKind> for Viewer<'_> {
-    fn title(&mut self, node: &NodeKind) -> String {
-        name(node)
+impl SnarlViewer<EditorNode> for Viewer<'_> {
+    fn title(&mut self, node: &EditorNode) -> String {
+        name(&node.kind)
     }
 
-    fn current_transform(&mut self, to_global: &mut TSTransform, _: &mut Snarl<NodeKind>) {
+    fn current_transform(&mut self, to_global: &mut TSTransform, _: &mut Snarl<EditorNode>) {
         self.to_global = *to_global;
     }
 
-    fn final_node_rect(&mut self, _: NodeId, rect: Rect, _: &mut Ui, _: &mut Snarl<NodeKind>) {
-        self.node_rects.push(rect);
+    fn final_node_rect(&mut self, node: NodeId, rect: Rect, _: &mut Ui, _: &mut Snarl<EditorNode>) {
+        self.node_rects.push((node, rect));
     }
 
     fn show_header(
@@ -551,11 +561,14 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         _: &[InPin],
         _: &[OutPin],
         ui: &mut Ui,
-        snarl: &mut Snarl<NodeKind>,
+        snarl: &mut Snarl<EditorNode>,
     ) {
-        let kind = &snarl[node];
+        let EditorNode { kind, disabled } = &mut snarl[node];
         ui.horizontal(|ui| {
-            ui.label(name(kind));
+            ui.scope(|ui| {
+                dim(ui, *disabled);
+                ui.label(name(kind));
+            });
             if ui
                 .small_button("?")
                 .on_hover_text(t!("help.node"))
@@ -563,20 +576,26 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
             {
                 self.help = Some(help::page(kind));
             }
+            ui.checkbox(disabled, t!("node.disabled"))
+                .on_hover_text(t!("node.disabled_hint"));
         });
     }
 
-    fn inputs(&mut self, node: &NodeKind) -> usize {
-        node.inputs()
+    fn inputs(&mut self, node: &EditorNode) -> usize {
+        node.kind.inputs()
     }
 
     fn show_input(
         &mut self,
         pin_id: &InPin,
         ui: &mut Ui,
-        snarl: &mut Snarl<NodeKind>,
+        snarl: &mut Snarl<EditorNode>,
     ) -> impl SnarlPin + 'static {
-        let node = &snarl[pin_id.id.node];
+        let EditorNode {
+            kind: node,
+            disabled,
+        } = &snarl[pin_id.id.node];
+        dim(ui, *disabled);
         let port = pin_id.id.input;
         let kind = node.input_kind(port);
         match kind {
@@ -591,17 +610,21 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         pin(kind)
     }
 
-    fn outputs(&mut self, node: &NodeKind) -> usize {
-        node.outputs()
+    fn outputs(&mut self, node: &EditorNode) -> usize {
+        node.kind.outputs()
     }
 
     fn show_output(
         &mut self,
         pin_id: &OutPin,
         ui: &mut Ui,
-        snarl: &mut Snarl<NodeKind>,
+        snarl: &mut Snarl<EditorNode>,
     ) -> impl SnarlPin + 'static {
-        let node = &snarl[pin_id.id.node];
+        let EditorNode {
+            kind: node,
+            disabled,
+        } = &snarl[pin_id.id.node];
+        dim(ui, *disabled);
         let kind = node.output_kind(pin_id.id.output);
         ui.label(match (node, kind) {
             (NodeKind::Video { .. }, PortKind::Video) => t!("pin.video"),
@@ -611,8 +634,8 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         pin(kind)
     }
 
-    fn has_body(&mut self, node: &NodeKind) -> bool {
-        !matches!(node, NodeKind::Output | NodeKind::VideoOutput)
+    fn has_body(&mut self, node: &EditorNode) -> bool {
+        !matches!(node.kind, NodeKind::Output | NodeKind::VideoOutput)
     }
 
     fn show_body(
@@ -621,13 +644,15 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         inputs: &[InPin],
         _: &[OutPin],
         ui: &mut Ui,
-        snarl: &mut Snarl<NodeKind>,
+        snarl: &mut Snarl<EditorNode>,
     ) {
         // Settings of a control only show when something is wired to it.
         let wired = |port: usize| inputs.get(port).is_some_and(|i| !i.remotes.is_empty());
-        let before = snarl[node].inputs();
+        let before = snarl[node].kind.inputs();
         let id = u32::try_from(node.0).expect("node id fits in u32");
-        match &mut snarl[node] {
+        let disabled = snarl[node].disabled;
+        dim(ui, disabled);
+        match &mut snarl[node].kind {
             NodeKind::File { path } => file_body(ui, path, self.library),
             NodeKind::Video { path, start, end } => {
                 let rate = f64::from(DEFAULT_SAMPLE_RATE);
@@ -803,7 +828,9 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                         row(ui, "pitch.cents", slider);
                     });
                     ui.checkbox(formants, t!("pitch.formants"));
-                    rendering_state(ui, self.stretches.state(id));
+                    if !disabled {
+                        rendering_state(ui, self.stretches.state(id));
+                    }
                 });
             }
             NodeKind::Speed { speed } => {
@@ -812,14 +839,18 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                     ui.add(speed_slider(speed, 0.25, 4.0));
                     let semitones = 12.0 * speed.log2();
                     ui.weak(t!("speed.semitones", n = format!("{semitones:+.1}")));
-                    rendered_length(ui, self.stretches, id);
+                    if !disabled {
+                        rendered_length(ui, self.stretches, id);
+                    }
                 });
             }
             NodeKind::Tempo { tempo } => {
                 ui.vertical(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     ui.add(speed_slider(tempo, 0.5, 2.0));
-                    rendered_length(ui, self.stretches, id);
+                    if !disabled {
+                        rendered_length(ui, self.stretches, id);
+                    }
                 });
             }
             NodeKind::Delay {
@@ -846,6 +877,8 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                 row(ui, "reverb.damping", percent_slider(damping, 1.0));
                 row(ui, "effect.mix", percent_slider(mix, 1.0));
             }),
+            // Nothing is computed for it.
+            kind if disabled && is_view(kind) => show_disabled(ui, kind),
             kind @ (NodeKind::Meter
             | NodeKind::Waveform
             | NodeKind::Spectrum
@@ -867,14 +900,14 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
             NodeKind::Output | NodeKind::VideoOutput => {}
         }
         // Unplug the wires of removed inputs.
-        for input in snarl[node].inputs()..before {
+        for input in snarl[node].kind.inputs()..before {
             snarl.drop_inputs(InPinId { node, input });
         }
     }
 
-    fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<NodeKind>) {
-        let carried = snarl[from.id.node].output_kind(from.id.output);
-        if carried != snarl[to.id.node].input_kind(to.id.input) {
+    fn connect(&mut self, from: &OutPin, to: &InPin, snarl: &mut Snarl<EditorNode>) {
+        let carried = snarl[from.id.node].kind.output_kind(from.id.output);
+        if carried != snarl[to.id.node].kind.input_kind(to.id.input) {
             return;
         }
         let wires = snarl.wires().map(|(from, to)| (from.node, to.node));
@@ -886,19 +919,19 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         snarl.connect(from.id, to.id);
     }
 
-    fn has_graph_menu(&mut self, _: Pos2, _: &mut Snarl<NodeKind>) -> bool {
+    fn has_graph_menu(&mut self, _: Pos2, _: &mut Snarl<EditorNode>) -> bool {
         true
     }
 
-    fn show_graph_menu(&mut self, pos: Pos2, ui: &mut Ui, snarl: &mut Snarl<NodeKind>) {
+    fn show_graph_menu(&mut self, pos: Pos2, ui: &mut Ui, snarl: &mut Snarl<EditorNode>) {
         ui.label(t!("menu.add"));
         ui.separator();
         if let Some(kind) = add_node_menu(ui) {
-            snarl.insert_node(pos, kind);
+            snarl.insert_node(pos, kind.into());
         }
     }
 
-    fn has_node_menu(&mut self, _: &NodeKind) -> bool {
+    fn has_node_menu(&mut self, _: &EditorNode) -> bool {
         true
     }
 
@@ -908,10 +941,20 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
         _: &[InPin],
         _: &[OutPin],
         ui: &mut Ui,
-        snarl: &mut Snarl<NodeKind>,
+        snarl: &mut Snarl<EditorNode>,
     ) {
         if ui.button(t!("help.node")).clicked() {
-            self.help = Some(help::page(&snarl[node]));
+            self.help = Some(help::page(&snarl[node].kind));
+            ui.close();
+        }
+        let disabled = &mut snarl[node].disabled;
+        let toggle = if *disabled {
+            t!("menu.enable_node")
+        } else {
+            t!("menu.disable_node")
+        };
+        if ui.button(toggle).clicked() {
+            *disabled = !*disabled;
             ui.close();
         }
         if ui.button(t!("menu.remove_node")).clicked() {
