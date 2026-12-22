@@ -118,6 +118,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
             formants: false,
         },
         NodeKind::Speed { speed: 1.0 },
+        NodeKind::Tempo { tempo: 1.0 },
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -171,6 +172,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
         NodeKind::Speed { .. } => t!("node.speed"),
+        NodeKind::Tempo { .. } => t!("node.tempo"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -216,6 +218,14 @@ fn loading(ui: &mut Ui) {
 fn unreadable(ui: &mut Ui, error: &MediaError) {
     ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
         .on_hover_text(error.to_string());
+}
+
+/// The new duration of a node rendered ahead, once known.
+fn rendered_length(ui: &mut Ui, stretches: &Stretches, id: u32) {
+    if let Some(seconds) = stretches.seconds(id) {
+        ui.weak(t!("stretch.duration", n = duration(seconds)));
+    }
+    rendering_state(ui, stretches.state(id));
 }
 
 /// Whether the result of a node rendered ahead is still on its way.
@@ -802,10 +812,14 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                     ui.add(speed_slider(speed, 0.25, 4.0));
                     let semitones = 12.0 * speed.log2();
                     ui.weak(t!("speed.semitones", n = format!("{semitones:+.1}")));
-                    if let Some(seconds) = self.stretches.seconds(id) {
-                        ui.weak(t!("stretch.duration", n = duration(seconds)));
-                    }
-                    rendering_state(ui, self.stretches.state(id));
+                    rendered_length(ui, self.stretches, id);
+                });
+            }
+            NodeKind::Tempo { tempo } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.add(speed_slider(tempo, 0.5, 2.0));
+                    rendered_length(ui, self.stretches, id);
                 });
             }
             NodeKind::Delay {

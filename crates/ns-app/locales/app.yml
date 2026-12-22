@@ -799,3 +799,8 @@ stretch.duration:
   en: "Duration: %{n}"
   fr: "Durée : %{n}"
   nl: "Duur: %{n}"
+
+node.tempo:
+  en: "Tempo"
+  fr: "Tempo"
+  nl: "Tempo"

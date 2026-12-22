@@ -63,6 +63,10 @@ pub fn render_ahead(
             stretch(input, 1.0, scale, formants)
         }
         NodeKind::Speed { speed } => resample(input, f64::from(speed.clamp(0.25, 4.0))),
+        NodeKind::Tempo { tempo } => {
+            let time = 1.0 / f64::from(tempo.clamp(0.5, 2.0));
+            stretch(input, time, 1.0, false)
+        }
         _ => Ok(input),
     }
 }
@@ -287,6 +291,17 @@ mod tests {
                 (found - wanted).abs() < wanted / 100.0,
                 "{speed}: {found} Hz"
             );
+        }
+    }
+
+    #[test]
+    fn tempo_changes_the_duration_and_keeps_the_frequency() {
+        for tempo in [2.0, 0.5, 1.25, 1.0] {
+            let audio = result(&chain(&[NodeKind::Tempo { tempo }]));
+            let expected = (2.0 * f64::from(RATE) / f64::from(tempo)).round() as usize;
+            assert_eq!(audio.frames(), expected, "{tempo}");
+            let found = hertz(&audio);
+            assert!((found - 440.0).abs() < 5.0, "{tempo}: {found} Hz");
         }
     }
 
