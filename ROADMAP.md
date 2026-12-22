@@ -23,4 +23,4 @@
 - [x] 20. Tempo node, changing the speed and keeping the pitch (v0.5.0)
 - [x] 21. Disable and enable a node (v0.5.1)
 - [x] 22. Phase inversion node
-- [x] 23. Reverse node
+- [x] 23. Reverse node (v0.5.2)
