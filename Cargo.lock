@@ -538,6 +538,8 @@ dependencies = [
  "bitflags 2.13.2",
  "cexpr",
  "clang-sys",
+ "log",
+ "prettyplease",
  "proc-macro2",
  "quote",
  "regex",
@@ -2492,6 +2494,7 @@ version = "0.4.0"
 dependencies = [
  "ffmpeg-next",
  "ns-core",
+ "rubberband",
  "thiserror 2.0.21",
 ]
 
@@ -3250,6 +3253,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
 
 [[package]]
+name = "prettyplease"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "primal-check"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3495,6 +3508,26 @@ name = "rtrb"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5974e397833d890f2f74963408e0d4a6cd8eda2f6a445ae06750291b5d7a997e"
+
+[[package]]
+name = "rubberband"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b165a664326dec00b6613a7221b2536ec2ed255bb4d8e6772386c66b0fa6b803"
+dependencies = [
+ "bitflags 2.13.2",
+ "rubberband-sys",
+]
+
+[[package]]
+name = "rubberband-sys"
+version = "0.1.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0c3e78299ea8c378ecdd35b3fe3275488814b9755cb9dd32dffc4ba54b3eb76"
+dependencies = [
+ "bindgen",
+ "cc",
+]
 
 [[package]]
 name = "rust-i18n"

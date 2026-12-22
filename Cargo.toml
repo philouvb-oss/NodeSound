@@ -11,3 +11,7 @@ repository = "https://github.com/philouvb-oss/NodeSound"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Unoptimized, Rubber Band is too slow to work with.
+[profile.dev.package.rubberband-sys]
+opt-level = 3

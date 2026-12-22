@@ -1,0 +1,169 @@
+//! Computes in the background the nodes rendered ahead, and keeps their results.
+
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
+    thread,
+};
+
+use eframe::egui;
+use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph};
+
+use crate::playback::{Clips, Sound};
+
+/// How far the result of a node is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Rendering {
+    #[default]
+    Pending,
+    Ready,
+    Failed,
+}
+
+/// None if it could not be computed.
+type Computed = Option<Arc<AudioBuffer>>;
+
+#[derive(Default)]
+struct Entry {
+    /// The input of the newest computation.
+    sound: Option<Sound>,
+    job: Option<Receiver<Computed>>,
+    /// The last result, used until the next one is there.
+    result: Computed,
+    state: Rendering,
+}
+
+#[derive(Default)]
+pub struct Stretches {
+    entries: HashMap<u32, Entry>,
+}
+
+impl Stretches {
+    pub fn state(&self, node: u32) -> Rendering {
+        self.entries
+            .get(&node)
+            .map_or_else(Default::default, |e| e.state)
+    }
+
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Adds the results to `clips`, which holds the decoded files, and
+    /// computes again what changed, one computation per node at a time.
+    pub fn update(&mut self, graph: &Graph, clips: &mut Clips, ctx: &egui::Context) {
+        let order = graph.rendered_ahead();
+        self.entries.retain(|id, _| order.contains(id));
+        for id in order {
+            let upstream = graph.upstream(id);
+            let used: Clips = clips
+                .iter()
+                .filter(|(clip, _)| upstream.nodes.iter().any(|n| n.id == **clip))
+                .map(|(&clip, audio)| (clip, audio.clone()))
+                .collect();
+            // Computing from a result about to change would be wasted.
+            let waiting = upstream
+                .nodes
+                .iter()
+                .any(|n| n.id != id && self.entries.get(&n.id).is_some_and(|e| e.job.is_some()));
+            let entry = self.entries.entry(id).or_default();
+            if let Some(job) = &entry.job {
+                match job.try_recv() {
+                    Ok(result) => {
+                        entry.state = if result.is_some() {
+                            Rendering::Ready
+                        } else {
+                            Rendering::Failed
+                        };
+                        entry.result = result;
+                        entry.job = None;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        entry.state = Rendering::Failed;
+                        entry.job = None;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
+            }
+            let stale = entry
+                .sound
+                .as_ref()
+                .is_none_or(|sound| !sound.matches(&upstream, &used));
+            if stale {
+                entry.state = Rendering::Pending;
+                if entry.job.is_none() && !waiting {
+                    entry.sound = Some(Sound::new(&upstream, used.clone()));
+                    let (sender, job) = channel();
+                    entry.job = Some(job);
+                    let ctx = ctx.clone();
+                    thread::spawn(move || {
+                        let result =
+                            ns_media::render_ahead(&upstream, id, &used, DEFAULT_SAMPLE_RATE);
+                        // Failing to send only means the node is gone.
+                        let _ = sender.send(result.ok().map(Arc::new));
+                        ctx.request_repaint();
+                    });
+                }
+            }
+            if let Some(result) = &entry.result {
+                clips.insert(id, result.clone());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use ns_core::{Node, NodeKind};
+
+    use super::*;
+
+    #[test]
+    fn computes_and_follows_changes() {
+        let ctx = egui::Context::default();
+        let mut graph = Graph {
+            nodes: vec![Node {
+                id: 0,
+                kind: NodeKind::Pitch {
+                    semitones: 1.0,
+                    cents: 0.0,
+                    formants: false,
+                },
+                pos: [0.0, 0.0],
+            }],
+            connections: vec![],
+        };
+        let mut stretches = Stretches::default();
+        let wait = |graph: &Graph, stretches: &mut Stretches| {
+            let start = Instant::now();
+            loop {
+                let mut clips = Clips::new();
+                stretches.update(graph, &mut clips, &ctx);
+                if stretches.state(0) == Rendering::Ready {
+                    return clips;
+                }
+                assert!(start.elapsed() < Duration::from_secs(30), "not computed");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        assert!(wait(&graph, &mut stretches).contains_key(&0));
+        graph.nodes[0].kind = NodeKind::Pitch {
+            semitones: 2.0,
+            cents: 0.0,
+            formants: false,
+        };
+        let mut clips = Clips::new();
+        stretches.update(&graph, &mut clips, &ctx);
+        assert_eq!(stretches.state(0), Rendering::Pending);
+        // The previous result meanwhile.
+        assert!(clips.contains_key(&0));
+        assert!(wait(&graph, &mut stretches).contains_key(&0));
+        stretches.update(&Graph::default(), &mut Clips::new(), &ctx);
+        assert!(stretches.entries.is_empty());
+    }
+}

@@ -8,6 +8,7 @@ mod history;
 mod library;
 mod playback;
 mod quick_add;
+mod stretch;
 mod videos;
 mod viewer;
 mod views;
