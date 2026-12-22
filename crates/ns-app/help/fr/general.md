@@ -1,0 +1,43 @@
+NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose ; des fils transportent le son d'un nœud à l'autre. Ce qui arrive à un nœud Sortie est ce que vous entendez et exportez.
+
+## Un premier projet
+- Ajoutez un nœud Fichier audio et choisissez un fichier.
+- Ajoutez un nœud Sortie.
+- Tirez un fil de la broche du fichier à celle de la sortie.
+- Appuyez sur la barre d'espace pour écouter.
+
+## Ajouter des nœuds
+- Faites un clic droit sur une zone vide de l'éditeur et choisissez un nœud.
+- Ou placez la souris sur une zone vide et tapez a (minuscule) : tapez quelques lettres du nom, déplacez-vous avec les flèches, validez avec Entrée. Échap ferme la liste.
+- Ou passez par le menu Ajouter un nœud.
+
+## Les fils
+- Tirez d'une broche de sortie vers une broche d'entrée. Une entrée reçoit un seul fil : un nouveau remplace l'ancien. Une sortie peut alimenter plusieurs entrées.
+- Un clic droit sur une broche la débranche.
+- Les ronds verts transportent le son, les carrés orange les contrôles, les triangles violets les images. On ne relie que des broches de même sorte.
+- Un fil qui formerait une boucle est refusé.
+
+## Les contrôles
+Un LFO ou une Enveloppe fait varier un réglage au cours du temps : le volume d'un Gain ou d'un Oscillateur, la hauteur d'un Oscillateur, la fréquence d'un Filtre ou la position d'un Panoramique.
+
+## Se déplacer
+- Faites glisser le fond pour déplacer la vue ; Ctrl et la molette pour zoomer.
+- Faites glisser un nœud pour le déplacer. Un clic droit dessus donne son aide ou le supprime.
+- Le bouton ? d'un nœud ouvre son aide.
+
+## Écouter
+La barre d'espace lance et met en pause. La barre du bas arrête, affiche le temps et permet de se déplacer dans le son. Un clic sur une Forme d'onde ou un Spectrogramme y déplace aussi la lecture.
+
+## Annuler et projets
+- Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit. Un glissement entier compte pour une modification.
+- Ctrl+N nouveau projet, Ctrl+O ouvrir, Ctrl+S enregistrer.
+- Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers : ne les déplacez pas et ne les supprimez pas.
+
+## Exporter
+- Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
+- Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
+
+## Raccourcis
+- a : ajouter un nœud sous la souris
+- Espace : lecture ou pause
+- F1 : cette aide

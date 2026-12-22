@@ -1,0 +1,43 @@
+NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding; draden brengen het geluid van knooppunt naar knooppunt. Wat bij een uitgang aankomt, hoort en exporteert u.
+
+## Een eerste project
+- Voeg een knooppunt Audiobestand toe en kies een bestand.
+- Voeg een Uitgang toe.
+- Sleep een draad van de pin van het bestand naar die van de uitgang.
+- Druk op de spatiebalk om te luisteren.
+
+## Knooppunten toevoegen
+- Klik met de rechtermuisknop op een leeg deel van de editor en kies een knooppunt.
+- Of zet de muis op een leeg deel en typ a (kleine letter): typ enkele letters van de naam, beweeg met de pijltjes en druk op Enter. Escape sluit de lijst.
+- Of gebruik het menu Knooppunt toevoegen.
+
+## Draden
+- Sleep van een uitgangspin naar een ingangspin. Een ingang krijgt één draad: een nieuwe vervangt de oude. Een uitgang kan meerdere ingangen voeden.
+- Klik met de rechtermuisknop op een pin om hem los te koppelen.
+- Groene rondjes brengen geluid, oranje vierkantjes besturing, paarse driehoeken beeld. Alleen pinnen van dezelfde soort kunnen worden verbonden.
+- Een draad die een lus zou maken, wordt geweigerd.
+
+## Besturing
+Een LFO of een Omhullende verandert een instelling in de tijd: het volume van een Versterking of Oscillator, de toonhoogte van een Oscillator, de frequentie van een Filter of de positie van een Panorama.
+
+## Rondbewegen
+- Sleep de achtergrond om het beeld te verschuiven; Ctrl en het muiswiel om te zoomen.
+- Sleep een knooppunt om het te verplaatsen. Klik er met de rechtermuisknop op voor hulp of om het te verwijderen.
+- De knop ? van een knooppunt opent zijn hulp.
+
+## Luisteren
+De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en laat u door het geluid bewegen. Klikken op een Golfvorm of Spectrogram verplaatst ook de weergave.
+
+## Ongedaan maken en projecten
+- Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
+- Ctrl+N nieuw project, Ctrl+O openen, Ctrl+S opslaan.
+- Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf: verplaats of verwijder ze niet.
+
+## Exporteren
+- Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
+- Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
+
+## Sneltoetsen
+- a: een knooppunt toevoegen onder de muis
+- Spatie: afspelen of pauzeren
+- F1: deze hulp
