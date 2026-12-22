@@ -35,6 +35,26 @@ menu.add:
   fr: "Ajouter un nœud"
   nl: "Knooppunt toevoegen"
 
+menu.disable_node:
+  en: "Disable"
+  fr: "Désactiver"
+  nl: "Uitschakelen"
+
+menu.enable_node:
+  en: "Enable"
+  fr: "Activer"
+  nl: "Inschakelen"
+
+node.disabled:
+  en: "Disabled"
+  fr: "Désactivé"
+  nl: "Uitgeschakeld"
+
+node.disabled_hint:
+  en: "Leaves this node out of what is heard and exported (m)"
+  fr: "Retire ce nœud de ce qui est entendu et exporté (m)"
+  nl: "Laat dit knooppunt weg uit wat u hoort en exporteert (m)"
+
 menu.remove_node:
   en: "Remove node"
   fr: "Supprimer le nœud"

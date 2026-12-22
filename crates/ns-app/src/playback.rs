@@ -281,6 +281,7 @@ mod tests {
                     id,
                     kind,
                     pos: [0.0, 0.0],
+                    disabled: false,
                 })
                 .collect(),
             connections: [(0, 1), (1, 2)]
@@ -310,6 +311,7 @@ mod tests {
                     depth: 1.0,
                 },
                 pos: [0.0, 0.0],
+                disabled: false,
             }],
             connections: vec![],
         };

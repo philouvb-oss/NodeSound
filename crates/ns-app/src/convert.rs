@@ -6,14 +6,41 @@ use eframe::egui::pos2;
 use egui_snarl::{InPinId, NodeId, OutPinId, Snarl};
 use ns_core::{Connection, Graph, Node, NodeKind, Port};
 
-pub fn to_graph(snarl: &Snarl<NodeKind>) -> Graph {
+/// A node as the editor holds it.
+#[derive(Clone)]
+pub struct EditorNode {
+    pub kind: NodeKind,
+    /// Left out of what is heard and exported.
+    pub disabled: bool,
+}
+
+impl From<NodeKind> for EditorNode {
+    fn from(kind: NodeKind) -> Self {
+        Self {
+            kind,
+            disabled: false,
+        }
+    }
+}
+
+impl From<&Node> for EditorNode {
+    fn from(node: &Node) -> Self {
+        Self {
+            kind: node.kind.clone(),
+            disabled: node.disabled,
+        }
+    }
+}
+
+pub fn to_graph(snarl: &Snarl<EditorNode>) -> Graph {
     let id = |node: NodeId| u32::try_from(node.0).expect("node id fits in u32");
     let nodes = snarl
         .nodes_pos_ids()
-        .map(|(node, pos, kind)| Node {
-            id: id(node),
-            kind: kind.clone(),
+        .map(|(number, pos, node)| Node {
+            id: id(number),
+            kind: node.kind.clone(),
             pos: [pos.x, pos.y],
+            disabled: node.disabled,
         })
         .collect();
     let mut connections: Vec<_> = snarl
@@ -36,7 +63,7 @@ pub fn to_graph(snarl: &Snarl<NodeKind>) -> Graph {
 
 /// Rebuilds a graph that came from the editor, keeping the numbers of its
 /// nodes, so that it compares equal to what it was.
-pub fn restore(graph: &Graph) -> Snarl<NodeKind> {
+pub fn restore(graph: &Graph) -> Snarl<EditorNode> {
     let mut nodes: Vec<_> = graph.nodes.iter().collect();
     nodes.sort_unstable_by_key(|node| node.id);
     let mut snarl = Snarl::new();
@@ -45,10 +72,10 @@ pub fn restore(graph: &Graph) -> Snarl<NodeKind> {
     let mut next = 0;
     for node in nodes {
         for _ in next..node.id {
-            gaps.push(snarl.insert_node(pos2(0.0, 0.0), NodeKind::Output));
+            gaps.push(snarl.insert_node(pos2(0.0, 0.0), NodeKind::Output.into()));
         }
         next = node.id + 1;
-        snarl.insert_node(pos2(node.pos[0], node.pos[1]), node.kind.clone());
+        snarl.insert_node(pos2(node.pos[0], node.pos[1]), node.into());
     }
     for gap in gaps {
         snarl.remove_node(gap);
@@ -69,14 +96,14 @@ pub fn restore(graph: &Graph) -> Snarl<NodeKind> {
 }
 
 /// Builds the editor's graph from a validated one.
-pub fn from_graph(graph: &Graph) -> Snarl<NodeKind> {
+pub fn from_graph(graph: &Graph) -> Snarl<EditorNode> {
     let mut snarl = Snarl::new();
     let ids: HashMap<_, _> = graph
         .nodes
         .iter()
         .map(|node| {
             let pos = pos2(node.pos[0], node.pos[1]);
-            (node.id, snarl.insert_node(pos, node.kind.clone()))
+            (node.id, snarl.insert_node(pos, node.into()))
         })
         .collect();
     for Connection { from, to } in &graph.connections {
@@ -100,10 +127,10 @@ mod tests {
 
     #[test]
     fn restoring_keeps_node_numbers() {
-        let mut snarl = Snarl::new();
-        let first = snarl.insert_node(pos2(0.0, 0.0), NodeKind::Meter);
-        let second = snarl.insert_node(pos2(1.0, 2.0), NodeKind::Waveform);
-        let third = snarl.insert_node(pos2(3.0, 4.0), NodeKind::Output);
+        let mut snarl: Snarl<EditorNode> = Snarl::new();
+        let first = snarl.insert_node(pos2(0.0, 0.0), NodeKind::Meter.into());
+        let second = snarl.insert_node(pos2(1.0, 2.0), NodeKind::Waveform.into());
+        let third = snarl.insert_node(pos2(3.0, 4.0), NodeKind::Output.into());
         snarl.connect(
             OutPinId {
                 node: second,
@@ -114,6 +141,7 @@ mod tests {
                 input: 0,
             },
         );
+        snarl[third].disabled = true;
         snarl.remove_node(first);
         let graph = to_graph(&snarl);
         assert_eq!(to_graph(&restore(&graph)), graph);
@@ -129,11 +157,13 @@ mod tests {
                         path: "a.wav".into(),
                     },
                     pos: [0.0, 0.0],
+                    disabled: false,
                 },
                 Node {
                     id: 1,
                     kind: NodeKind::Output,
                     pos: [200.0, 40.0],
+                    disabled: true,
                 },
             ],
             connections: vec![Connection {

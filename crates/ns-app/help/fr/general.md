@@ -11,6 +11,12 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Ou placez la souris sur une zone vide et tapez a (minuscule) : tapez quelques lettres du nom, déplacez-vous avec les flèches, validez avec Entrée. Échap ferme la liste.
 - Ou passez par le menu Ajouter un nœud.
 
+## Désactiver un nœud
+- Cochez Désactivé dans le nœud, ou faites un clic droit dessus et choisissez Désactiver, ou placez la souris dessus et tapez m (minuscule). Faites de même pour le réactiver.
+- Le son traverse un nœud désactivé sans changer : pratique pour comparer avec et sans un effet. D'un Mixeur ou d'une Concaténation, seule la première entrée branchée passe.
+- Un fichier, une vidéo ou un générateur désactivé ne donne plus rien, et ne prend plus de place dans une Concaténation. Un réglage commandé par un LFO ou une Enveloppe désactivé garde sa valeur.
+- Une Sortie désactivée n'est ni entendue ni exportée. Sans Sortie vidéo active, on entend les nœuds Sortie.
+
 ## Les fils
 - Tirez d'une broche de sortie vers une broche d'entrée. Une entrée reçoit un seul fil : un nouveau remplace l'ancien. Une sortie peut alimenter plusieurs entrées.
 - Un clic droit sur une broche la débranche.
@@ -22,7 +28,7 @@ Un LFO ou une Enveloppe fait varier un réglage au cours du temps : le volume d'
 
 ## Se déplacer
 - Faites glisser le fond pour déplacer la vue ; Ctrl et la molette pour zoomer.
-- Faites glisser un nœud pour le déplacer. Un clic droit dessus donne son aide ou le supprime.
+- Faites glisser un nœud pour le déplacer. Un clic droit dessus donne son aide, le désactive ou le supprime.
 - Le bouton ? d'un nœud ouvre son aide.
 
 ## Écouter
@@ -39,5 +45,6 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 
 ## Raccourcis
 - a : ajouter un nœud sous la souris
+- m : désactiver ou réactiver le nœud sous la souris
 - Espace : lecture ou pause
 - F1 : cette aide

@@ -16,6 +16,7 @@ fn plan(amplitude: f32, gain: f32) -> Plan {
         id,
         kind,
         pos: [0.0; 2],
+        disabled: false,
     };
     let wire = |from, to| Connection {
         from: Port {

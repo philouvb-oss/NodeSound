@@ -129,6 +129,9 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
     Ok(report)
 }
 
+/// What the project plays, without its disabled nodes.
 fn load_project(path: &Path) -> Result<ns_core::Graph, String> {
-    ns_core::load(path).map_err(|error| format!("{}: {error}", path.display()))
+    ns_core::load(path)
+        .map(|graph| graph.active())
+        .map_err(|error| format!("{}: {error}", path.display()))
 }

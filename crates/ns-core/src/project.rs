@@ -77,10 +77,28 @@ mod tests {
                     depth: 1.0,
                 },
                 pos: [10.0, 20.0],
+                disabled: false,
             }],
             connections: vec![],
         };
         let path = temporary("round-trip.nsound");
+        save(&path, &graph).unwrap();
+        assert_eq!(load(&path).unwrap(), graph);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn keeps_disabled_nodes_and_reads_files_without_them() {
+        let node = r#"{"id": 0, "kind": {"type": "output"}, "pos": [0, 0]}"#;
+        let mut node: Node = serde_json::from_str(node).unwrap();
+        assert!(!node.disabled);
+        assert!(!serde_json::to_string(&node).unwrap().contains("disabled"));
+        node.disabled = true;
+        let graph = Graph {
+            nodes: vec![node],
+            connections: vec![],
+        };
+        let path = temporary("disabled.nsound");
         save(&path, &graph).unwrap();
         assert_eq!(load(&path).unwrap(), graph);
         fs::remove_file(path).unwrap();

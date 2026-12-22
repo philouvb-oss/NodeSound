@@ -71,7 +71,7 @@ pub struct Views {
     analyzer: analysis::Analyzer,
 }
 
-fn is_view(kind: &NodeKind) -> bool {
+pub fn is_view(kind: &NodeKind) -> bool {
     matches!(
         kind,
         NodeKind::Meter | NodeKind::Waveform | NodeKind::Spectrum | NodeKind::Spectrogram
@@ -169,23 +169,9 @@ impl Views {
     /// Draws the view of node `id`, `time` being the playback position in the
     /// time of that node. Returns the time clicked on, to move there.
     pub fn show(&mut self, ui: &mut Ui, id: u32, kind: &NodeKind, time: i64) -> Option<i64> {
-        let height = match kind {
-            NodeKind::Meter => 52.0,
-            NodeKind::Waveform => 100.0,
-            _ => 140.0,
-        };
-        let (response, painter) = ui.allocate_painter(vec2(WIDTH, height), Sense::click_and_drag());
+        let (response, painter) = background(ui, kind);
         let rect = response.rect;
-        painter.rect_filled(rect, 3.0, BACKGROUND);
-        let message = |text: std::borrow::Cow<'_, str>| {
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                text,
-                FontId::proportional(11.0),
-                Color32::GRAY,
-            );
-        };
+        let message = |text| message(&painter, rect, text);
         let entry = self.entries.get(&id);
         let Some(shown) = entry.and_then(|e| e.shown.as_ref()) else {
             message(t!("view.computing"));
@@ -247,6 +233,33 @@ impl Views {
             (f64::from(fraction) * frames as f64) as i64
         })
     }
+}
+
+/// The empty view of a disabled node.
+pub fn show_disabled(ui: &mut Ui, kind: &NodeKind) {
+    let (response, painter) = background(ui, kind);
+    message(&painter, response.rect, t!("node.disabled"));
+}
+
+fn background(ui: &mut Ui, kind: &NodeKind) -> (egui::Response, egui::Painter) {
+    let height = match kind {
+        NodeKind::Meter => 52.0,
+        NodeKind::Waveform => 100.0,
+        _ => 140.0,
+    };
+    let (response, painter) = ui.allocate_painter(vec2(WIDTH, height), Sense::click_and_drag());
+    painter.rect_filled(response.rect, 3.0, BACKGROUND);
+    (response, painter)
+}
+
+fn message(painter: &egui::Painter, rect: Rect, text: std::borrow::Cow<'_, str>) {
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(11.0),
+        Color32::GRAY,
+    );
 }
 
 fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
@@ -408,6 +421,7 @@ mod tests {
             id,
             kind,
             pos: [0.0; 2],
+            disabled: false,
         };
         let file = NodeKind::File {
             path: String::new(),

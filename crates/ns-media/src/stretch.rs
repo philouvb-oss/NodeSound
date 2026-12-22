@@ -231,6 +231,7 @@ mod tests {
                 id,
                 kind: kind.clone(),
                 pos: [0.0, 0.0],
+                disabled: false,
             })
             .collect();
         let connections = (1..kinds.len() as u32)

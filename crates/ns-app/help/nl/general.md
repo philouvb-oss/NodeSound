@@ -11,6 +11,12 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Of zet de muis op een leeg deel en typ a (kleine letter): typ enkele letters van de naam, beweeg met de pijltjes en druk op Enter. Escape sluit de lijst.
 - Of gebruik het menu Knooppunt toevoegen.
 
+## Een knooppunt uitschakelen
+- Vink Uitgeschakeld aan in het knooppunt, of klik er met de rechtermuisknop op en kies Uitschakelen, of zet de muis erop en typ m (kleine letter). Doe hetzelfde om het weer in te schakelen.
+- Geluid gaat onveranderd door een uitgeschakeld knooppunt: handig om met en zonder effect te vergelijken. Van een knooppunt met meerdere ingangen gaat alleen de eerste verbonden ingang door.
+- Een uitgeschakeld bestand, video of generator geeft niets en neemt geen plaats in wanneer geluiden na elkaar worden afgespeeld. Een instelling die door een uitgeschakelde LFO of Omhullende wordt bestuurd, houdt haar waarde.
+- Een uitgeschakelde Uitgang wordt niet gehoord en niet geëxporteerd. Zonder ingeschakelde Video-uitgang hoort u de Uitgangen.
+
 ## Draden
 - Sleep van een uitgangspin naar een ingangspin. Een ingang krijgt één draad: een nieuwe vervangt de oude. Een uitgang kan meerdere ingangen voeden.
 - Klik met de rechtermuisknop op een pin om hem los te koppelen.
@@ -22,7 +28,7 @@ Een LFO of een Omhullende verandert een instelling in de tijd: het volume van ee
 
 ## Rondbewegen
 - Sleep de achtergrond om het beeld te verschuiven; Ctrl en het muiswiel om te zoomen.
-- Sleep een knooppunt om het te verplaatsen. Klik er met de rechtermuisknop op voor hulp of om het te verwijderen.
+- Sleep een knooppunt om het te verplaatsen. Klik er met de rechtermuisknop op voor hulp, om het uit te schakelen of om het te verwijderen.
 - De knop ? van een knooppunt opent zijn hulp.
 
 ## Luisteren
@@ -39,5 +45,6 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 
 ## Sneltoetsen
 - a: een knooppunt toevoegen onder de muis
+- m: het knooppunt onder de muis uit- of inschakelen
 - Spatie: afspelen of pauzeren
 - F1: deze hulp

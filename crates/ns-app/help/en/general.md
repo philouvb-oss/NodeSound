@@ -11,6 +11,12 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Or put the pointer on an empty part and type a (lowercase): type some letters of the name, move with the arrows, press Enter. Escape closes the list.
 - Or use the Add node menu.
 
+## Disabling a node
+- Tick Disabled in the node, or right-click it and choose Disable, or put the pointer on it and type m (lowercase). Do the same to enable it again.
+- Sound goes through a disabled node unchanged: handy to compare with and without an effect. Of a Mixer or a Concatenate, only the first wired input goes through.
+- A disabled file, video or generator gives nothing, and takes no place in a Concatenate. A setting driven by a disabled LFO or Envelope keeps its value.
+- A disabled Output is neither heard nor exported. Without an enabled Video output, the Output nodes are heard.
+
 ## Wires
 - Drag from an output pin to an input pin. An input takes one wire: a new one replaces the old one. An output can feed several inputs.
 - Right-click a pin to unplug it.
@@ -22,7 +28,7 @@ An LFO or an Envelope changes a setting over time: the volume of a Gain or an Os
 
 ## Moving around
 - Drag the background to move the view; Ctrl and the mouse wheel to zoom.
-- Drag a node to move it. Right-click it for its help or to remove it.
+- Drag a node to move it. Right-click it for its help, to disable it or to remove it.
 - The ? button of a node opens its help.
 
 ## Listening
@@ -39,5 +45,6 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 
 ## Shortcuts
 - a: add a node under the pointer
+- m: disable or enable the node under the pointer
 - Space: play or pause
 - F1: this help

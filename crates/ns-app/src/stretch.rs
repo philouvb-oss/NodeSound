@@ -59,11 +59,21 @@ impl Stretches {
         self.entries.clear();
     }
 
+    /// Forgets the results of the nodes that are not in `graph`, which holds the
+    /// disabled ones too: a node enabled again finds its result.
+    pub fn retain(&mut self, graph: &Graph) {
+        self.entries.retain(|id, _| {
+            graph
+                .nodes
+                .iter()
+                .any(|node| node.id == *id && node.kind.renders_ahead())
+        });
+    }
+
     /// Adds the results to `clips`, which holds the decoded files, and
     /// computes again what changed, one computation per node at a time.
     pub fn update(&mut self, graph: &Graph, clips: &mut Clips, ctx: &egui::Context) {
         let order = graph.rendered_ahead();
-        self.entries.retain(|id, _| order.contains(id));
         for id in order {
             let upstream = graph.upstream(id);
             let used: Clips = clips
@@ -142,6 +152,7 @@ mod tests {
                     formants: false,
                 },
                 pos: [0.0, 0.0],
+                disabled: false,
             }],
             connections: vec![],
         };
@@ -170,7 +181,12 @@ mod tests {
         // The previous result meanwhile.
         assert!(clips.contains_key(&0));
         assert!(wait(&graph, &mut stretches).contains_key(&0));
+        // Disabled, then enabled again: the result is still there.
         stretches.update(&Graph::default(), &mut Clips::new(), &ctx);
+        stretches.retain(&graph);
+        stretches.update(&graph, &mut Clips::new(), &ctx);
+        assert_eq!(stretches.state(0), Rendering::Ready);
+        stretches.retain(&Graph::default());
         assert!(stretches.entries.is_empty());
     }
 }
