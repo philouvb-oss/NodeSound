@@ -32,7 +32,8 @@ cargo run --release -p ns-app
 cargo run --release -p ns-app -- project.nsound
 ```
 
-Right-click on the canvas to add a node, drag between pins to wire them,
+Right-click on the canvas to add a node, or type `a` over an empty part of it
+to search for one by name. Drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.
 What reaches an output node is heard: the space bar plays and pauses.
 

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Color32, Pos2, Ui};
+use eframe::egui::{self, Color32, Pos2, Rect, Ui, emath::TSTransform};
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, Snarl,
     ui::{PinInfo, SnarlPin, SnarlViewer},
@@ -28,9 +28,9 @@ const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
 const CONTROL_PIN: Color32 = Color32::from_rgb(230, 160, 60);
 const VIDEO_PIN: Color32 = Color32::from_rgb(170, 120, 230);
 
-/// The "add a node" entries, shared by the menu bar and the right-click menu.
-pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
-    let kinds = [
+/// Every node that can be added, with its initial settings, in menu order.
+pub fn default_kinds() -> Vec<NodeKind> {
+    vec![
         NodeKind::File {
             path: String::new(),
         },
@@ -116,9 +116,13 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
         NodeKind::Spectrogram,
         NodeKind::Output,
         NodeKind::VideoOutput,
-    ];
+    ]
+}
+
+/// The "add a node" entries, shared by the menu bar and the right-click menu.
+pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
     let mut chosen = None;
-    for kind in kinds {
+    for kind in default_kinds() {
         // The first node of each group.
         if matches!(
             kind,
@@ -138,7 +142,7 @@ pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
     chosen
 }
 
-fn name(kind: &NodeKind) -> String {
+pub fn name(kind: &NodeKind) -> String {
     match kind {
         NodeKind::File { .. } => t!("node.file"),
         NodeKind::Video { .. } => t!("node.video"),
@@ -472,11 +476,23 @@ pub struct Viewer<'a> {
     pub playback: &'a Playback,
     /// Position chosen by clicking in a view.
     pub seek: Option<u64>,
+    /// From the graph to the screen.
+    pub to_global: TSTransform,
+    /// Where the nodes were drawn, in the graph.
+    pub node_rects: Vec<Rect>,
 }
 
 impl SnarlViewer<NodeKind> for Viewer<'_> {
     fn title(&mut self, node: &NodeKind) -> String {
         name(node)
+    }
+
+    fn current_transform(&mut self, to_global: &mut TSTransform, _: &mut Snarl<NodeKind>) {
+        self.to_global = *to_global;
+    }
+
+    fn final_node_rect(&mut self, _: NodeId, rect: Rect, _: &mut Ui, _: &mut Snarl<NodeKind>) {
+        self.node_rects.push(rect);
     }
 
     fn inputs(&mut self, node: &NodeKind) -> usize {

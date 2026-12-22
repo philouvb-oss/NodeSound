@@ -91,9 +91,19 @@ pin.output:
   nl: "uit"
 
 editor.empty:
-  en: "Right-click to add a node"
-  fr: "Clic droit pour ajouter un nœud"
-  nl: "Klik met de rechtermuisknop om een knooppunt toe te voegen"
+  en: "Right-click or type “a” to add a node"
+  fr: "Clic droit ou touche « a » pour ajouter un nœud"
+  nl: "Klik met de rechtermuisknop of typ “a” om een knooppunt toe te voegen"
+
+quick_add.search:
+  en: "Search a node…"
+  fr: "Chercher un nœud…"
+  nl: "Zoek een knooppunt…"
+
+quick_add.none:
+  en: "No node found"
+  fr: "Aucun nœud trouvé"
+  nl: "Geen knooppunt gevonden"
 
 project.untitled:
   en: "Untitled"
