@@ -62,7 +62,7 @@ pub struct Playback {
     frames: u64,
     /// When each node heard is read, the first time.
     offsets: HashMap<u32, i64>,
-    /// Nodes only heard through a change of duration.
+    /// Nodes only heard through a node that changes the time.
     untimed: HashSet<u32>,
     /// Position while there is no player.
     position: u64,
@@ -93,7 +93,7 @@ impl Playback {
                     self.untimed = graph
                         .nodes
                         .iter()
-                        .filter(|node| node.kind.changes_duration())
+                        .filter(|node| node.kind.changes_time())
                         .flat_map(|node| {
                             let upstream = graph.upstream(node.id).nodes;
                             let own = node.id;
@@ -268,36 +268,34 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nodes_before_a_change_of_speed_have_no_position() {
-        let kinds = [
-            NodeKind::Meter,
-            NodeKind::Speed { speed: 2.0 },
-            NodeKind::Output,
-        ];
-        let graph = Graph {
-            nodes: (0..)
-                .zip(kinds)
-                .map(|(id, kind)| Node {
-                    id,
-                    kind,
-                    pos: [0.0, 0.0],
-                    disabled: false,
-                })
-                .collect(),
-            connections: [(0, 1), (1, 2)]
-                .map(|(from, to)| Connection {
-                    from: Port {
-                        node: from,
-                        port: 0,
-                    },
-                    to: Port { node: to, port: 0 },
-                })
-                .to_vec(),
-        };
-        let mut playback = Playback::default();
-        playback.update(&graph, Clips::new());
-        assert!(!playback.timed(0));
-        assert!(playback.timed(1) && playback.timed(2));
+    fn nodes_before_a_change_of_time_have_no_position() {
+        for changing in [NodeKind::Speed { speed: 2.0 }, NodeKind::Reverse] {
+            let kinds = [NodeKind::Meter, changing, NodeKind::Output];
+            let graph = Graph {
+                nodes: (0..)
+                    .zip(kinds)
+                    .map(|(id, kind)| Node {
+                        id,
+                        kind,
+                        pos: [0.0, 0.0],
+                        disabled: false,
+                    })
+                    .collect(),
+                connections: [(0, 1), (1, 2)]
+                    .map(|(from, to)| Connection {
+                        from: Port {
+                            node: from,
+                            port: 0,
+                        },
+                        to: Port { node: to, port: 0 },
+                    })
+                    .to_vec(),
+            };
+            let mut playback = Playback::default();
+            playback.update(&graph, Clips::new());
+            assert!(!playback.timed(0));
+            assert!(playback.timed(1) && playback.timed(2));
+        }
     }
 
     #[test]

@@ -205,7 +205,8 @@ impl Plan {
                 NodeKind::File { .. }
                 | NodeKind::Pitch { .. }
                 | NodeKind::Speed { .. }
-                | NodeKind::Tempo { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                | NodeKind::Tempo { .. }
+                | NodeKind::Reverse => clips.get(&node).map_or(0, |c| c.frames() as u64),
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
                 // As long as its pictures, whatever its sound lasts.
                 NodeKind::VideoOutput => feeding(node)
@@ -280,7 +281,8 @@ impl Plan {
                 NodeKind::File { .. }
                 | NodeKind::Pitch { .. }
                 | NodeKind::Speed { .. }
-                | NodeKind::Tempo { .. } => Operation::Source {
+                | NodeKind::Tempo { .. }
+                | NodeKind::Reverse => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: 0,
                     length: lengths[&node],
