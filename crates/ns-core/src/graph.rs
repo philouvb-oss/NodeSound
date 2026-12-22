@@ -95,6 +95,11 @@ pub enum NodeKind {
         #[serde(default = "full")]
         depth: f32,
     },
+    /// Turns the wave upside down on the chosen sides.
+    Invert {
+        left: bool,
+        right: bool,
+    },
     /// Plays its inputs one after the other.
     Concat {
         #[serde(default = "two")]
@@ -212,6 +217,7 @@ impl NodeKind {
             | Self::Envelope { .. } => 0,
             Self::Fade { .. }
             | Self::Trim { .. }
+            | Self::Invert { .. }
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
             | Self::Delay { .. }

@@ -35,7 +35,7 @@ enum Operation {
         from: u64,
         length: u64,
     },
-    /// Multiplies each side by a level: gain and pan.
+    /// Multiplies each side by a level: gain, pan and phase inversion.
     Level {
         current: [f32; 2],
         target: [f32; 2],
@@ -309,6 +309,15 @@ impl Plan {
                             pan,
                             depth: depth.clamp(-1.0, 1.0),
                         },
+                    }
+                }
+                NodeKind::Invert { left, right } => {
+                    let level = [left, right].map(|side| if side { -1.0 } else { 1.0 });
+                    Operation::Level {
+                        current: level,
+                        target: level,
+                        // It has no control.
+                        modulation: Modulation::Volume { depth: 0.0 },
                     }
                 }
                 NodeKind::Oscillator { .. }
@@ -716,6 +725,41 @@ pub(crate) mod tests {
         new.render(8, &mut left, &mut right);
         assert!(left[0] > 0.99, "starts where the old plan was");
         assert!((left[1023] - 0.001).abs() < 1e-5, "reaches the new level");
+    }
+
+    #[test]
+    fn inverts_the_chosen_sides() {
+        let clips = HashMap::from([(0, constant(0.5, 8))]);
+        for (left, right) in [(true, true), (true, false), (false, true), (false, false)] {
+            let graph = graph(
+                &[file(), NodeKind::Invert { left, right }, NodeKind::Output],
+                &[(0, 1, 0), (1, 2, 0)],
+            );
+            let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+            assert_eq!(plan.frames(), 8);
+            let side = |inverted| vec![if inverted { -0.5 } else { 0.5 }; 8];
+            assert_eq!(render(&mut plan, 0), (side(left), side(right)));
+        }
+    }
+
+    #[test]
+    fn a_sound_and_its_inverse_cancel_out() {
+        let invert = NodeKind::Invert {
+            left: true,
+            right: true,
+        };
+        let graph = graph(
+            &[
+                file(),
+                invert,
+                NodeKind::Mixer { inputs: 2 },
+                NodeKind::Output,
+            ],
+            &[(0, 1, 0), (0, 2, 0), (1, 2, 1), (2, 3, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 8))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(render(&mut plan, 0), (vec![0.0; 8], vec![0.0; 8]));
     }
 
     /// A clip whose samples are their own index, to see what is read.
