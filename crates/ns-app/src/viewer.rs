@@ -21,6 +21,7 @@ use crate::{
     help,
     library::{Library, State},
     playback::Playback,
+    stretch::{Rendering, Stretches},
     videos::{Clock, Videos},
     views::Views,
 };
@@ -111,6 +112,11 @@ pub fn default_kinds() -> Vec<NodeKind> {
             damping: 0.5,
             mix: 0.25,
         },
+        NodeKind::Pitch {
+            semitones: 0.0,
+            cents: 0.0,
+            formants: false,
+        },
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -162,6 +168,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
+        NodeKind::Pitch { .. } => t!("node.pitch"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -207,6 +214,22 @@ fn loading(ui: &mut Ui) {
 fn unreadable(ui: &mut Ui, error: &MediaError) {
     ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
         .on_hover_text(error.to_string());
+}
+
+/// Whether the result of a node rendered ahead is still on its way.
+fn rendering_state(ui: &mut Ui, state: Rendering) {
+    match state {
+        Rendering::Ready => {}
+        Rendering::Pending => {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(t!("view.computing"));
+            });
+        }
+        Rendering::Failed => {
+            ui.colored_label(ui.visuals().error_fg_color, t!("stretch.failed"));
+        }
+    }
 }
 
 fn file_body(ui: &mut Ui, path: &mut String, library: &mut Library) {
@@ -475,6 +498,7 @@ pub struct Viewer<'a> {
     pub views: &'a mut Views,
     pub videos: &'a mut Videos,
     pub playback: &'a Playback,
+    pub stretches: &'a Stretches,
     /// Position chosen by clicking in a view.
     pub seek: Option<u64>,
     /// From the graph to the screen.
@@ -742,6 +766,23 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                 let slider = egui::Slider::new(makeup, 0.0..=36.0).suffix(" dB");
                 row(ui, "compressor.makeup", slider);
             }),
+            NodeKind::Pitch {
+                semitones,
+                cents,
+                formants,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    egui::Grid::new(("settings", id)).show(ui, |ui| {
+                        let slider = egui::Slider::new(semitones, -24.0..=24.0).integer();
+                        row(ui, "pitch.semitones", slider);
+                        let slider = egui::Slider::new(cents, -100.0..=100.0).integer();
+                        row(ui, "pitch.cents", slider);
+                    });
+                    ui.checkbox(formants, t!("pitch.formants"));
+                    rendering_state(ui, self.stretches.state(id));
+                });
+            }
             NodeKind::Delay {
                 time,
                 feedback,

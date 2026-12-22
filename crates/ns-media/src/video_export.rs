@@ -183,7 +183,10 @@ impl VideoJob {
                 *start = key;
             }
         }
-        Self::new(&graph, &self.clips, self.sample_rate)
+        // What is rendered ahead from this video starts elsewhere too.
+        let mut clips = self.clips.clone();
+        crate::prepare(&graph, &mut clips, self.sample_rate)?;
+        Self::new(&graph, &clips, self.sample_rate)
     }
 
     fn seconds(&self) -> f64 {

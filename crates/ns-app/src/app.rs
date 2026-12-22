@@ -18,6 +18,7 @@ use crate::{
     library::{Library, State},
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
+    stretch::{Rendering, Stretches},
     videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
@@ -73,6 +74,7 @@ pub struct App {
     nodes_added: usize,
     quick_add: Option<QuickAdd>,
     help: Help,
+    stretches: Stretches,
 }
 
 impl App {
@@ -112,6 +114,7 @@ impl App {
                 self.library.clear();
                 self.views.clear();
                 self.videos.clear();
+                self.stretches.clear();
                 self.playback.stop();
                 self.path = None;
                 self.saved = Graph::default();
@@ -136,6 +139,7 @@ impl App {
                 self.library.clear();
                 self.views.clear();
                 self.videos.clear();
+                self.stretches.clear();
                 self.playback.stop();
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
@@ -419,8 +423,8 @@ impl App {
                 return;
             }
         };
-        if missing_file(&graph, &plan, &clips) {
-            self.export.refuse(t!("export.not_loaded").into_owned());
+        if let Some(message) = self.not_ready(&graph, &plan, &clips) {
+            self.export.refuse(message);
         } else if plan.frames() == 0 {
             self.export.refuse(t!("export.nothing").into_owned());
         } else {
@@ -437,12 +441,11 @@ impl App {
             self.export.refuse(message);
             return;
         }
-        match Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
-            Ok(plan) if missing_file(&graph, &plan, &clips) => {
-                self.export.refuse(t!("export.not_loaded").into_owned());
-                return;
-            }
-            _ => {}
+        if let Ok(plan) = Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE)
+            && let Some(message) = self.not_ready(&graph, &plan, &clips)
+        {
+            self.export.refuse(message);
+            return;
         }
         match VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE) {
             Ok(job) if job.is_empty() => {
@@ -456,7 +459,32 @@ impl App {
         }
     }
 
-    /// The decoded audio of the file and video nodes, loading what is not yet.
+    /// Why what `plan` plays cannot be written yet, if it cannot.
+    fn not_ready(&self, graph: &Graph, plan: &Plan, clips: &Clips) -> Option<String> {
+        if missing_file(graph, plan, clips) {
+            return Some(t!("export.not_loaded").into_owned());
+        }
+        let states: Vec<_> = plan
+            .sources()
+            .filter(|&id| {
+                graph
+                    .nodes
+                    .iter()
+                    .any(|n| n.id == id && n.kind.renders_ahead())
+            })
+            .map(|id| self.stretches.state(id))
+            .collect();
+        if states.contains(&Rendering::Failed) {
+            Some(t!("stretch.failed").into_owned())
+        } else if states.contains(&Rendering::Pending) {
+            Some(t!("export.computing").into_owned())
+        } else {
+            None
+        }
+    }
+
+    /// The decoded audio of the file and video nodes and the result of those
+    /// rendered ahead, loading and computing what is not yet.
     fn clips(&mut self, graph: &Graph, ctx: &egui::Context) -> Clips {
         let mut clips = Clips::new();
         for node in &graph.nodes {
@@ -466,6 +494,7 @@ impl App {
                 clips.insert(node.id, clip.audio.clone());
             }
         }
+        self.stretches.update(graph, &mut clips, ctx);
         clips
     }
 
@@ -489,12 +518,12 @@ impl App {
     }
 }
 
-/// Whether a file that `plan` plays is not decoded yet.
+/// Whether a file that `plan` plays is not decoded yet, directly or through a
+/// node rendered ahead.
 fn missing_file(graph: &Graph, plan: &Plan, clips: &Clips) -> bool {
-    let heard: Vec<u32> = plan.sources().collect();
-    graph.nodes.iter().any(|node| {
-        source(&node.kind).is_some() && heard.contains(&node.id) && !clips.contains_key(&node.id)
-    })
+    plan.sources()
+        .flat_map(|id| graph.upstream(id).nodes)
+        .any(|node| source(&node.kind).is_some() && !clips.contains_key(&node.id))
 }
 
 /// The file a node reads, and whether it reads it as a video.
@@ -572,6 +601,7 @@ impl App {
                 views: &mut self.views,
                 videos: &mut self.videos,
                 playback: &self.playback,
+                stretches: &self.stretches,
                 seek: None,
                 to_global: TSTransform::IDENTITY,
                 node_rects: Vec::new(),
@@ -607,6 +637,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::viewer::default_kinds;
 
     /// One frame in which `key` is pressed, or nothing happens.
     fn frame(app: &mut App, ctx: &egui::Context, key: Option<(Key, Modifiers)>) {
@@ -753,6 +784,46 @@ mod tests {
         let ctx = pointing_at(&mut app, pos2(600.0, 5.0));
         window(&mut app, &ctx, vec![text("a")]);
         assert!(app.quick_add.is_none());
+    }
+
+    #[test]
+    fn nothing_is_exported_while_a_node_computes() {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        let tone = default_kinds()
+            .into_iter()
+            .find(|kind| matches!(kind, NodeKind::Oscillator { .. }))
+            .expect("an oscillator");
+        let pitch = NodeKind::Pitch {
+            semitones: 3.0,
+            cents: 0.0,
+            formants: true,
+        };
+        let ids =
+            [tone, pitch, NodeKind::Output].map(|kind| app.snarl.insert_node(pos2(0.0, 0.0), kind));
+        for pair in ids.windows(2) {
+            let from = egui_snarl::OutPinId {
+                node: pair[0],
+                output: 0,
+            };
+            let to = egui_snarl::InPinId {
+                node: pair[1],
+                input: 0,
+            };
+            app.snarl.connect(from, to);
+        }
+        let graph = to_graph(&app.snarl);
+        let refusal = |app: &mut App| {
+            let clips = app.clips(&graph, &ctx);
+            let plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE).expect("a valid graph");
+            app.not_ready(&graph, &plan, &clips)
+        };
+        assert_eq!(refusal(&mut app), Some(t!("export.computing").into_owned()));
+        let start = std::time::Instant::now();
+        while refusal(&mut app).is_some() {
+            assert!(start.elapsed().as_secs() < 60, "never computed");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[test]

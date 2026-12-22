@@ -1,12 +1,18 @@
 //! Audio decoding and encoding through FFmpeg.
 
 mod export;
+mod stretch;
 mod video;
 mod video_export;
 
-use std::{collections::HashMap, path::Path, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 pub use export::{Format, Report, Settings, export};
+pub use stretch::{prepare, render_ahead};
 pub use video::{Picture, Reader, VideoInfo};
 pub use video_export::{Quality, VideoFormat, VideoJob, VideoSettings, export_video};
 
@@ -108,10 +114,15 @@ fn load_heard(
     sample_rate: u32,
     compile: Compile,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
-    let heard: Vec<u32> = match compile(graph, &HashMap::new(), sample_rate) {
-        Ok(plan) => plan.sources().collect(),
+    // With what is upstream of the sources rendered ahead.
+    let heard: HashSet<u32> = match compile(graph, &HashMap::new(), sample_rate) {
+        Ok(plan) => plan
+            .sources()
+            .flat_map(|id| graph.upstream(id).nodes)
+            .map(|node| node.id)
+            .collect(),
         // An invalid graph has nothing to load; building the plan reports it.
-        Err(_) => Vec::new(),
+        Err(_) => HashSet::new(),
     };
     let mut clips = HashMap::new();
     let mut loaded: HashMap<(&str, bool), Arc<AudioBuffer>> = HashMap::new();
@@ -142,6 +153,16 @@ fn load_heard(
             }
         };
         clips.insert(node.id, audio);
+    }
+    for node in graph.rendered_ahead() {
+        if heard.contains(&node) {
+            let audio =
+                render_ahead(graph, node, &clips, sample_rate).map_err(|error| SourceError {
+                    path: format!("node {node}"),
+                    error,
+                })?;
+            clips.insert(node, Arc::new(audio));
+        }
     }
     Ok(clips)
 }
