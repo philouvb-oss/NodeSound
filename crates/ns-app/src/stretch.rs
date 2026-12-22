@@ -48,6 +48,13 @@ impl Stretches {
             .map_or_else(Default::default, |e| e.state)
     }
 
+    /// The duration of the result of a node, once computed.
+    pub fn seconds(&self, node: u32) -> Option<f64> {
+        let entry = self.entries.get(&node)?;
+        let result = entry.result.as_ref()?;
+        (entry.state == Rendering::Ready).then(|| result.seconds())
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }

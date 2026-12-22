@@ -117,6 +117,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
             cents: 0.0,
             formants: false,
         },
+        NodeKind::Speed { speed: 1.0 },
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -169,6 +170,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
+        NodeKind::Speed { .. } => t!("node.speed"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -370,6 +372,17 @@ fn milliseconds_slider(value: &mut f32, longest: f32) -> egui::Slider<'_> {
 /// A fraction shown as a percentage.
 fn percent_slider(value: &mut f32, highest: f32) -> egui::Slider<'_> {
     egui::Slider::new(value, 0.0..=highest)
+        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+        .custom_parser(|text| {
+            let number: f64 = text.trim().trim_end_matches('%').trim().parse().ok()?;
+            Some(number / 100.0)
+        })
+}
+
+/// A factor shown as a percentage, with as much room for slower as for faster.
+fn speed_slider(value: &mut f32, slowest: f32, fastest: f32) -> egui::Slider<'_> {
+    egui::Slider::new(value, slowest..=fastest)
+        .logarithmic(true)
         .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
         .custom_parser(|text| {
             let number: f64 = text.trim().trim_end_matches('%').trim().parse().ok()?;
@@ -783,6 +796,18 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
                     rendering_state(ui, self.stretches.state(id));
                 });
             }
+            NodeKind::Speed { speed } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.add(speed_slider(speed, 0.25, 4.0));
+                    let semitones = 12.0 * speed.log2();
+                    ui.weak(t!("speed.semitones", n = format!("{semitones:+.1}")));
+                    if let Some(seconds) = self.stretches.seconds(id) {
+                        ui.weak(t!("stretch.duration", n = duration(seconds)));
+                    }
+                    rendering_state(ui, self.stretches.state(id));
+                });
+            }
             NodeKind::Delay {
                 time,
                 feedback,
@@ -812,8 +837,16 @@ impl SnarlViewer<NodeKind> for Viewer<'_> {
             | NodeKind::Spectrum
             | NodeKind::Spectrogram) => {
                 let offset = self.playback.offset(id);
-                let time = self.playback.position() as i64 + offset;
-                if let Some(chosen) = self.views.show(ui, id, kind, time) {
+                // No position where the time is not that of what is heard.
+                let timed = self.playback.timed(id);
+                let time = if timed {
+                    self.playback.position() as i64 + offset
+                } else {
+                    -1
+                };
+                if let Some(chosen) = self.views.show(ui, id, kind, time)
+                    && timed
+                {
                     self.seek = Some(u64::try_from(chosen - offset).unwrap_or(0));
                 }
             }

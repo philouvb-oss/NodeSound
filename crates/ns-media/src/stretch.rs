@@ -3,10 +3,11 @@
 
 use std::{collections::HashMap, sync::Arc};
 
+use ffmpeg_next::{ChannelLayout, frame, software::resampling};
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 use rubberband::{Options, Stretcher};
 
-use crate::{MAX_SAMPLES, MediaError};
+use crate::{MAX_SAMPLES, MediaError, PLANAR_F32};
 
 /// An hour: longer sounds are not transformed.
 const MAX_SECONDS: u64 = 3600;
@@ -61,8 +62,66 @@ pub fn render_ahead(
             let scale = 2f64.powf(f64::from(semitones) / 12.0);
             stretch(input, 1.0, scale, formants)
         }
+        NodeKind::Speed { speed } => resample(input, f64::from(speed.clamp(0.25, 4.0))),
         _ => Ok(input),
     }
+}
+
+/// Plays `audio` `speed` times as fast, pitch included: its samples are read
+/// as if recorded at another rate, then converted back.
+fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, MediaError> {
+    let frames = audio.frames();
+    if frames == 0 || speed == 1.0 {
+        return Ok(audio);
+    }
+    let length = (frames as f64 / speed).round() as usize;
+    let channels = audio.channels.len();
+    if length.saturating_mul(channels) > MAX_SAMPLES {
+        return Err(MediaError::TooLong);
+    }
+    ffmpeg_next::init()?;
+    let rate = audio.sample_rate;
+    let read_at = (f64::from(rate) * speed).round() as u32;
+    let layout = ChannelLayout::default(channels as i32);
+    let mut resampler =
+        resampling::Context::get(PLANAR_F32, layout, read_at, PLANAR_F32, layout, rate)?;
+    let mut output: Vec<Vec<f32>> = vec![Vec::with_capacity(length); channels];
+    let mut append = |converted: &frame::Audio| {
+        for (index, samples) in output.iter_mut().enumerate() {
+            samples.extend_from_slice(&converted.plane::<f32>(index)[..converted.samples()]);
+        }
+    };
+    for from in (0..frames).step_by(BLOCK) {
+        let count = BLOCK.min(frames - from);
+        let mut block = frame::Audio::new(PLANAR_F32, count, layout);
+        block.set_rate(read_at);
+        for (index, channel) in audio.channels.iter().enumerate() {
+            block
+                .plane_mut::<f32>(index)
+                .copy_from_slice(&channel[from..from + count]);
+        }
+        let pending = resampler.delay().map_or(0, |delay| delay.output.max(0));
+        let capacity = (count as f64 / speed).ceil() as usize + pending as usize + 32;
+        let mut converted = frame::Audio::new(PLANAR_F32, capacity, layout);
+        resampler.run(&block, &mut converted)?;
+        append(&converted);
+    }
+    // What the resampler still holds.
+    loop {
+        let mut converted = frame::Audio::new(PLANAR_F32, BLOCK, layout);
+        resampler.flush(&mut converted)?;
+        if converted.samples() == 0 {
+            break;
+        }
+        append(&converted);
+    }
+    for samples in &mut output {
+        samples.resize(length, 0.0);
+    }
+    Ok(AudioBuffer {
+        sample_rate: rate,
+        channels: output,
+    })
 }
 
 /// Makes `audio` `time` times as long, with its frequencies multiplied by
@@ -214,6 +273,21 @@ mod tests {
             formants: true,
         };
         assert_eq!(result(&chain(&[kept])).frames(), 2 * RATE as usize);
+    }
+
+    #[test]
+    fn speed_changes_the_frequency_and_the_duration_together() {
+        for speed in [2.0, 0.5, 0.25, 4.0, 1.0] {
+            let audio = result(&chain(&[NodeKind::Speed { speed }]));
+            let expected = (2.0 * f64::from(RATE) / f64::from(speed)).round() as usize;
+            assert_eq!(audio.frames(), expected, "{speed}");
+            let found = hertz(&audio);
+            let wanted = 440.0 * f64::from(speed);
+            assert!(
+                (found - wanted).abs() < wanted / 100.0,
+                "{speed}: {found} Hz"
+            );
+        }
     }
 
     #[test]

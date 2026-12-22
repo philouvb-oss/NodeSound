@@ -202,7 +202,7 @@ impl Plan {
                 .filter(|f| kinds[&node].control(f.0).is_none())
                 .map(|f| lengths[&f.1]);
             let length = match kinds[&node] {
-                NodeKind::File { .. } | NodeKind::Pitch { .. } => {
+                NodeKind::File { .. } | NodeKind::Pitch { .. } | NodeKind::Speed { .. } => {
                     clips.get(&node).map_or(0, |c| c.frames() as u64)
                 }
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
@@ -276,11 +276,13 @@ impl Plan {
                 return Err(GraphError::TooComplex);
             }
             let operation = match *kinds[&node] {
-                NodeKind::File { .. } | NodeKind::Pitch { .. } => Operation::Source {
-                    clip: clips.get(&node).cloned(),
-                    from: 0,
-                    length: lengths[&node],
-                },
+                NodeKind::File { .. } | NodeKind::Pitch { .. } | NodeKind::Speed { .. } => {
+                    Operation::Source {
+                        clip: clips.get(&node).cloned(),
+                        from: 0,
+                        length: lengths[&node],
+                    }
+                }
                 NodeKind::Video { start, end, .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: part(node, start, end).0,
