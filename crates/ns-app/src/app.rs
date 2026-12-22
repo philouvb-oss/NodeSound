@@ -13,6 +13,7 @@ use rust_i18n::t;
 use crate::{
     convert::{from_graph, restore, to_graph},
     export::Export,
+    help::{self, Help},
     history::History,
     library::{Library, State},
     playback::{Clips, Playback},
@@ -36,6 +37,7 @@ const EXPORT_VIDEO: KeyboardShortcut =
 const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 const REDO: KeyboardShortcut =
     KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+const HELP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
 const REDO_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
 
 /// What the user asked to do with the current project.
@@ -70,6 +72,7 @@ pub struct App {
     quitting: bool,
     nodes_added: usize,
     quick_add: Option<QuickAdd>,
+    help: Help,
 }
 
 impl App {
@@ -192,6 +195,9 @@ impl App {
         if self.modal_open() {
             return;
         }
+        if ctx.input_mut(|input| input.consume_shortcut(&HELP)) {
+            self.help.open(help::GENERAL);
+        }
         if ctx.input_mut(|input| input.consume_shortcut(&NEW)) {
             self.request(Action::New, ctx);
         }
@@ -284,6 +290,13 @@ impl App {
                         rust_i18n::set_locale(locale);
                         ui.close();
                     }
+                }
+            });
+            ui.menu_button(t!("menu.help"), |ui| {
+                let text = ui.ctx().format_shortcut(&HELP);
+                let button = egui::Button::new(t!("help.general")).shortcut_text(text);
+                if ui.add(button).clicked() {
+                    self.help.open(help::GENERAL);
                 }
             });
         });
@@ -562,6 +575,7 @@ impl App {
                 seek: None,
                 to_global: TSTransform::IDENTITY,
                 node_rects: Vec::new(),
+                help: None,
             };
             let area = ui.available_rect_before_wrap();
             SnarlWidget::new()
@@ -571,11 +585,15 @@ impl App {
                 to_global: viewer.to_global,
                 rects: viewer.node_rects,
             };
+            if let Some(page) = viewer.help {
+                self.help.open(page);
+            }
             if let Some(position) = viewer.seek {
                 self.playback.seek(position);
             }
             self.open_quick_add(&ctx, area, &nodes);
         });
+        self.help.show(&ctx);
         self.show_quick_add(&ctx);
         self.record(&ctx);
         self.release_unused_files();
@@ -733,6 +751,19 @@ mod tests {
         assert!(app.quick_add.is_none());
         // Over the menu bar.
         let ctx = pointing_at(&mut app, pos2(600.0, 5.0));
+        window(&mut app, &ctx, vec![text("a")]);
+        assert!(app.quick_add.is_none());
+    }
+
+    #[test]
+    fn f1_opens_the_general_help() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        assert_eq!(app.help.shown(), None);
+        window(&mut app, &ctx, vec![press(Key::F1)]);
+        assert_eq!(app.help.shown(), Some(help::GENERAL));
+        window(&mut app, &ctx, vec![]);
+        // The window covers the editor: nothing is added under it.
         window(&mut app, &ctx, vec![text("a")]);
         assert!(app.quick_add.is_none());
     }
