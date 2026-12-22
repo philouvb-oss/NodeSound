@@ -835,6 +835,11 @@ stretch.duration:
   fr: "Durée : %{n}"
   nl: "Duur: %{n}"
 
+node.reverse:
+  en: "Reverse"
+  fr: "Lecture à l'envers"
+  nl: "Achterstevoren"
+
 node.tempo:
   en: "Tempo"
   fr: "Tempo"

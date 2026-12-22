@@ -126,6 +126,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
         },
         NodeKind::Speed { speed: 1.0 },
         NodeKind::Tempo { tempo: 1.0 },
+        NodeKind::Reverse,
         NodeKind::Meter,
         NodeKind::Waveform,
         NodeKind::Spectrum,
@@ -181,6 +182,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Pitch { .. } => t!("node.pitch"),
         NodeKind::Speed { .. } => t!("node.speed"),
         NodeKind::Tempo { .. } => t!("node.tempo"),
+        NodeKind::Reverse => t!("node.reverse"),
         NodeKind::Meter => t!("node.meter"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
@@ -854,6 +856,11 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                         rendered_length(ui, self.stretches, id);
                     }
                 });
+            }
+            NodeKind::Reverse => {
+                if !disabled {
+                    rendering_state(ui, self.stretches.state(id));
+                }
             }
             NodeKind::Tempo { tempo } => {
                 ui.vertical(|ui| {

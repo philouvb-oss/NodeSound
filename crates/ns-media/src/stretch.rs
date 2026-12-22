@@ -42,7 +42,7 @@ pub fn render_ahead(
         .find(|node| node.id == id)
         .map(|node| &node.kind)
         .ok_or(ns_core::GraphError::UnknownNode(id))?;
-    let input = match graph.connections.iter().find(|wire| wire.to.node == id) {
+    let mut input = match graph.connections.iter().find(|wire| wire.to.node == id) {
         Some(wire) => Plan::probe(graph, clips, sample_rate, wire.from.node)?
             .render_all(sample_rate, MAX_SECONDS * u64::from(sample_rate))
             .ok_or(MediaError::TooLong)?,
@@ -66,6 +66,12 @@ pub fn render_ahead(
         NodeKind::Tempo { tempo } => {
             let time = 1.0 / f64::from(tempo.clamp(0.5, 2.0));
             stretch(input, time, 1.0, false)
+        }
+        NodeKind::Reverse => {
+            for channel in &mut input.channels {
+                channel.reverse();
+            }
+            Ok(input)
         }
         _ => Ok(input),
     }
@@ -306,6 +312,59 @@ mod tests {
         }
     }
 
+    /// What reaches the last node of a graph.
+    fn heard(graph: &Graph) -> AudioBuffer {
+        let mut clips = HashMap::new();
+        prepare(graph, &mut clips, RATE).expect("computed");
+        let last = graph.nodes.last().expect("a node").id;
+        Plan::probe(graph, &clips, RATE, last)
+            .expect("a valid graph")
+            .render_all(RATE, u64::MAX)
+            .expect("a sound")
+    }
+
+    #[test]
+    fn reverse_plays_from_the_end_to_the_start() {
+        // Cut and moved to one side, to tell the ends and the sides apart.
+        let uneven = [
+            NodeKind::Trim {
+                head: 0.1,
+                tail: 0.25,
+            },
+            NodeKind::Fade {
+                fade_in: 1.0,
+                fade_out: 0.0,
+            },
+            NodeKind::Pan {
+                pan: 0.5,
+                depth: 1.0,
+            },
+        ];
+        let forward = heard(&chain(&uneven));
+        assert_ne!(forward.channels[0], forward.channels[1]);
+        let mut expected = forward.channels.clone();
+        expected.iter_mut().for_each(|channel| channel.reverse());
+        assert_ne!(expected, forward.channels);
+        let once = [&uneven[..], &[NodeKind::Reverse]].concat();
+        assert_eq!(heard(&chain(&once)).channels, expected);
+        let twice = [&once[..], &[NodeKind::Reverse]].concat();
+        assert_eq!(heard(&chain(&twice)).channels, forward.channels);
+    }
+
+    #[test]
+    fn a_reversed_sound_can_be_followed_by_another() {
+        let mut graph = chain(&[NodeKind::Reverse, NodeKind::Concat { inputs: 2 }]);
+        // The tone itself after its reverse.
+        graph.connections.push(Connection {
+            from: Port { node: 0, port: 0 },
+            to: Port { node: 2, port: 1 },
+        });
+        let sound = &heard(&graph).channels[0];
+        let (first, second) = sound.split_at(2 * RATE as usize);
+        assert_eq!(first.len(), second.len());
+        assert!(first.iter().rev().eq(second));
+    }
+
     #[test]
     fn nodes_rendered_ahead_follow_each_other() {
         let graph = chain(&[pitch(7.0), pitch(5.0)]);
@@ -316,8 +375,10 @@ mod tests {
 
     #[test]
     fn an_unwired_node_gives_nothing() {
-        let mut graph = chain(&[pitch(3.0)]);
-        graph.connections.clear();
-        assert_eq!(result(&graph).frames(), 0);
+        for kind in [pitch(3.0), NodeKind::Reverse] {
+            let mut graph = chain(&[kind]);
+            graph.connections.clear();
+            assert_eq!(result(&graph).frames(), 0);
+        }
     }
 }
