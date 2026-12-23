@@ -29,6 +29,7 @@ Un LFO ou une Enveloppe fait varier un réglage au cours du temps : le volume d'
 ## Se déplacer
 - Faites glisser le fond pour déplacer la vue ; Ctrl et la molette pour zoomer.
 - Faites glisser un nœud pour le déplacer. Un clic droit dessus donne son aide, le désactive ou le supprime.
+- Tapez r (minuscule) sur l'éditeur, ou choisissez Ranger les nœuds dans le menu Édition ou le clic droit, pour aligner tous les nœuds dans le sens du signal et les voir tous. Une longue chaîne se met sur plusieurs lignes. Ctrl+Z les remet en place.
 - Le bouton ? d'un nœud ouvre son aide.
 
 ## Écouter
@@ -49,5 +50,6 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 ## Raccourcis
 - a : ajouter un nœud sous la souris
 - m : désactiver ou réactiver le nœud sous la souris
+- r : ranger les nœuds
 - Espace : lecture ou pause
 - F1 : cette aide

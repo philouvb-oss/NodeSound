@@ -545,6 +545,10 @@ pub struct Viewer<'a> {
     pub node_rects: Vec<(NodeId, Rect)>,
     /// Help page asked for by a node.
     pub help: Option<&'static str>,
+    /// The user asked to tidy up the nodes.
+    pub tidy: bool,
+    /// Where the view goes, if it has to move.
+    pub look_at: Option<TSTransform>,
 }
 
 impl SnarlViewer<EditorNode> for Viewer<'_> {
@@ -553,6 +557,9 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
     }
 
     fn current_transform(&mut self, to_global: &mut TSTransform, _: &mut Snarl<EditorNode>) {
+        if let Some(view) = self.look_at.take() {
+            *to_global = view;
+        }
         self.to_global = *to_global;
     }
 
@@ -944,6 +951,15 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         ui.separator();
         if let Some(kind) = add_node_menu(ui) {
             snarl.insert_node(pos, kind.into());
+        }
+        ui.separator();
+        let tidy = egui::Button::new(t!("menu.tidy")).shortcut_text("r");
+        if ui
+            .add_enabled(snarl.nodes().next().is_some(), tidy)
+            .clicked()
+        {
+            self.tidy = true;
+            ui.close();
         }
     }
 

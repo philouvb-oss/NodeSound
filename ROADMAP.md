@@ -25,3 +25,4 @@
 - [x] 22. Phase inversion node
 - [x] 23. Reverse node (v0.5.2)
 - [x] 24. Interface themes (v0.6.0)
+- [x] 25. Tidy up the nodes

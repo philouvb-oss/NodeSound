@@ -700,6 +700,11 @@ menu.redo:
   fr: "Rétablir"
   nl: "Opnieuw"
 
+menu.tidy:
+  en: "Tidy up nodes"
+  fr: "Ranger les nœuds"
+  nl: "Knooppunten ordenen"
+
 node.video:
   en: "Video"
   fr: "Vidéo"
