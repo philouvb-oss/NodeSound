@@ -1,6 +1,9 @@
 //! The main window: menus, project file and node editor.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use eframe::egui::{
     self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, ViewportCommand, emath::TSTransform, pos2,
@@ -20,6 +23,7 @@ use crate::{
     quick_add::{Outcome, QuickAdd},
     stretch::{Rendering, Stretches},
     theme::Theme,
+    tidy::{self, tidy},
     videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
@@ -30,6 +34,8 @@ const THEME_KEY: &str = "theme";
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
+/// The least zoom of the editor.
+const MIN_ZOOM: f32 = 0.2;
 
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const OPEN: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::O);
@@ -92,6 +98,13 @@ pub struct App {
     help: Help,
     stretches: Stretches,
     theme: Theme,
+    /// The nodes are to be tidied up once drawn.
+    tidy: bool,
+    /// Where the view of the editor goes in the next frame.
+    look_at: Option<TSTransform>,
+    /// What was drawn last.
+    #[cfg(test)]
+    view: Option<Nodes>,
 }
 
 impl App {
@@ -305,6 +318,12 @@ impl App {
                 if item(ui, "menu.redo", self.history.can_redo(), &REDO) {
                     self.redo();
                 }
+                ui.separator();
+                let button = egui::Button::new(t!("menu.tidy")).shortcut_text("r");
+                let enabled = self.snarl.nodes().next().is_some();
+                if ui.add_enabled(enabled, button).clicked() {
+                    self.tidy = true;
+                }
             });
             ui.menu_button(t!("menu.add"), |ui| {
                 if let Some(kind) = add_node_menu(ui) {
@@ -428,6 +447,47 @@ impl App {
             // This frame shows it as it was.
             ctx.request_repaint();
         }
+    }
+
+    /// Tidies up the nodes, if asked by a menu or by typing "r", and shows
+    /// them all.
+    fn tidy_nodes(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        let typed = self.typing_over(ctx, area).is_some() && take_typed(ctx, "r");
+        if !(std::mem::take(&mut self.tidy) || typed) || viewer_nodes.rects.is_empty() {
+            return;
+        }
+        let rects: HashMap<u32, Rect> = viewer_nodes
+            .rects
+            .iter()
+            .filter_map(|(id, rect)| Some((u32::try_from(id.0).ok()?, *rect)))
+            .collect();
+        let sizes = rects.iter().map(|(&id, rect)| (id, rect.size())).collect();
+        let mut graph = to_graph(&self.snarl);
+        for node in &mut graph.nodes {
+            if let Some(rect) = rects.get(&node.id) {
+                node.pos = rect.min.into();
+            }
+        }
+        let places = tidy(&graph, &sizes, area.size());
+        // The position of a node is inside its frame.
+        for (&id, &corner) in &places {
+            if let Some(node) = self.snarl.get_node_info_mut(NodeId(id as usize)) {
+                let inside = rects
+                    .get(&id)
+                    .map_or(egui::Vec2::ZERO, |rect| node.pos - rect.min);
+                node.pos = (corner + inside).round();
+            }
+        }
+        let bounds = tidy::bounds(rects.iter().filter_map(|(id, rect)| {
+            let corner = *places.get(id)?;
+            Some(Rect::from_min_size(corner, rect.size()))
+        }));
+        let zoom = tidy::zoom(bounds.size(), area.size()).max(MIN_ZOOM);
+        self.look_at = Some(TSTransform::new(
+            area.center().to_vec2() - bounds.center().to_vec2() * zoom,
+            zoom,
+        ));
+        ctx.request_repaint();
     }
 
     /// Where the pointer is over the editor, which covers `area`, if a letter
@@ -699,6 +759,8 @@ impl App {
                 to_global: TSTransform::IDENTITY,
                 node_rects: Vec::new(),
                 help: None,
+                tidy: false,
+                look_at: self.look_at.take(),
             };
             let area = ui.available_rect_before_wrap();
             SnarlWidget::new()
@@ -708,6 +770,7 @@ impl App {
                 to_global: viewer.to_global,
                 rects: viewer.node_rects,
             };
+            self.tidy |= viewer.tidy;
             if let Some(page) = viewer.help {
                 self.help.open(page);
             }
@@ -716,6 +779,11 @@ impl App {
             }
             self.open_quick_add(&ctx, area, &nodes);
             self.toggle_node(&ctx, area, &nodes);
+            self.tidy_nodes(&ctx, area, &nodes);
+            #[cfg(test)]
+            {
+                self.view = Some(nodes);
+            }
         });
         self.help.show(&ctx);
         self.show_quick_add(&ctx);
@@ -986,6 +1054,64 @@ mod tests {
             assert!(start.elapsed().as_secs() < 60, "never computed");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn typing_r_tidies_up_and_shows_every_node() {
+        let mut app = App::default();
+        for kind in default_kinds() {
+            app.snarl.insert_node(pos2(50.0, 50.0), kind.into());
+        }
+        let ids: Vec<_> = app.snarl.node_ids().map(|(id, _)| id).collect();
+        let output = |node| egui_snarl::OutPinId { node, output: 0 };
+        let input = |node| egui_snarl::InPinId { node, input: 0 };
+        let find = |app: &App, wanted: &NodeKind| {
+            let mut nodes = app.snarl.node_ids();
+            nodes
+                .find(|(_, node)| node.kind == *wanted)
+                .expect("a node")
+                .0
+        };
+        let (reverse, last) = (
+            find(&app, &NodeKind::Reverse),
+            find(&app, &NodeKind::Output),
+        );
+        app.snarl.connect(output(ids[0]), input(reverse));
+        app.snarl.connect(output(reverse), input(last));
+        let ctx = pointing_at(&mut app, pos2(1000.0, 650.0));
+        let before = to_graph(&app.snarl);
+        window(&mut app, &ctx, vec![text("R")]);
+        assert!(to_graph(&app.snarl) == before);
+
+        window(&mut app, &ctx, vec![text("r")]);
+        // The view follows in the next frame.
+        assert!(app.look_at.is_some());
+        window(&mut app, &ctx, vec![]);
+        let after = to_graph(&app.snarl);
+        assert!(after != before);
+        // Everything is in the window: every node answers to the pointer.
+        let shown = app.view.take().expect("a view");
+        let editor = Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0));
+        assert_eq!(shown.rects.len(), ids.len());
+        for (index, (id, rect)) in shown.rects.iter().enumerate() {
+            assert!(editor.contains_rect(shown.to_global * *rect), "{id:?}");
+            for (other, below) in &shown.rects[..index] {
+                assert!(!rect.intersects(*below), "{id:?} on {other:?}");
+            }
+        }
+        window(&mut app, &ctx, vec![text("r")]);
+        window(&mut app, &ctx, vec![]);
+        assert!(to_graph(&app.snarl) == after, "tidied twice");
+
+        app.undo();
+        assert!(to_graph(&app.snarl) == before);
+        app.redo();
+        assert!(to_graph(&app.snarl) == after);
+        // Not while searching a node.
+        app.undo();
+        app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
+        window(&mut app, &ctx, vec![text("r")]);
+        assert!(to_graph(&app.snarl) == before);
     }
 
     #[test]

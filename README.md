@@ -41,6 +41,9 @@ What reaches an output node is heard: the space bar plays and pauses.
 Type `m` over a node, tick its *Disabled* box or use its right-click menu to
 leave it out: sound goes through it unchanged. Do the same to enable it again.
 
+Type `r` over the editor, or use *Edit > Tidy up nodes*, to line up all the nodes
+along the signal and show them all.
+
 F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
 right-click menu, opens the page about that node.
 
