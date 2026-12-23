@@ -43,6 +43,9 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
 
+## Apparence
+Le menu Thème change les couleurs de l'interface. Système suit le réglage clair ou sombre de votre bureau. Le choix est retenu.
+
 ## Raccourcis
 - a : ajouter un nœud sous la souris
 - m : désactiver ou réactiver le nœud sous la souris

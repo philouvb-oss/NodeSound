@@ -43,6 +43,9 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
 
+## Appearance
+The Theme menu changes the colours of the interface. System follows the light or dark setting of your desktop. The choice is remembered.
+
 ## Shortcuts
 - a: add a node under the pointer
 - m: disable or enable the node under the pointer
