@@ -253,7 +253,11 @@ impl Videos {
         painter.rect_filled(track, 2.0, ui.visuals().extreme_bg_color);
         let selected = Rect::from_x_y_ranges(x(from)..=x(stop), track.y_range());
         painter.rect_filled(selected, 2.0, ui.visuals().selection.bg_fill);
-        painter.vline(x(shown), bar.y_range(), Stroke::new(1.0, Color32::WHITE));
+        painter.vline(
+            x(shown),
+            bar.y_range(),
+            Stroke::new(1.0, ui.visuals().strong_text_color()),
+        );
         for time in [from, stop] {
             let handle =
                 Rect::from_center_size(pos2(x(time), bar.center().y), vec2(5.0, bar.height()));

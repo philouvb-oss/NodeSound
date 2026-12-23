@@ -19,12 +19,14 @@ use crate::{
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
     stretch::{Rendering, Stretches},
+    theme::Theme,
     videos::Videos,
     viewer::{Viewer, add_node_menu},
     views::Views,
 };
 
 const LANGUAGE_KEY: &str = "language";
+const THEME_KEY: &str = "theme";
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
@@ -89,6 +91,7 @@ pub struct App {
     quick_add_typed: Option<(Pos2, Pos2)>,
     help: Help,
     stretches: Stretches,
+    theme: Theme,
 }
 
 impl App {
@@ -99,7 +102,15 @@ impl App {
             .or_else(system_locale)
             .unwrap_or_default();
         rust_i18n::set_locale(interface_language(&language));
-        let mut app = Self::default();
+        let theme = cc
+            .storage
+            .and_then(|storage| storage.get_string(THEME_KEY))
+            .map_or_else(Theme::default, |code| Theme::from_code(&code));
+        theme.apply(&cc.egui_ctx);
+        let mut app = Self {
+            theme,
+            ..Self::default()
+        };
         if let Some(path) = project {
             app.open(path);
         }
@@ -308,6 +319,15 @@ impl App {
                 for (locale, label) in LANGUAGES {
                     if ui.radio(&*rust_i18n::locale() == locale, label).clicked() {
                         rust_i18n::set_locale(locale);
+                        ui.close();
+                    }
+                }
+            });
+            ui.menu_button(t!("menu.theme"), |ui| {
+                for theme in Theme::ALL {
+                    if ui.radio(self.theme == theme, theme.label()).clicked() {
+                        self.theme = theme;
+                        theme.apply(&ctx);
                         ui.close();
                     }
                 }
@@ -636,6 +656,7 @@ impl eframe::App for App {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
+        storage.set_string(THEME_KEY, self.theme.code().to_owned());
     }
 }
 
@@ -673,6 +694,7 @@ impl App {
                 videos: &mut self.videos,
                 playback: &self.playback,
                 stretches: &self.stretches,
+                colors: self.theme.colors(&ctx),
                 seek: None,
                 to_global: TSTransform::IDENTITY,
                 node_rects: Vec::new(),
@@ -963,6 +985,22 @@ mod tests {
         while refusal(&mut app).is_some() {
             assert!(start.elapsed().as_secs() < 60, "never computed");
             std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn every_theme_draws_every_node() {
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        for (index, kind) in default_kinds().into_iter().enumerate() {
+            let position = pos2(200.0 * (index % 6) as f32, 150.0 * (index / 6) as f32);
+            app.snarl.insert_node(position, kind.into());
+        }
+        for theme in Theme::ALL {
+            app.theme = theme;
+            theme.apply(&ctx);
+            window(&mut app, &ctx, vec![]);
+            window(&mut app, &ctx, vec![]);
         }
     }
 

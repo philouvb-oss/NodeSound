@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Color32, Pos2, Rect, Ui, emath::TSTransform};
+use eframe::egui::{self, Pos2, Rect, Ui, emath::TSTransform};
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, Snarl,
     ui::{PinInfo, SnarlPin, SnarlViewer},
@@ -23,13 +23,10 @@ use crate::{
     library::{Library, State},
     playback::Playback,
     stretch::{Rendering, Stretches},
+    theme::Colors,
     videos::{Clock, Videos},
     views::{Views, is_view, show_disabled},
 };
-
-const AUDIO_PIN: Color32 = Color32::from_rgb(80, 200, 140);
-const CONTROL_PIN: Color32 = Color32::from_rgb(230, 160, 60);
-const VIDEO_PIN: Color32 = Color32::from_rgb(170, 120, 230);
 
 const DISABLED_OPACITY: f32 = 0.4;
 
@@ -468,11 +465,11 @@ fn balance(pan: f64) -> String {
 }
 
 /// Sound pins are green circles, control pins orange squares.
-fn pin(kind: PortKind) -> impl SnarlPin + 'static {
+fn pin(kind: PortKind, colors: Colors) -> impl SnarlPin + 'static {
     match kind {
-        PortKind::Audio => PinInfo::circle().with_fill(AUDIO_PIN),
-        PortKind::Control => PinInfo::square().with_fill(CONTROL_PIN),
-        PortKind::Video => PinInfo::triangle().with_fill(VIDEO_PIN),
+        PortKind::Audio => PinInfo::circle().with_fill(colors.audio_pin),
+        PortKind::Control => PinInfo::square().with_fill(colors.control_pin),
+        PortKind::Video => PinInfo::triangle().with_fill(colors.video_pin),
     }
 }
 
@@ -539,6 +536,7 @@ pub struct Viewer<'a> {
     pub videos: &'a mut Videos,
     pub playback: &'a Playback,
     pub stretches: &'a Stretches,
+    pub colors: Colors,
     /// Position chosen by clicking in a view.
     pub seek: Option<u64>,
     /// From the graph to the screen.
@@ -614,7 +612,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             }
             PortKind::Audio => ui.label(t!("pin.input")),
         };
-        pin(kind)
+        pin(kind, self.colors)
     }
 
     fn outputs(&mut self, node: &EditorNode) -> usize {
@@ -638,7 +636,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             (NodeKind::Video { .. }, _) => t!("pin.audio"),
             _ => t!("pin.output"),
         });
-        pin(kind)
+        pin(kind, self.colors)
     }
 
     fn has_body(&mut self, node: &EditorNode) -> bool {
@@ -896,7 +894,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "effect.mix", percent_slider(mix, 1.0));
             }),
             // Nothing is computed for it.
-            kind if disabled && is_view(kind) => show_disabled(ui, kind),
+            kind if disabled && is_view(kind) => show_disabled(ui, kind, self.colors),
             kind @ (NodeKind::Meter
             | NodeKind::Waveform
             | NodeKind::Spectrum
@@ -909,7 +907,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 } else {
                     -1
                 };
-                if let Some(chosen) = self.views.show(ui, id, kind, time)
+                if let Some(chosen) = self.views.show(ui, id, kind, time, self.colors)
                     && timed
                 {
                     self.seek = Some(u64::try_from(chosen - offset).unwrap_or(0));
