@@ -29,6 +29,7 @@ An LFO or an Envelope changes a setting over time: the volume of a Gain or an Os
 ## Moving around
 - Drag the background to move the view; Ctrl and the mouse wheel to zoom.
 - Drag a node to move it. Right-click it for its help, to disable it or to remove it.
+- Type r (lowercase) over the editor, or choose Tidy up nodes in the Edit or right-click menu, to line up all nodes along the signal and see them all. Long chains go on several lines. Ctrl+Z puts them back.
 - The ? button of a node opens its help.
 
 ## Listening
@@ -49,5 +50,6 @@ The Theme menu changes the colours of the interface. System follows the light or
 ## Shortcuts
 - a: add a node under the pointer
 - m: disable or enable the node under the pointer
+- r: tidy up the nodes
 - Space: play or pause
 - F1: this help

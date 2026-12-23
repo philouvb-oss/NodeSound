@@ -10,6 +10,7 @@ mod playback;
 mod quick_add;
 mod stretch;
 mod theme;
+mod tidy;
 mod videos;
 mod viewer;
 mod views;

@@ -29,6 +29,7 @@ Een LFO of een Omhullende verandert een instelling in de tijd: het volume van ee
 ## Rondbewegen
 - Sleep de achtergrond om het beeld te verschuiven; Ctrl en het muiswiel om te zoomen.
 - Sleep een knooppunt om het te verplaatsen. Klik er met de rechtermuisknop op voor hulp, om het uit te schakelen of om het te verwijderen.
+- Typ r (kleine letter) boven de editor, of kies Knooppunten ordenen in het menu Bewerken of met de rechtermuisknop, om alle knooppunten langs het signaal te zetten en ze allemaal te zien. Een lange keten komt op meerdere regels. Ctrl+Z zet ze terug.
 - De knop ? van een knooppunt opent zijn hulp.
 
 ## Luisteren
@@ -49,5 +50,6 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 ## Sneltoetsen
 - a: een knooppunt toevoegen onder de muis
 - m: het knooppunt onder de muis uit- of inschakelen
+- r: de knooppunten ordenen
 - Spatie: afspelen of pauzeren
 - F1: deze hulp
