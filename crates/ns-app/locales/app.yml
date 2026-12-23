@@ -65,6 +65,36 @@ menu.language:
   fr: "Langue"
   nl: "Taal"
 
+menu.theme:
+  en: "Theme"
+  fr: "Thème"
+  nl: "Thema"
+
+theme.system:
+  en: "System"
+  fr: "Système"
+  nl: "Systeem"
+
+theme.light:
+  en: "Light"
+  fr: "Clair"
+  nl: "Licht"
+
+theme.dark:
+  en: "Dark"
+  fr: "Sombre"
+  nl: "Donker"
+
+theme.solarized_light:
+  en: "Solarized light"
+  fr: "Solarized clair"
+  nl: "Solarized licht"
+
+theme.high_contrast:
+  en: "High contrast"
+  fr: "Contraste élevé"
+  nl: "Hoog contrast"
+
 node.file:
   en: "Audio file"
   fr: "Fichier audio"

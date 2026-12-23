@@ -43,6 +43,9 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
 
+## Uiterlijk
+Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of donkere instelling van uw bureaublad. De keuze wordt onthouden.
+
 ## Sneltoetsen
 - a: een knooppunt toevoegen onder de muis
 - m: het knooppunt onder de muis uit- of inschakelen

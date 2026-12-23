@@ -14,7 +14,10 @@ use eframe::egui::{
 use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, analysis};
 use rust_i18n::t;
 
-use crate::playback::{Clips, Sound};
+use crate::{
+    playback::{Clips, Sound},
+    theme::Colors,
+};
 
 /// An hour: longer sounds are not shown.
 const MAX_FRAMES: u64 = 3600 * DEFAULT_SAMPLE_RATE as u64;
@@ -23,12 +26,6 @@ const WAVEFORM_COLUMNS: usize = 640;
 const SPECTROGRAM_SIZE: [usize; 2] = [640, 128];
 /// Samples measured by the meters: 50 ms.
 const METER_WINDOW: usize = DEFAULT_SAMPLE_RATE as usize / 20;
-
-const BACKGROUND: Color32 = Color32::from_rgb(16, 18, 22);
-const SIGNAL: Color32 = Color32::from_rgb(80, 200, 140);
-const TOO_LOUD: Color32 = Color32::from_rgb(235, 80, 70);
-const GRID: Color32 = Color32::from_gray(60);
-const PLAYHEAD: Color32 = Color32::from_gray(230);
 
 /// What a background thread computes for one node.
 enum Data {
@@ -168,10 +165,18 @@ impl Views {
 
     /// Draws the view of node `id`, `time` being the playback position in the
     /// time of that node. Returns the time clicked on, to move there.
-    pub fn show(&mut self, ui: &mut Ui, id: u32, kind: &NodeKind, time: i64) -> Option<i64> {
-        let (response, painter) = background(ui, kind);
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        id: u32,
+        kind: &NodeKind,
+        time: i64,
+        colors: Colors,
+    ) -> Option<i64> {
+        let colors = view_colors(kind, colors);
+        let (response, painter) = background(ui, kind, colors);
         let rect = response.rect;
-        let message = |text| message(&painter, rect, text);
+        let message = |text| message(&painter, rect, text, colors);
         let entry = self.entries.get(&id);
         let Some(shown) = entry.and_then(|e| e.shown.as_ref()) else {
             message(t!("view.computing"));
@@ -186,7 +191,7 @@ impl Views {
                 if *frames == 0 {
                     message(t!("view.no_sound"));
                 } else {
-                    waveform(&painter, rect, peaks);
+                    waveform(&painter, rect, peaks, colors);
                     timeline = Some(*frames);
                 }
             }
@@ -208,12 +213,13 @@ impl Views {
                         rect,
                         &analysis::levels(audio, end, METER_WINDOW),
                         *peak,
+                        colors,
                     );
                 } else {
                     let levels = now
                         .filter(|&t| t < audio.frames())
                         .map(|t| self.analyzer.spectrum(audio, t));
-                    spectrum(&painter, rect, levels.as_deref().unwrap_or(&[]));
+                    spectrum(&painter, rect, levels.as_deref().unwrap_or(&[]), colors);
                 }
             }
             // Turned into a texture when received.
@@ -224,7 +230,7 @@ impl Views {
             let x = rect.left() + rect.width() * now as f32 / frames as f32;
             painter.line_segment(
                 [pos2(x, rect.top()), pos2(x, rect.bottom())],
-                Stroke::new(1.0, PLAYHEAD),
+                Stroke::new(1.0, colors.playhead),
             );
         }
         let pointer = response.interact_pointer_pos()?;
@@ -236,29 +242,38 @@ impl Views {
 }
 
 /// The empty view of a disabled node.
-pub fn show_disabled(ui: &mut Ui, kind: &NodeKind) {
-    let (response, painter) = background(ui, kind);
-    message(&painter, response.rect, t!("node.disabled"));
+pub fn show_disabled(ui: &mut Ui, kind: &NodeKind, colors: Colors) {
+    let colors = view_colors(kind, colors);
+    let (response, painter) = background(ui, kind, colors);
+    message(&painter, response.rect, t!("node.disabled"), colors);
 }
 
-fn background(ui: &mut Ui, kind: &NodeKind) -> (egui::Response, egui::Painter) {
+/// The spectrogram stays dark in every theme: its scale starts near black.
+fn view_colors(kind: &NodeKind, colors: Colors) -> Colors {
+    match kind {
+        NodeKind::Spectrogram => Colors::DARK,
+        _ => colors,
+    }
+}
+
+fn background(ui: &mut Ui, kind: &NodeKind, colors: Colors) -> (egui::Response, egui::Painter) {
     let height = match kind {
         NodeKind::Meter => 52.0,
         NodeKind::Waveform => 100.0,
         _ => 140.0,
     };
     let (response, painter) = ui.allocate_painter(vec2(WIDTH, height), Sense::click_and_drag());
-    painter.rect_filled(response.rect, 3.0, BACKGROUND);
+    painter.rect_filled(response.rect, 3.0, colors.background);
     (response, painter)
 }
 
-fn message(painter: &egui::Painter, rect: Rect, text: std::borrow::Cow<'_, str>) {
+fn message(painter: &egui::Painter, rect: Rect, text: std::borrow::Cow<'_, str>, colors: Colors) {
     painter.text(
         rect.center(),
         Align2::CENTER_CENTER,
         text,
         FontId::proportional(11.0),
-        Color32::GRAY,
+        colors.text,
     );
 }
 
@@ -302,22 +317,22 @@ fn heat(decibels: f32) -> Color32 {
 }
 
 /// One lane per channel, with what exceeds full scale in red.
-fn waveform(painter: &egui::Painter, rect: Rect, channels: &[Vec<(f32, f32)>]) {
+fn waveform(painter: &egui::Painter, rect: Rect, channels: &[Vec<(f32, f32)>], colors: Colors) {
     let lane = rect.height() / channels.len().max(1) as f32;
     for (index, peaks) in channels.iter().enumerate() {
         let middle = rect.top() + lane * (index as f32 + 0.5);
         painter.line_segment(
             [pos2(rect.left(), middle), pos2(rect.right(), middle)],
-            Stroke::new(1.0, GRID),
+            Stroke::new(1.0, colors.grid),
         );
         let step = rect.width() / peaks.len().max(1) as f32;
         for (column, &(low, high)) in peaks.iter().enumerate() {
             let x = rect.left() + step * (column as f32 + 0.5);
             let y = |sample: f32| middle - sample.clamp(-1.0, 1.0) * lane * 0.48;
             let color = if low < -1.0 || high > 1.0 {
-                TOO_LOUD
+                colors.too_loud
             } else {
-                SIGNAL
+                colors.signal
             };
             painter.line_segment(
                 [pos2(x, y(high)), pos2(x, y(low) + 0.5)],
@@ -328,7 +343,13 @@ fn waveform(painter: &egui::Painter, rect: Rect, channels: &[Vec<(f32, f32)>]) {
 }
 
 /// A bar per channel: RMS filled, peak as a line, from -60 to 0 dB.
-fn meters(painter: &egui::Painter, rect: Rect, levels: &[(f32, f32)], overall: f32) {
+fn meters(
+    painter: &egui::Painter,
+    rect: Rect,
+    levels: &[(f32, f32)],
+    overall: f32,
+    colors: Colors,
+) {
     let text = |at: Pos2, anchor, text: String, color| {
         painter.text(at, anchor, text, FontId::monospace(10.0), color);
     };
@@ -338,7 +359,11 @@ fn meters(painter: &egui::Painter, rect: Rect, levels: &[(f32, f32)], overall: f
     };
     for (index, &(peak, rms)) in levels.iter().enumerate() {
         let top = rect.top() + 6.0 + 14.0 * index as f32;
-        let color = if peak > 1.0 { TOO_LOUD } else { SIGNAL };
+        let color = if peak > 1.0 {
+            colors.too_loud
+        } else {
+            colors.signal
+        };
         let bar = Rect::from_min_max(pos2(rect.left() + 4.0, top), pos2(x(rms), top + 10.0));
         painter.rect_filled(bar, 1.0, color);
         painter.line_segment(
@@ -347,9 +372,9 @@ fn meters(painter: &egui::Painter, rect: Rect, levels: &[(f32, f32)], overall: f
         );
     }
     let color = if overall > 1.0 {
-        TOO_LOUD
+        colors.too_loud
     } else {
-        Color32::GRAY
+        colors.text
     };
     let maximum = if overall > 0.0 {
         format!("max {:+.1} dB", analysis::decibels(overall))
@@ -366,26 +391,26 @@ fn meters(painter: &egui::Painter, rect: Rect, levels: &[(f32, f32)], overall: f
         rect.left_bottom() + vec2(4.0, -2.0),
         Align2::LEFT_BOTTOM,
         "-60 dB".to_owned(),
-        Color32::DARK_GRAY,
+        colors.weak_text,
     );
 }
 
 /// Level over a logarithmic frequency axis, from -90 to 0 dB.
-fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32]) {
+fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32], colors: Colors) {
     let decade = (analysis::HIGHEST_HERTZ / analysis::LOWEST_HERTZ).ln();
     for (hertz, label) in [(100.0, "100"), (1_000.0, "1k"), (10_000.0, "10k")] {
         let fraction: f32 = f32::ln(hertz / analysis::LOWEST_HERTZ) / decade;
         let x = rect.left() + rect.width() * fraction;
         painter.line_segment(
             [pos2(x, rect.top()), pos2(x, rect.bottom())],
-            Stroke::new(1.0, GRID),
+            Stroke::new(1.0, colors.grid),
         );
         painter.text(
             pos2(x + 2.0, rect.bottom() - 2.0),
             Align2::LEFT_BOTTOM,
             label,
             FontId::monospace(9.0),
-            Color32::GRAY,
+            colors.text,
         );
     }
     if levels.is_empty() {
@@ -401,7 +426,7 @@ fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32]) {
             pos2(rect.left() + column as f32, rect.bottom() - height)
         })
         .collect();
-    painter.add(Shape::line(points, Stroke::new(1.0, SIGNAL)));
+    painter.add(Shape::line(points, Stroke::new(1.0, colors.signal)));
 }
 
 #[cfg(test)]

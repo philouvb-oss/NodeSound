@@ -9,6 +9,7 @@ mod library;
 mod playback;
 mod quick_add;
 mod stretch;
+mod theme;
 mod videos;
 mod viewer;
 mod views;

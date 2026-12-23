@@ -44,6 +44,9 @@ leave it out: sound goes through it unchanged. Do the same to enable it again.
 F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
 right-click menu, opens the page about that node.
 
+The *Theme* menu changes the colours: system, light, dark, Nord, Dracula,
+Solarized light or high contrast.
+
 ## Nodes
 
 | Node | What it does |
