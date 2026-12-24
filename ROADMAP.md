@@ -29,4 +29,4 @@
 - [x] 26. Offset node
 - [x] 27. Loop node
 - [x] 28. Limiter node
-- [x] 29. Normalize node
+- [x] 29. Normalize node (v0.7.0)
