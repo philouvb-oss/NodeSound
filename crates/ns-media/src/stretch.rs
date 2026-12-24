@@ -73,6 +73,8 @@ pub fn render_ahead(
             }
             Ok(input)
         }
+        // The engine repeats it: once is enough in memory.
+        NodeKind::Loop { .. } => Ok(input),
         _ => Ok(input),
     }
 }
@@ -206,7 +208,7 @@ fn stretch(
 
 #[cfg(test)]
 mod tests {
-    use ns_core::{Connection, Node, Port, Waveshape};
+    use ns_core::{Connection, LoopLength, Node, Port, Waveshape};
 
     use super::*;
 
@@ -373,9 +375,26 @@ mod tests {
         assert!((found - 880.0).abs() < 10.0, "{found} Hz");
     }
 
+    fn twice() -> NodeKind {
+        NodeKind::Loop {
+            length: LoopLength::Times,
+            times: 2,
+            seconds: 0.0,
+        }
+    }
+
+    #[test]
+    fn loops_repeat_the_sound_and_each_other() {
+        let once = heard(&chain(&[NodeKind::Meter])).channels;
+        let sound = heard(&chain(&[twice(), twice()])).channels;
+        for (sound, once) in sound.iter().zip(&once) {
+            assert_eq!(*sound, once.repeat(4));
+        }
+    }
+
     #[test]
     fn an_unwired_node_gives_nothing() {
-        for kind in [pitch(3.0), NodeKind::Reverse] {
+        for kind in [pitch(3.0), NodeKind::Reverse, twice()] {
             let mut graph = chain(&[kind]);
             graph.connections.clear();
             assert_eq!(result(&graph).frames(), 0);

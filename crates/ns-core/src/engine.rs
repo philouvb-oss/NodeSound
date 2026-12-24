@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind, PortKind,
+    AudioBuffer, Graph, GraphError, LoopLength, MAX_INPUTS, NodeKind, PortKind,
     effects::{self, Effect},
     synth::{self, Generator},
 };
@@ -29,11 +29,13 @@ type Block = [Vec<f32>; 2];
 
 /// Times and lengths are in frames.
 enum Operation {
-    /// Plays `length` frames of a clip, from its frame `from`.
+    /// Plays `length` frames of a clip, from its frame `from`. It starts
+    /// again every `period` frames.
     Source {
         clip: Option<Arc<AudioBuffer>>,
         from: u64,
         length: u64,
+        period: u64,
     },
     /// Multiplies each side by a level: gain, pan and phase inversion.
     Level {
@@ -207,6 +209,16 @@ impl Plan {
                 | NodeKind::Speed { .. }
                 | NodeKind::Tempo { .. }
                 | NodeKind::Reverse => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                // Its clip is what it repeats.
+                NodeKind::Loop {
+                    length,
+                    times,
+                    seconds,
+                } => match (clips.get(&node).map_or(0, |c| c.frames() as u64), length) {
+                    (0, _) => 0,
+                    (period, LoopLength::Times) => period.saturating_mul(u64::from(*times)),
+                    (_, LoopLength::Seconds) => frames_in(*seconds),
+                },
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
                 // As long as its pictures, whatever its sound lasts.
                 NodeKind::VideoOutput => feeding(node)
@@ -288,15 +300,19 @@ impl Plan {
                 | NodeKind::Pitch { .. }
                 | NodeKind::Speed { .. }
                 | NodeKind::Tempo { .. }
-                | NodeKind::Reverse => Operation::Source {
+                | NodeKind::Reverse
+                | NodeKind::Loop { .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: 0,
                     length: lengths[&node],
+                    // Only a loop is longer than its clip.
+                    period: clips.get(&node).map_or(1, |c| c.frames().max(1) as u64),
                 },
                 NodeKind::Video { start, end, .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: part(node, start, end).0,
                     length: lengths[&node],
+                    period: lengths[&node].max(1),
                 },
                 NodeKind::Gain { db, depth } => {
                     let level = [10f32.powf(db / 20.0); 2];
@@ -532,12 +548,13 @@ impl Plan {
                     clip: Some(clip),
                     from,
                     length,
+                    period,
                 } => {
                     for ((a, b), time) in frames {
                         let Some(time) = u64::try_from(time).ok().filter(|t| t < length) else {
                             continue;
                         };
-                        let time = (*from + time) as usize;
+                        let time = (*from + time % *period) as usize;
                         // A mono clip feeds both sides.
                         *a = clip.channels[0][time];
                         *b = clip.channels[1.min(clip.channels.len() - 1)][time];
@@ -910,6 +927,39 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, counting(1, 2)), (2, counting(10, 2))]);
         let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
         assert_eq!(whole(&mut plan), [0.0, 1.0, 2.0, 0.0, 0.0, 10.0, 11.0]);
+    }
+
+    /// `counting(1, 3)` through a loop.
+    fn looped(length: LoopLength, times: u32, frames: u32) -> Plan {
+        let repeat = NodeKind::Loop {
+            length,
+            times,
+            seconds: seconds(frames),
+        };
+        let graph = graph(&[file(), repeat, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+        // What feeds a node rendered ahead is its clip.
+        let clips = HashMap::from([(1, counting(1, 3))]);
+        Plan::new(&graph, &clips, RATE).unwrap()
+    }
+
+    #[test]
+    fn loops_a_number_of_times_or_for_a_duration() {
+        let mut plan = looped(LoopLength::Times, 2, 99);
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
+        let mut plan = looped(LoopLength::Seconds, 99, 5);
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 3.0, 1.0, 2.0]);
+        // Shorter than the sound itself.
+        let mut plan = looped(LoopLength::Seconds, 99, 2);
+        assert_eq!(whole(&mut plan), [1.0, 2.0]);
+    }
+
+    #[test]
+    fn many_loops_are_one_step_and_can_be_entered_anywhere() {
+        let mut plan = looped(LoopLength::Times, 1000, 0);
+        assert_eq!(plan.frames(), 3000);
+        assert_eq!(plan.steps.len(), 2);
+        let expected = [3.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(render(&mut plan, 2996).0, expected);
     }
 
     #[test]
