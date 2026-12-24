@@ -30,4 +30,4 @@
 - [x] 27. Loop node
 - [x] 28. Limiter node
 - [x] 29. Normalize node (v0.7.0)
-- [x] 30. Splitter node
+- [x] 30. Splitter node (v0.7.1)
