@@ -8,8 +8,8 @@ use egui_snarl::{
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{
-    DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, NodeKind, NoiseColor, PortKind,
-    Waveshape, creates_cycle,
+    DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind, NoiseColor,
+    PortKind, Waveshape, analysis, creates_cycle,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
@@ -126,6 +126,11 @@ pub fn default_kinds() -> Vec<NodeKind> {
             ceiling: -1.0,
             release: 100.0,
         },
+        NodeKind::Normalize {
+            measure: Measure::Peak,
+            peak: -1.0,
+            lufs: -14.0,
+        },
         NodeKind::Delay {
             time: 0.3,
             feedback: 0.4,
@@ -197,6 +202,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
+        NodeKind::Normalize { .. } => t!("node.normalize"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
@@ -842,6 +848,36 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
                 row(ui, "eq.high", gain_slider(high));
             }),
+            NodeKind::Normalize {
+                measure,
+                peak,
+                lufs,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(measure, Measure::Peak, t!("normalize.peak"));
+                        ui.selectable_value(measure, Measure::Loudness, t!("normalize.loudness"));
+                    });
+                    let slider = match measure {
+                        Measure::Peak => egui::Slider::new(peak, -24.0..=0.0).suffix(" dB"),
+                        Measure::Loudness => egui::Slider::new(lufs, -40.0..=-5.0).suffix(" LUFS"),
+                    };
+                    ui.add(slider.max_decimals(1));
+                    if disabled {
+                        return;
+                    }
+                    if let Some(applied) = self.stretches.normalization(id) {
+                        let gain = format!("{:+.1}", analysis::decibels(applied.gain));
+                        ui.weak(t!("normalize.gain", n = gain));
+                        if applied.limited {
+                            ui.colored_label(ui.visuals().warn_fg_color, t!("normalize.limited"))
+                                .on_hover_text(t!("normalize.limited_hint"));
+                        }
+                    }
+                    rendering_state(ui, self.stretches.state(id));
+                });
+            }
             NodeKind::Limiter { ceiling, release } => settings(ui, id, |ui| {
                 let slider = egui::Slider::new(ceiling, -24.0..=0.0)
                     .max_decimals(1)

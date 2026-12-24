@@ -4,7 +4,10 @@
 use std::{collections::HashMap, sync::Arc};
 
 use ffmpeg_next::{ChannelLayout, frame, software::resampling};
-use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
+use ns_core::{
+    AudioBuffer, Graph, NodeKind, Plan,
+    analysis::{Normalization, normalization},
+};
 use rubberband::{Options, Stretcher};
 
 use crate::{MAX_SAMPLES, MediaError, PLANAR_F32};
@@ -22,10 +25,17 @@ pub fn prepare(
     sample_rate: u32,
 ) -> Result<(), MediaError> {
     for node in graph.rendered_ahead() {
-        let audio = render_ahead(graph, node, clips, sample_rate)?;
-        clips.insert(node, Arc::new(audio));
+        let rendered = render_ahead(graph, node, clips, sample_rate)?;
+        clips.insert(node, Arc::new(rendered.audio));
     }
     Ok(())
+}
+
+/// The result of a node.
+pub struct Rendered {
+    pub audio: AudioBuffer,
+    /// What was done to it, if the node normalizes.
+    pub normalization: Option<Normalization>,
 }
 
 /// The result of node `id`. `clips` holds the decoded files and the results of
@@ -35,7 +45,7 @@ pub fn render_ahead(
     id: u32,
     clips: &HashMap<u32, Arc<AudioBuffer>>,
     sample_rate: u32,
-) -> Result<AudioBuffer, MediaError> {
+) -> Result<Rendered, MediaError> {
     let kind = graph
         .nodes
         .iter()
@@ -52,7 +62,8 @@ pub fn render_ahead(
             channels: vec![Vec::new(), Vec::new()],
         },
     };
-    match *kind {
+    let mut applied = None;
+    let audio = match *kind {
         NodeKind::Pitch {
             semitones,
             cents,
@@ -60,23 +71,40 @@ pub fn render_ahead(
         } => {
             let semitones = semitones.clamp(-24.0, 24.0) + cents.clamp(-100.0, 100.0) / 100.0;
             let scale = 2f64.powf(f64::from(semitones) / 12.0);
-            stretch(input, 1.0, scale, formants)
+            stretch(input, 1.0, scale, formants)?
         }
-        NodeKind::Speed { speed } => resample(input, f64::from(speed.clamp(0.25, 4.0))),
+        NodeKind::Speed { speed } => resample(input, f64::from(speed.clamp(0.25, 4.0)))?,
         NodeKind::Tempo { tempo } => {
             let time = 1.0 / f64::from(tempo.clamp(0.5, 2.0));
-            stretch(input, time, 1.0, false)
+            stretch(input, time, 1.0, false)?
         }
         NodeKind::Reverse => {
             for channel in &mut input.channels {
                 channel.reverse();
             }
-            Ok(input)
+            input
+        }
+        NodeKind::Normalize {
+            measure,
+            peak,
+            lufs,
+        } => {
+            let found = normalization(&input, measure, peak, lufs);
+            for sample in input.channels.iter_mut().flatten() {
+                // Rounding could exceed 0 dB by a hair.
+                *sample = (*sample * found.gain).clamp(-1.0, 1.0);
+            }
+            applied = Some(found);
+            input
         }
         // The engine repeats it: once is enough in memory.
-        NodeKind::Loop { .. } => Ok(input),
-        _ => Ok(input),
-    }
+        NodeKind::Loop { .. } => input,
+        _ => input,
+    };
+    Ok(Rendered {
+        audio,
+        normalization: applied,
+    })
 }
 
 /// Plays `audio` `speed` times as fast, pitch included: its samples are read
@@ -208,7 +236,7 @@ fn stretch(
 
 #[cfg(test)]
 mod tests {
-    use ns_core::{Connection, LoopLength, Node, Port, Waveshape};
+    use ns_core::{Connection, LoopLength, Measure, Node, Port, Waveshape};
 
     use super::*;
 
@@ -392,9 +420,31 @@ mod tests {
         }
     }
 
+    fn normalize(peak: f32) -> NodeKind {
+        NodeKind::Normalize {
+            measure: Measure::Peak,
+            peak,
+            lufs: -14.0,
+        }
+    }
+
+    #[test]
+    fn normalizing_only_changes_the_level() {
+        let before = heard(&chain(&[NodeKind::Meter])).channels;
+        let after = heard(&chain(&[normalize(-6.0)])).channels;
+        let peak = |sound: &[f32]| sound.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+        let wanted = 10f32.powf(-6.0 / 20.0);
+        assert!((peak(&after[0]) - wanted).abs() < 1e-6);
+        let gain = wanted / peak(&before[0]);
+        assert_eq!(after[0].len(), before[0].len());
+        for (after, before) in after[0].iter().zip(&before[0]) {
+            assert!((after - before * gain).abs() < 1e-5);
+        }
+    }
+
     #[test]
     fn an_unwired_node_gives_nothing() {
-        for kind in [pitch(3.0), NodeKind::Reverse, twice()] {
+        for kind in [pitch(3.0), NodeKind::Reverse, twice(), normalize(0.0)] {
             let mut graph = chain(&[kind]);
             graph.connections.clear();
             assert_eq!(result(&graph).frames(), 0);

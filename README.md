@@ -69,6 +69,7 @@ Solarized light or high contrast.
 | Equalizer | Bass, middle and treble |
 | Compressor | Turns down what is loud |
 | Limiter | Keeps the sound under a ceiling, so that it never clips |
+| Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
 | Pitch | Raises or lowers the pitch, keeping the duration |

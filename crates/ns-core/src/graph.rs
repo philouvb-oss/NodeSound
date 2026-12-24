@@ -36,6 +36,16 @@ pub enum NoiseColor {
     Pink,
 }
 
+/// What a normalized sound is measured by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Measure {
+    /// Its highest sample.
+    Peak,
+    /// How loud it seems, in LUFS.
+    Loudness,
+}
+
 /// What says how long a loop lasts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +168,12 @@ pub enum NodeKind {
         ceiling: f32,
         release: f32,
     },
+    /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`.
+    Normalize {
+        measure: Measure,
+        peak: f32,
+        lufs: f32,
+    },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
         time: f32,
@@ -248,6 +264,7 @@ impl NodeKind {
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
             | Self::Limiter { .. }
+            | Self::Normalize { .. }
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter
@@ -280,6 +297,7 @@ impl NodeKind {
                 | Self::Tempo { .. }
                 | Self::Reverse
                 | Self::Loop { .. }
+                | Self::Normalize { .. }
         )
     }
 
