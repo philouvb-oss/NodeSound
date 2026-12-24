@@ -59,6 +59,7 @@ Solarized light or high contrast.
 | Gain | Changes the level |
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
+| Offset | Adds silence before and after, to place a sound in a mix |
 | Pan | Moves the sound to the left or right |
 | Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |

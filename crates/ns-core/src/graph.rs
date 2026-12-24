@@ -89,6 +89,11 @@ pub enum NodeKind {
         head: f64,
         tail: f64,
     },
+    /// Adds silence before and after, in seconds.
+    Offset {
+        before: f64,
+        after: f64,
+    },
     /// Moves the sound to the left (-1) or to the right (1).
     Pan {
         pan: f32,
@@ -219,6 +224,7 @@ impl NodeKind {
             | Self::Envelope { .. } => 0,
             Self::Fade { .. }
             | Self::Trim { .. }
+            | Self::Offset { .. }
             | Self::Invert { .. }
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
