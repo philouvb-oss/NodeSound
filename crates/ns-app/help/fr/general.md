@@ -39,6 +39,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 ## Annuler et projets
 - Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit. Un glissement entier compte pour une modification.
 - Ctrl+N nouveau projet, Ctrl+O ouvrir, Ctrl+S enregistrer.
+- Fichier > Ouvrir un projet récent liste les dix derniers projets ouverts ou enregistrés. Un projet grisé a été déplacé ou supprimé, ou son disque n'est pas branché.
 - Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers : ne les déplacez pas et ne les supprimez pas.
 
 ## Exporter

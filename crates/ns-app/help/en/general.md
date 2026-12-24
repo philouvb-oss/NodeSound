@@ -39,6 +39,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 ## Undo and projects
 - Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A whole drag counts as one change.
 - Ctrl+N new project, Ctrl+O open, Ctrl+S save.
+- File > Open recent lists the last ten projects opened or saved. A greyed one has been moved or deleted, or its disk is not connected.
 - A project (.nsound) keeps the paths of your files, not the files themselves: do not move or delete them.
 
 ## Export

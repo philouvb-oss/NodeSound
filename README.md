@@ -48,6 +48,8 @@ ends with one; right-click while pulling a wire to give it up.
 Type `r` over the editor, or use *Edit > Tidy up nodes*, to line up all the nodes
 along the signal and show them all.
 
+*File > Open recent* lists the last ten projects opened or saved.
+
 F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
 right-click menu, opens the page about that node.
 
