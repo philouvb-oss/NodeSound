@@ -490,6 +490,11 @@ node.compressor:
   fr: "Compresseur"
   nl: "Compressor"
 
+node.limiter:
+  en: "Limiter"
+  fr: "Limiteur"
+  nl: "Limiter"
+
 node.delay:
   en: "Delay"
   fr: "Delay (écho)"
@@ -574,6 +579,11 @@ compressor.makeup:
   en: "Make-up gain"
   fr: "Gain de compensation"
   nl: "Compensatieversterking"
+
+limiter.ceiling:
+  en: "Ceiling"
+  fr: "Plafond"
+  nl: "Plafond"
 
 delay.time:
   en: "Time"

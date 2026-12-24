@@ -68,6 +68,7 @@ Solarized light or high contrast.
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
 | Compressor | Turns down what is loud |
+| Limiter | Keeps the sound under a ceiling, so that it never clips |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
 | Pitch | Raises or lowers the pitch, keeping the duration |

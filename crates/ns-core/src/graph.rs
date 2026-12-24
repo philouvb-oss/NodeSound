@@ -153,6 +153,11 @@ pub enum NodeKind {
         release: f32,
         makeup: f32,
     },
+    /// Never lets a sample exceed the ceiling. Release in milliseconds.
+    Limiter {
+        ceiling: f32,
+        release: f32,
+    },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
         time: f32,
@@ -242,6 +247,7 @@ impl NodeKind {
             | Self::Invert { .. }
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
+            | Self::Limiter { .. }
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter

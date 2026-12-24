@@ -28,3 +28,4 @@
 - [x] 25. Tidy up the nodes (v0.6.1)
 - [x] 26. Offset node
 - [x] 27. Loop node
+- [x] 28. Limiter node
