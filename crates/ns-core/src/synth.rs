@@ -117,7 +117,7 @@ pub struct Generator {
     sample_rate: f64,
 }
 
-/// Length in samples of what a node generates; control signals have none.
+/// Length in seconds of what a node generates; control signals have none.
 pub fn duration(kind: &NodeKind) -> Option<f64> {
     match *kind {
         NodeKind::Oscillator { duration, .. } | NodeKind::Noise { duration, .. } => {
