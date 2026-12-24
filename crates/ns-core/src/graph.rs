@@ -36,6 +36,14 @@ pub enum NoiseColor {
     Pink,
 }
 
+/// What says how long a loop lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopLength {
+    Times,
+    Seconds,
+}
+
 /// What a wire carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortKind {
@@ -93,6 +101,12 @@ pub enum NodeKind {
     Offset {
         before: f64,
         after: f64,
+    },
+    /// Repeats the sound, a number of `times` or for some `seconds`.
+    Loop {
+        length: LoopLength,
+        times: u32,
+        seconds: f64,
     },
     /// Moves the sound to the left (-1) or to the right (1).
     Pan {
@@ -238,6 +252,7 @@ impl NodeKind {
             | Self::Speed { .. }
             | Self::Tempo { .. }
             | Self::Reverse
+            | Self::Loop { .. }
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
@@ -254,7 +269,11 @@ impl NodeKind {
     pub fn renders_ahead(&self) -> bool {
         matches!(
             self,
-            Self::Pitch { .. } | Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse
+            Self::Pitch { .. }
+                | Self::Speed { .. }
+                | Self::Tempo { .. }
+                | Self::Reverse
+                | Self::Loop { .. }
         )
     }
 
@@ -262,7 +281,7 @@ impl NodeKind {
     pub fn changes_time(&self) -> bool {
         matches!(
             self,
-            Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse
+            Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse | Self::Loop { .. }
         )
     }
 

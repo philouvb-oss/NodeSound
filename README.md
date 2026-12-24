@@ -60,6 +60,7 @@ Solarized light or high contrast.
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
 | Offset | Adds silence before and after, to place a sound in a mix |
+| Loop | Repeats a sound, a number of times or for a duration |
 | Pan | Moves the sound to the left or right |
 | Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |

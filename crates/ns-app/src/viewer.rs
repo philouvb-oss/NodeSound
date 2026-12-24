@@ -8,8 +8,8 @@ use egui_snarl::{
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{
-    DEFAULT_SAMPLE_RATE, FilterMode, MAX_INPUTS, NodeKind, NoiseColor, PortKind, Waveshape,
-    creates_cycle,
+    DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, NodeKind, NoiseColor, PortKind,
+    Waveshape, creates_cycle,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
@@ -32,6 +32,9 @@ use crate::{
 const MAX_TIME: f64 = 36_000.0;
 /// Longest silence added.
 const MAX_OFFSET: f64 = 3_600.0;
+/// Most repetitions, and longest loop in seconds.
+const MAX_LOOPS: u32 = 1_000;
+const MAX_LOOP: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
 
 /// Every node that can be added, with its initial settings, in menu order.
@@ -84,6 +87,11 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::Offset {
             before: 1.0,
             after: 0.0,
+        },
+        NodeKind::Loop {
+            length: LoopLength::Times,
+            times: 2,
+            seconds: 30.0,
         },
         NodeKind::Pan {
             pan: 0.0,
@@ -176,6 +184,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Fade { .. } => t!("node.fade"),
         NodeKind::Trim { .. } => t!("node.trim"),
         NodeKind::Offset { .. } => t!("node.offset"),
+        NodeKind::Loop { .. } => t!("node.loop"),
         NodeKind::Pan { .. } => t!("node.pan"),
         NodeKind::Invert { .. } => t!("node.invert"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
@@ -876,6 +885,42 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     if !disabled {
                         rendered_length(ui, self.stretches, id);
                     }
+                });
+            }
+            NodeKind::Loop {
+                length,
+                times,
+                seconds,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(length, LoopLength::Times, t!("loop.times"));
+                        ui.selectable_value(length, LoopLength::Seconds, t!("loop.seconds"));
+                    });
+                    match length {
+                        LoopLength::Times => {
+                            let value = egui::DragValue::new(times).range(1..=MAX_LOOPS);
+                            ui.add(value.speed(0.1).prefix("× "));
+                        }
+                        LoopLength::Seconds => {
+                            let value = egui::DragValue::new(seconds).range(0.0..=MAX_LOOP);
+                            ui.add(value.speed(0.1).max_decimals(3).suffix(" s"));
+                        }
+                    }
+                    if disabled {
+                        return;
+                    }
+                    // What was computed is what is repeated.
+                    if let Some(once) = self.stretches.seconds(id) {
+                        let whole = match length {
+                            _ if once == 0.0 => 0.0,
+                            LoopLength::Times => once * f64::from(*times),
+                            LoopLength::Seconds => *seconds,
+                        };
+                        ui.weak(t!("stretch.duration", n = duration(whole)));
+                    }
+                    rendering_state(ui, self.stretches.state(id));
                 });
             }
             NodeKind::Reverse => {

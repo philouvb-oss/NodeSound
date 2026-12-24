@@ -340,6 +340,11 @@ node.offset:
   fr: "Décalage"
   nl: "Verschuiving"
 
+node.loop:
+  en: "Loop"
+  fr: "Boucle"
+  nl: "Herhalen"
+
 node.pan:
   en: "Pan"
   fr: "Panoramique"
@@ -404,6 +409,16 @@ offset.after:
   en: "Silence after"
   fr: "Silence après"
   nl: "Stilte erna"
+
+loop.times:
+  en: "Number of times"
+  fr: "Nombre de fois"
+  nl: "Aantal keren"
+
+loop.seconds:
+  en: "Duration"
+  fr: "Durée"
+  nl: "Duur"
 
 pan.center:
   en: "Centre"
