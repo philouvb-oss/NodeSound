@@ -122,6 +122,10 @@ pub fn default_kinds() -> Vec<NodeKind> {
             release: 150.0,
             makeup: 0.0,
         },
+        NodeKind::Limiter {
+            ceiling: -1.0,
+            release: 100.0,
+        },
         NodeKind::Delay {
             time: 0.3,
             feedback: 0.4,
@@ -192,6 +196,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Filter { .. } => t!("node.filter"),
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
+        NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
@@ -836,6 +841,17 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "eq.mid", gain_slider(mid));
                 row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
                 row(ui, "eq.high", gain_slider(high));
+            }),
+            NodeKind::Limiter { ceiling, release } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(ceiling, -24.0..=0.0)
+                    .max_decimals(1)
+                    .suffix(" dB");
+                row(ui, "limiter.ceiling", slider);
+                let slider = egui::Slider::new(release, 1.0..=1_000.0)
+                    .logarithmic(true)
+                    .max_decimals(1)
+                    .suffix(" ms");
+                row(ui, "compressor.release", slider);
             }),
             NodeKind::Compressor {
                 threshold,
