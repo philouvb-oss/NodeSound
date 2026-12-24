@@ -335,6 +335,11 @@ node.trim:
   fr: "Découpe"
   nl: "Bijsnijden"
 
+node.offset:
+  en: "Offset"
+  fr: "Décalage"
+  nl: "Verschuiving"
+
 node.pan:
   en: "Pan"
   fr: "Panoramique"
@@ -389,6 +394,16 @@ trim.tail:
   en: "Cut from the end"
   fr: "Retirer à la fin"
   nl: "Aan het einde wegknippen"
+
+offset.before:
+  en: "Silence before"
+  fr: "Silence avant"
+  nl: "Stilte ervoor"
+
+offset.after:
+  en: "Silence after"
+  fr: "Silence après"
+  nl: "Stilte erna"
 
 pan.center:
   en: "Centre"

@@ -28,6 +28,10 @@ use crate::{
     views::{Views, is_view, show_disabled},
 };
 
+/// Longest fade or cut, in seconds.
+const MAX_TIME: f64 = 36_000.0;
+/// Longest silence added.
+const MAX_OFFSET: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
 
 /// Every node that can be added, with its initial settings, in menu order.
@@ -76,6 +80,10 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::Trim {
             head: 0.0,
             tail: 0.0,
+        },
+        NodeKind::Offset {
+            before: 1.0,
+            after: 0.0,
         },
         NodeKind::Pan {
             pan: 0.0,
@@ -167,6 +175,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Gain { .. } => t!("node.gain"),
         NodeKind::Fade { .. } => t!("node.fade"),
         NodeKind::Trim { .. } => t!("node.trim"),
+        NodeKind::Offset { .. } => t!("node.offset"),
         NodeKind::Pan { .. } => t!("node.pan"),
         NodeKind::Invert { .. } => t!("node.invert"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
@@ -343,7 +352,7 @@ fn describe(clip: &Clip) -> String {
 }
 
 /// Labelled durations, in seconds.
-fn times(ui: &mut Ui, fields: [(&str, &mut f64); 2]) {
+fn times(ui: &mut Ui, most: f64, fields: [(&str, &mut f64); 2]) {
     ui.vertical(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         for (label, value) in fields {
@@ -351,7 +360,7 @@ fn times(ui: &mut Ui, fields: [(&str, &mut f64); 2]) {
                 ui.label(t!(label));
                 ui.add(
                     egui::DragValue::new(value)
-                        .range(0.0..=36_000.0)
+                        .range(0.0..=most)
                         .speed(0.05)
                         .max_decimals(3)
                         .suffix(" s"),
@@ -761,10 +770,17 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 });
             }
             NodeKind::Fade { fade_in, fade_out } => {
-                times(ui, [("fade.in", fade_in), ("fade.out", fade_out)]);
+                times(ui, MAX_TIME, [("fade.in", fade_in), ("fade.out", fade_out)]);
             }
             NodeKind::Trim { head, tail } => {
-                times(ui, [("trim.head", head), ("trim.tail", tail)]);
+                times(ui, MAX_TIME, [("trim.head", head), ("trim.tail", tail)]);
+            }
+            NodeKind::Offset { before, after } => {
+                times(
+                    ui,
+                    MAX_OFFSET,
+                    [("offset.before", before), ("offset.after", after)],
+                );
             }
             NodeKind::Pan { pan, depth } => {
                 ui.vertical(|ui| {

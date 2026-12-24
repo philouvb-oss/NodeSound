@@ -53,7 +53,7 @@ enum Operation {
     /// An effect with a memory, silent outside of `0..length`.
     Effect { effect: Effect, length: u64 },
     /// Adds the inputs together: mixer, output, and concatenation, whose
-    /// inputs never overlap.
+    /// inputs never overlap. Also what only moves its input in time.
     Sum,
 }
 
@@ -217,6 +217,11 @@ impl Plan {
                     .next()
                     .unwrap_or(0)
                     .saturating_sub(frames_in(*head) + frames_in(*tail)),
+                NodeKind::Offset { before, after } => match inputs.next().unwrap_or(0) {
+                    // Nothing comes out of nothing.
+                    0 => 0,
+                    length => length + frames_in(*before) + frames_in(*after),
+                },
                 NodeKind::Concat { .. } => inputs.fold(0, u64::saturating_add),
                 kind @ (NodeKind::Oscillator { .. }
                 | NodeKind::Noise { .. }
@@ -240,6 +245,7 @@ impl Plan {
                 .map(|&(port, source)| {
                     let shift = match kinds[&node] {
                         NodeKind::Trim { head, .. } => frames_in(*head) as i64,
+                        NodeKind::Offset { before, .. } => -(frames_in(*before) as i64),
                         NodeKind::Concat { .. } => {
                             let shift = -(before as i64);
                             before += lengths[&source];
@@ -338,6 +344,7 @@ impl Plan {
                     length: lengths[&node],
                 },
                 NodeKind::Concat { .. }
+                | NodeKind::Offset { .. }
                 | NodeKind::Mixer { .. }
                 | NodeKind::Meter
                 | NodeKind::Waveform
@@ -854,6 +861,55 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, counting(10, 3)), (1, counting(20, 3))]);
         let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
         assert_eq!(whole(&mut plan), [12.0, 20.0, 21.0]);
+    }
+
+    fn offset(before: u32, after: u32) -> NodeKind {
+        NodeKind::Offset {
+            before: seconds(before),
+            after: seconds(after),
+        }
+    }
+
+    #[test]
+    fn offset_adds_silence_around() {
+        let graph = graph(
+            &[file(), offset(2, 3), NodeKind::Output],
+            &[(0, 1, 0), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0]);
+        // Without a sound, there is nothing to move.
+        let mut plan = Plan::new(&graph, &HashMap::new(), RATE).unwrap();
+        assert!(whole(&mut plan).is_empty());
+    }
+
+    #[test]
+    fn offset_delays_a_sound_in_a_mix() {
+        let graph = graph(
+            &[
+                file(),
+                file(),
+                offset(2, 0),
+                NodeKind::Mixer { inputs: 2 },
+                NodeKind::Output,
+            ],
+            &[(0, 3, 0), (1, 2, 0), (2, 3, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 3)), (1, counting(10, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 13.0, 11.0]);
+    }
+
+    #[test]
+    fn offset_spaces_a_concatenation() {
+        let graph = graph(
+            &[file(), offset(1, 2), file(), CONCAT, NodeKind::Output],
+            &[(0, 1, 0), (1, 3, 0), (2, 3, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 2)), (2, counting(10, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [0.0, 1.0, 2.0, 0.0, 0.0, 10.0, 11.0]);
     }
 
     #[test]
