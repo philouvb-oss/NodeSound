@@ -2,10 +2,10 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Pos2, Rect, Ui, emath::TSTransform};
+use eframe::egui::{self, Frame, Pos2, Rect, Style, Ui, emath::TSTransform};
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, Snarl,
-    ui::{PinInfo, SnarlPin, SnarlViewer},
+    ui::{AnyPins, PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{
     DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind, NoiseColor,
@@ -22,6 +22,7 @@ use crate::{
     help,
     library::{Library, State},
     playback::Playback,
+    splitter::{self, Pin, Pulled, Wire, is_splitter},
     stretch::{Rendering, Stretches},
     theme::Colors,
     videos::{Clock, Videos},
@@ -103,6 +104,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
         },
         NodeKind::Mixer { inputs: 2 },
         NodeKind::Concat { inputs: 2 },
+        NodeKind::Splitter,
         NodeKind::Filter {
             mode: FilterMode::LowPass,
             frequency: 1_000.0,
@@ -198,6 +200,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Invert { .. } => t!("node.invert"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
         NodeKind::Concat { .. } => t!("node.concat"),
+        NodeKind::Splitter => t!("node.splitter"),
         NodeKind::Filter { .. } => t!("node.filter"),
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
@@ -494,12 +497,12 @@ fn balance(pan: f64) -> String {
 }
 
 /// Sound pins are green circles, control pins orange squares.
-fn pin(kind: PortKind, colors: Colors) -> impl SnarlPin + 'static {
-    match kind {
+fn pin(kind: PortKind, colors: Colors) -> Pin {
+    Pin::Usual(match kind {
         PortKind::Audio => PinInfo::circle().with_fill(colors.audio_pin),
         PortKind::Control => PinInfo::square().with_fill(colors.control_pin),
         PortKind::Video => PinInfo::triangle().with_fill(colors.video_pin),
-    }
+    })
 }
 
 /// What a control input acts on.
@@ -578,6 +581,11 @@ pub struct Viewer<'a> {
     pub tidy: bool,
     /// Where the view goes, if it has to move.
     pub look_at: Option<TSTransform>,
+    /// The wire under the pointer, if it carries sound, and whether it was
+    /// double-clicked.
+    pub wire: Option<(Wire, bool)>,
+    /// Where the pointer is, in the graph.
+    pub pointer: Option<Pos2>,
 }
 
 impl SnarlViewer<EditorNode> for Viewer<'_> {
@@ -592,7 +600,85 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         self.to_global = *to_global;
     }
 
-    fn final_node_rect(&mut self, node: NodeId, rect: Rect, _: &mut Ui, _: &mut Snarl<EditorNode>) {
+    fn node_frame(
+        &mut self,
+        default: Frame,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        snarl: &Snarl<EditorNode>,
+    ) -> Frame {
+        if is_splitter(snarl, node) {
+            splitter::FRAME
+        } else {
+            default
+        }
+    }
+
+    fn header_frame(
+        &mut self,
+        default: Frame,
+        node: NodeId,
+        inputs: &[InPin],
+        outputs: &[OutPin],
+        snarl: &Snarl<EditorNode>,
+    ) -> Frame {
+        self.node_frame(default, node, inputs, outputs, snarl)
+    }
+
+    fn has_node_style(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        snarl: &Snarl<EditorNode>,
+    ) -> bool {
+        is_splitter(snarl, node)
+    }
+
+    fn apply_node_style(
+        &mut self,
+        style: &mut Style,
+        _: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        _: &Snarl<EditorNode>,
+    ) {
+        splitter::apply_style(style);
+    }
+
+    fn has_on_hover_popup(&mut self, node: &EditorNode) -> bool {
+        node.kind == NodeKind::Splitter
+    }
+
+    fn show_on_hover_popup(
+        &mut self,
+        node: NodeId,
+        _: &[InPin],
+        _: &[OutPin],
+        ui: &mut Ui,
+        snarl: &mut Snarl<EditorNode>,
+    ) {
+        ui.label(name(&snarl[node].kind));
+    }
+
+    fn final_node_rect(
+        &mut self,
+        node: NodeId,
+        rect: Rect,
+        ui: &mut Ui,
+        snarl: &mut Snarl<EditorNode>,
+    ) {
+        // The same for every node.
+        if self.node_rects.is_empty() {
+            self.wire = splitter::wire_under_pointer(ui, snarl);
+            splitter::forget_pulled(ui.ctx());
+            let pointer = ui.input(|input| input.pointer.latest_pos());
+            self.pointer = pointer.map(|position| self.to_global.inverse() * position);
+        }
+        if is_splitter(snarl, node) {
+            splitter::ring(ui, rect);
+        }
         self.node_rects.push((node, rect));
     }
 
@@ -604,6 +690,10 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<EditorNode>,
     ) {
+        if is_splitter(snarl, node) {
+            splitter::header(ui);
+            return;
+        }
         let EditorNode { kind, disabled } = &mut snarl[node];
         ui.horizontal(|ui| {
             ui.scope(|ui| {
@@ -632,6 +722,17 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<EditorNode>,
     ) -> impl SnarlPin + 'static {
+        if is_splitter(snarl, pin_id.id.node) {
+            splitter::watch_pin(ui, Pulled::FromInput);
+            let pulled = splitter::pulled(ui.ctx());
+            return Pin::half(
+                snarl,
+                pin_id.id.node,
+                Pulled::FromInput,
+                pulled,
+                self.colors,
+            );
+        }
         let EditorNode {
             kind: node,
             disabled,
@@ -648,6 +749,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             }
             PortKind::Audio => ui.label(t!("pin.input")),
         };
+        splitter::watch_pin(ui, Pulled::FromInput);
         pin(kind, self.colors)
     }
 
@@ -661,6 +763,17 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         ui: &mut Ui,
         snarl: &mut Snarl<EditorNode>,
     ) -> impl SnarlPin + 'static {
+        if is_splitter(snarl, pin_id.id.node) {
+            splitter::watch_pin(ui, Pulled::FromOutput);
+            let pulled = splitter::pulled(ui.ctx());
+            return Pin::half(
+                snarl,
+                pin_id.id.node,
+                Pulled::FromOutput,
+                pulled,
+                self.colors,
+            );
+        }
         let EditorNode {
             kind: node,
             disabled,
@@ -672,11 +785,15 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             (NodeKind::Video { .. }, _) => t!("pin.audio"),
             _ => t!("pin.output"),
         });
+        splitter::watch_pin(ui, Pulled::FromOutput);
         pin(kind, self.colors)
     }
 
     fn has_body(&mut self, node: &EditorNode) -> bool {
-        !matches!(node.kind, NodeKind::Output | NodeKind::VideoOutput)
+        !matches!(
+            node.kind,
+            NodeKind::Output | NodeKind::VideoOutput | NodeKind::Splitter
+        )
     }
 
     fn show_body(
@@ -1033,7 +1150,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     self.seek = Some(u64::try_from(chosen - offset).unwrap_or(0));
                 }
             }
-            NodeKind::Output | NodeKind::VideoOutput => {}
+            NodeKind::Output | NodeKind::VideoOutput | NodeKind::Splitter => {}
         }
         // Unplug the wires of removed inputs.
         for input in snarl[node].kind.inputs()..before {
@@ -1053,6 +1170,14 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         // One wire per input: the new one replaces the old one.
         snarl.drop_inputs(to.id);
         snarl.connect(from.id, to.id);
+    }
+
+    /// Not a menu: a wire that carries sound ends with a splitter.
+    fn has_dropped_wire_menu(&mut self, pins: AnyPins, snarl: &mut Snarl<EditorNode>) -> bool {
+        if let Some(pointer) = self.pointer {
+            splitter::end_wire(snarl, &pins, pointer);
+        }
+        false
     }
 
     fn has_graph_menu(&mut self, _: Pos2, _: &mut Snarl<EditorNode>) -> bool {
@@ -1091,6 +1216,14 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         if ui.button(t!("help.node")).clicked() {
             self.help = Some(help::page(&snarl[node].kind));
             ui.close();
+        }
+        if is_splitter(snarl, node) {
+            // Without it, the sound would pass all the same: nothing to disable.
+            if ui.button(t!("menu.remove_node")).clicked() {
+                splitter::remove(snarl, node);
+                ui.close();
+            }
+            return;
         }
         let disabled = &mut snarl[node].disabled;
         let toggle = if *disabled {

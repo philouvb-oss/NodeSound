@@ -41,6 +41,10 @@ What reaches an output node is heard: the space bar plays and pauses.
 Type `m` over a node, tick its *Disabled* box or use its right-click menu to
 leave it out: sound goes through it unchanged. Do the same to enable it again.
 
+Double-click a wire, or type `l` over it, to put a splitter in it: a dot that
+hands one sound to several nodes. A wire dropped on an empty part of the canvas
+ends with one; right-click while pulling a wire to give it up.
+
 Type `r` over the editor, or use *Edit > Tidy up nodes*, to line up all the nodes
 along the signal and show them all.
 
@@ -65,6 +69,7 @@ Solarized light or high contrast.
 | Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |
 | Concatenate | Plays up to 16 inputs one after the other |
+| Splitter | A dot that hands one sound to several nodes, to keep wires tidy |
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
 | Compressor | Turns down what is loud |
