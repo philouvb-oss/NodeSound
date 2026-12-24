@@ -365,7 +365,7 @@ impl Chain {
                     weights += weight;
                 }
             }
-            (weights > 0.0).then(|| sum / weights)
+            (weights > 0.0).then_some(sum / weights)
         };
         for _ in 0..SWEEPS {
             for column in columns {
