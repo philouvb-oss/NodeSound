@@ -31,4 +31,4 @@
 - [x] 28. Limiter node
 - [x] 29. Normalize node (v0.7.0)
 - [x] 30. Splitter node (v0.7.1)
-- [x] 31. Recent projects in the File menu
+- [x] 31. Recent projects in the File menu (v0.7.2)
