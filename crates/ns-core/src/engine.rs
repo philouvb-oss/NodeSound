@@ -371,6 +371,7 @@ impl Plan {
                 NodeKind::Concat { .. }
                 | NodeKind::Offset { .. }
                 | NodeKind::Mixer { .. }
+                | NodeKind::Splitter
                 | NodeKind::Meter
                 | NodeKind::Waveform
                 | NodeKind::Spectrum
@@ -815,6 +816,32 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, counting(1, 8))]);
         let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
         assert_eq!(render(&mut plan, 0), (vec![0.0; 8], vec![0.0; 8]));
+    }
+
+    #[test]
+    fn a_splitter_changes_nothing() {
+        let clips = HashMap::from([(0, counting(1, 10))]);
+        let nodes = [
+            file(),
+            trim(2, 1),
+            NodeKind::Gain {
+                db: -6.0,
+                depth: 1.0,
+            },
+            NodeKind::Concat { inputs: 2 },
+            NodeKind::Output,
+        ];
+        let after = [(1, 3, 0), (2, 3, 1), (3, 4, 0)];
+        let direct = graph(&nodes, &[&[(0, 1, 0), (0, 2, 0)], &after[..]].concat());
+        let split = graph(
+            &[&nodes[..], &[NodeKind::Splitter]].concat(),
+            &[&[(0, 5, 0), (5, 1, 0), (5, 2, 0)], &after[..]].concat(),
+        );
+        let [mut direct, mut split] =
+            [direct, split].map(|graph| Plan::new(&graph, &clips, RATE).unwrap());
+        assert_eq!(split.frames(), 17);
+        assert_eq!(direct.frames(), split.frames());
+        assert_eq!(whole(&mut direct), whole(&mut split));
     }
 
     /// A clip whose samples are their own index, to see what is read.

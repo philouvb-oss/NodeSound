@@ -139,6 +139,8 @@ pub enum NodeKind {
         #[serde(default = "two")]
         inputs: usize,
     },
+    /// Hands the sound on as it is, to gather wires in one place.
+    Splitter,
     Filter {
         mode: FilterMode,
         frequency: f32,
@@ -261,6 +263,7 @@ impl NodeKind {
             | Self::Trim { .. }
             | Self::Offset { .. }
             | Self::Invert { .. }
+            | Self::Splitter
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
             | Self::Limiter { .. }
@@ -595,6 +598,29 @@ mod tests {
             })
             .collect();
         Graph { nodes, connections }
+    }
+
+    #[test]
+    fn a_splitter_takes_one_sound_and_feeds_many() {
+        let mut graph = gains(vec![wire(0, 3, 0), wire(3, 1, 0), wire(3, 2, 0)]);
+        graph.nodes.push(node(3, NodeKind::Splitter));
+        assert_eq!(graph.validate(), Ok(()));
+        let stored = serde_json::to_string(&graph).unwrap();
+        assert_eq!(serde_json::from_str::<Graph>(&stored).unwrap(), graph);
+
+        graph.connections.push(wire(1, 3, 0));
+        let taken = Port { node: 3, port: 0 };
+        assert_eq!(graph.validate(), Err(GraphError::InputTaken(taken)));
+        // Its output is not a control, and it does not take one.
+        graph.connections = vec![wire(3, 1, 1)];
+        assert_eq!(graph.validate(), Err(GraphError::PortKind));
+        let lfo = NodeKind::Lfo {
+            wave: Waveshape::Sine,
+            rate: 1.0,
+        };
+        graph.nodes.push(node(4, lfo));
+        graph.connections = vec![wire(4, 3, 0)];
+        assert_eq!(graph.validate(), Err(GraphError::PortKind));
     }
 
     #[test]

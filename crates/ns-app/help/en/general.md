@@ -19,6 +19,7 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 
 ## Wires
 - Drag from an output pin to an input pin. An input takes one wire: a new one replaces the old one. An output can feed several inputs.
+- Double-click a wire that carries sound to put a Splitter in it, or drop such a wire on an empty part to end it with one: this dot hands a sound to several nodes. Right-click while pulling a wire to give it up.
 - Right-click a pin to unplug it.
 - Green round pins carry sound, orange square pins carry controls, purple triangles carry pictures. Only pins of the same kind can be wired.
 - A wire that would make a loop is refused.
@@ -50,6 +51,7 @@ The Theme menu changes the colours of the interface. System follows the light or
 ## Shortcuts
 - a: add a node under the pointer
 - m: disable or enable the node under the pointer
+- l: add a Splitter under the pointer, in the wire that is there if any
 - r: tidy up the nodes
 - Space: play or pause
 - F1: this help
