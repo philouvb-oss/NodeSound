@@ -10,7 +10,7 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph};
+use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, analysis::Normalization};
 
 use crate::playback::{Clips, Sound};
 
@@ -24,7 +24,7 @@ pub enum Rendering {
 }
 
 /// None if it could not be computed.
-type Computed = Option<Arc<AudioBuffer>>;
+type Computed = Option<(Arc<AudioBuffer>, Option<Normalization>)>;
 
 #[derive(Default)]
 struct Entry {
@@ -51,8 +51,15 @@ impl Stretches {
     /// The duration of the result of a node, once computed.
     pub fn seconds(&self, node: u32) -> Option<f64> {
         let entry = self.entries.get(&node)?;
-        let result = entry.result.as_ref()?;
+        let (result, _) = entry.result.as_ref()?;
         (entry.state == Rendering::Ready).then(|| result.seconds())
+    }
+
+    /// How a node normalized its sound, once computed.
+    pub fn normalization(&self, node: u32) -> Option<Normalization> {
+        let entry = self.entries.get(&node)?;
+        let (_, normalization) = entry.result.as_ref()?;
+        normalization.filter(|_| entry.state == Rendering::Ready)
     }
 
     pub fn clear(&mut self) {
@@ -120,12 +127,13 @@ impl Stretches {
                         let result =
                             ns_media::render_ahead(&upstream, id, &used, DEFAULT_SAMPLE_RATE);
                         // Failing to send only means the node is gone.
-                        let _ = sender.send(result.ok().map(Arc::new));
+                        let result = result.ok();
+                        let _ = sender.send(result.map(|r| (Arc::new(r.audio), r.normalization)));
                         ctx.request_repaint();
                     });
                 }
             }
-            if let Some(result) = &entry.result {
+            if let Some((result, _)) = &entry.result {
                 clips.insert(id, result.clone());
             }
         }

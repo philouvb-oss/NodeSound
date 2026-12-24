@@ -12,7 +12,7 @@ use std::{
 };
 
 pub use export::{Format, Report, Settings, export};
-pub use stretch::{prepare, render_ahead};
+pub use stretch::{Rendered, prepare, render_ahead};
 pub use video::{Picture, Reader, VideoInfo};
 pub use video_export::{Quality, VideoFormat, VideoJob, VideoSettings, export_video};
 
@@ -156,12 +156,12 @@ fn load_heard(
     }
     for node in graph.rendered_ahead() {
         if heard.contains(&node) {
-            let audio =
+            let rendered =
                 render_ahead(graph, node, &clips, sample_rate).map_err(|error| SourceError {
                     path: format!("node {node}"),
                     error,
                 })?;
-            clips.insert(node, Arc::new(audio));
+            clips.insert(node, Arc::new(rendered.audio));
         }
     }
     Ok(clips)
