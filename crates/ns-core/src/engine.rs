@@ -9,7 +9,7 @@ use std::{
 };
 
 use crate::{
-    AudioBuffer, Graph, GraphError, MAX_INPUTS, NodeKind, PortKind,
+    AudioBuffer, Graph, GraphError, LoopLength, MAX_INPUTS, NodeKind, PortKind,
     effects::{self, Effect},
     synth::{self, Generator},
 };
@@ -29,11 +29,13 @@ type Block = [Vec<f32>; 2];
 
 /// Times and lengths are in frames.
 enum Operation {
-    /// Plays `length` frames of a clip, from its frame `from`.
+    /// Plays `length` frames of a clip, from its frame `from`. It starts
+    /// again every `period` frames.
     Source {
         clip: Option<Arc<AudioBuffer>>,
         from: u64,
         length: u64,
+        period: u64,
     },
     /// Multiplies each side by a level: gain, pan and phase inversion.
     Level {
@@ -53,7 +55,7 @@ enum Operation {
     /// An effect with a memory, silent outside of `0..length`.
     Effect { effect: Effect, length: u64 },
     /// Adds the inputs together: mixer, output, and concatenation, whose
-    /// inputs never overlap.
+    /// inputs never overlap. Also what only moves its input in time.
     Sum,
 }
 
@@ -90,6 +92,9 @@ pub struct Plan {
     frames: u64,
     /// Largest level change from one sample to the next.
     ramp: f32,
+    /// How long before a position rendering has to start after a jump, for the
+    /// limiters to have heard what comes.
+    lead: usize,
     /// Where the next block is expected. Effects forget after a jump.
     next: Option<u64>,
 }
@@ -206,7 +211,18 @@ impl Plan {
                 | NodeKind::Pitch { .. }
                 | NodeKind::Speed { .. }
                 | NodeKind::Tempo { .. }
-                | NodeKind::Reverse => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                | NodeKind::Reverse
+                | NodeKind::Normalize { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                // Its clip is what it repeats.
+                NodeKind::Loop {
+                    length,
+                    times,
+                    seconds,
+                } => match (clips.get(&node).map_or(0, |c| c.frames() as u64), length) {
+                    (0, _) => 0,
+                    (period, LoopLength::Times) => period.saturating_mul(u64::from(*times)),
+                    (_, LoopLength::Seconds) => frames_in(*seconds),
+                },
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
                 // As long as its pictures, whatever its sound lasts.
                 NodeKind::VideoOutput => feeding(node)
@@ -217,6 +233,11 @@ impl Plan {
                     .next()
                     .unwrap_or(0)
                     .saturating_sub(frames_in(*head) + frames_in(*tail)),
+                NodeKind::Offset { before, after } => match inputs.next().unwrap_or(0) {
+                    // Nothing comes out of nothing.
+                    0 => 0,
+                    length => length + frames_in(*before) + frames_in(*after),
+                },
                 NodeKind::Concat { .. } => inputs.fold(0, u64::saturating_add),
                 kind @ (NodeKind::Oscillator { .. }
                 | NodeKind::Noise { .. }
@@ -240,6 +261,9 @@ impl Plan {
                 .map(|&(port, source)| {
                     let shift = match kinds[&node] {
                         NodeKind::Trim { head, .. } => frames_in(*head) as i64,
+                        // It gives later what it hears.
+                        NodeKind::Limiter { .. } => effects::lookahead(sample_rate) as i64,
+                        NodeKind::Offset { before, .. } => -(frames_in(*before) as i64),
                         NodeKind::Concat { .. } => {
                             let shift = -(before as i64);
                             before += lengths[&source];
@@ -256,6 +280,8 @@ impl Plan {
         let mut steps: Vec<Step> = Vec::new();
         let mut indices: HashMap<(u32, i64), usize> = HashMap::new();
         let mut outputs = Vec::new();
+        // For each step, the lookaheads of the limiters up to it.
+        let mut leads: Vec<usize> = Vec::new();
         let mut frames = 0;
         let mut stack: Vec<(u32, i64, bool)> = roots.iter().map(|&n| (n, 0, false)).collect();
         while let Some((node, offset, inputs_done)) = stack.pop() {
@@ -282,15 +308,20 @@ impl Plan {
                 | NodeKind::Pitch { .. }
                 | NodeKind::Speed { .. }
                 | NodeKind::Tempo { .. }
-                | NodeKind::Reverse => Operation::Source {
+                | NodeKind::Reverse
+                | NodeKind::Normalize { .. }
+                | NodeKind::Loop { .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: 0,
                     length: lengths[&node],
+                    // Only a loop is longer than its clip.
+                    period: clips.get(&node).map_or(1, |c| c.frames().max(1) as u64),
                 },
                 NodeKind::Video { start, end, .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: part(node, start, end).0,
                     length: lengths[&node],
+                    period: lengths[&node].max(1),
                 },
                 NodeKind::Gain { db, depth } => {
                     let level = [10f32.powf(db / 20.0); 2];
@@ -338,6 +369,7 @@ impl Plan {
                     length: lengths[&node],
                 },
                 NodeKind::Concat { .. }
+                | NodeKind::Offset { .. }
                 | NodeKind::Mixer { .. }
                 | NodeKind::Meter
                 | NodeKind::Waveform
@@ -347,6 +379,7 @@ impl Plan {
                 NodeKind::Filter { .. }
                 | NodeKind::Equalizer { .. }
                 | NodeKind::Compressor { .. }
+                | NodeKind::Limiter { .. }
                 | NodeKind::Delay { .. }
                 | NodeKind::Reverb { .. } => match Effect::new(kinds[&node], sample_rate) {
                     Some(effect) => Operation::Effect {
@@ -371,6 +404,12 @@ impl Plan {
                     None => inputs.push(index),
                 }
             }
+            let before = inputs.iter().chain(controls.iter().flatten());
+            let own = match kinds[&node] {
+                NodeKind::Limiter { .. } => effects::lookahead(sample_rate),
+                _ => 0,
+            };
+            leads.push(own + before.map(|&index| leads[index]).max().unwrap_or(0));
             indices.insert((node, offset), steps.len());
             steps.push(Step {
                 node,
@@ -390,6 +429,7 @@ impl Plan {
             buffers,
             outputs,
             frames,
+            lead: leads.into_iter().max().unwrap_or(0),
             ramp: 1.0 / (RAMP_SECONDS * sample_rate as f32),
             next: None,
         })
@@ -467,7 +507,6 @@ impl Plan {
     pub fn render(&mut self, position: u64, left: &mut [f32], right: &mut [f32]) {
         let length = left.len();
         debug_assert!(length <= MAX_BLOCK && right.len() == length);
-        let ramp = self.ramp;
         if self.next != Some(position) {
             for step in &mut self.steps {
                 match &mut step.operation {
@@ -476,8 +515,33 @@ impl Plan {
                     _ => {}
                 }
             }
+            // Heard by the limiters, but by nobody else.
+            let mut start = position as i64 - self.lead as i64;
+            while start < position as i64 {
+                let block = (position as i64 - start).min(MAX_BLOCK as i64);
+                self.advance(start, block as usize);
+                start += block;
+            }
         }
         self.next = Some(position + length as u64);
+        self.advance(position as i64, length);
+        left.fill(0.0);
+        right.fill(0.0);
+        for &output in &self.outputs {
+            let [a, b] = &self.buffers[output];
+            left.iter_mut()
+                .zip(a)
+                .for_each(|(sum, value)| *sum += value);
+            right
+                .iter_mut()
+                .zip(b)
+                .for_each(|(sum, value)| *sum += value);
+        }
+    }
+
+    /// Computes the next `length` frames of every step, from `position`.
+    fn advance(&mut self, position: i64, length: usize) {
+        let ramp = self.ramp;
         for (index, step) in self.steps.iter_mut().enumerate() {
             let (earlier, rest) = self.buffers.split_at_mut(index);
             let output = &mut rest[0];
@@ -491,7 +555,7 @@ impl Plan {
                 }
             }
             // The time of this node at the first sample of the block.
-            let start = position as i64 + step.offset;
+            let start = position + step.offset;
             let [first, second] = output;
             let [control, other] = step
                 .controls
@@ -525,12 +589,13 @@ impl Plan {
                     clip: Some(clip),
                     from,
                     length,
+                    period,
                 } => {
                     for ((a, b), time) in frames {
                         let Some(time) = u64::try_from(time).ok().filter(|t| t < length) else {
                             continue;
                         };
-                        let time = (*from + time) as usize;
+                        let time = (*from + time % *period) as usize;
                         // A mono clip feeds both sides.
                         *a = clip.channels[0][time];
                         *b = clip.channels[1.min(clip.channels.len() - 1)][time];
@@ -595,18 +660,6 @@ impl Plan {
                 | Operation::Effect { .. }
                 | Operation::Generator(_) => {}
             }
-        }
-        left.fill(0.0);
-        right.fill(0.0);
-        for &output in &self.outputs {
-            let [a, b] = &self.buffers[output];
-            left.iter_mut()
-                .zip(a)
-                .for_each(|(sum, value)| *sum += value);
-            right
-                .iter_mut()
-                .zip(b)
-                .for_each(|(sum, value)| *sum += value);
         }
     }
 }
@@ -854,6 +907,165 @@ pub(crate) mod tests {
         let clips = HashMap::from([(0, counting(10, 3)), (1, counting(20, 3))]);
         let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
         assert_eq!(whole(&mut plan), [12.0, 20.0, 21.0]);
+    }
+
+    fn offset(before: u32, after: u32) -> NodeKind {
+        NodeKind::Offset {
+            before: seconds(before),
+            after: seconds(after),
+        }
+    }
+
+    #[test]
+    fn offset_adds_silence_around() {
+        let graph = graph(
+            &[file(), offset(2, 3), NodeKind::Output],
+            &[(0, 1, 0), (1, 2, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [0.0, 0.0, 1.0, 2.0, 0.0, 0.0, 0.0]);
+        // Without a sound, there is nothing to move.
+        let mut plan = Plan::new(&graph, &HashMap::new(), RATE).unwrap();
+        assert!(whole(&mut plan).is_empty());
+    }
+
+    #[test]
+    fn offset_delays_a_sound_in_a_mix() {
+        let graph = graph(
+            &[
+                file(),
+                file(),
+                offset(2, 0),
+                NodeKind::Mixer { inputs: 2 },
+                NodeKind::Output,
+            ],
+            &[(0, 3, 0), (1, 2, 0), (2, 3, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 3)), (1, counting(10, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 13.0, 11.0]);
+    }
+
+    #[test]
+    fn offset_spaces_a_concatenation() {
+        let graph = graph(
+            &[file(), offset(1, 2), file(), CONCAT, NodeKind::Output],
+            &[(0, 1, 0), (1, 3, 0), (2, 3, 1), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, counting(1, 2)), (2, counting(10, 2))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), [0.0, 1.0, 2.0, 0.0, 0.0, 10.0, 11.0]);
+    }
+
+    /// `counting(1, 3)` through a loop.
+    fn looped(length: LoopLength, times: u32, frames: u32) -> Plan {
+        let repeat = NodeKind::Loop {
+            length,
+            times,
+            seconds: seconds(frames),
+        };
+        let graph = graph(&[file(), repeat, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+        // What feeds a node rendered ahead is its clip.
+        let clips = HashMap::from([(1, counting(1, 3))]);
+        Plan::new(&graph, &clips, RATE).unwrap()
+    }
+
+    #[test]
+    fn loops_a_number_of_times_or_for_a_duration() {
+        let mut plan = looped(LoopLength::Times, 2, 99);
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 3.0, 1.0, 2.0, 3.0]);
+        let mut plan = looped(LoopLength::Seconds, 99, 5);
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 3.0, 1.0, 2.0]);
+        // Shorter than the sound itself.
+        let mut plan = looped(LoopLength::Seconds, 99, 2);
+        assert_eq!(whole(&mut plan), [1.0, 2.0]);
+    }
+
+    #[test]
+    fn many_loops_are_one_step_and_can_be_entered_anywhere() {
+        let mut plan = looped(LoopLength::Times, 1000, 0);
+        assert_eq!(plan.frames(), 3000);
+        assert_eq!(plan.steps.len(), 2);
+        let expected = [3.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0];
+        assert_eq!(render(&mut plan, 2996).0, expected);
+    }
+
+    /// A mono clip through `limiters` limiters at -6 dB, releasing in 20 ms.
+    fn limited(samples: &[f32], limiters: u32) -> Plan {
+        let mut kinds = vec![file()];
+        let limiter = NodeKind::Limiter {
+            ceiling: -6.0,
+            release: 20.0,
+        };
+        kinds.extend((0..limiters).map(|_| limiter.clone()));
+        kinds.push(NodeKind::Output);
+        let wires: Vec<_> = (0..=limiters).map(|id| (id, id + 1, 0)).collect();
+        let clip = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![samples.to_vec()],
+        };
+        let clips = HashMap::from([(0, Arc::new(clip))]);
+        Plan::new(&graph(&kinds, &wires), &clips, RATE).unwrap()
+    }
+
+    /// Repeatable noise between -`level` and `level`.
+    fn noise(level: f32, frames: usize) -> Vec<f32> {
+        let mut seed = 1u32;
+        let next = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            ((seed >> 8) as f32 / (1 << 23) as f32 - 1.0) * level
+        };
+        std::iter::repeat_with(next).take(frames).collect()
+    }
+
+    #[test]
+    fn a_limiter_leaves_what_is_under_its_ceiling() {
+        let sound = noise(0.5, 5000);
+        for limiters in 1..=3 {
+            // From the first sample to the last, at the same time.
+            assert_eq!(whole(&mut limited(&sound, limiters)), sound);
+        }
+    }
+
+    #[test]
+    fn a_limiter_holds_its_ceiling() {
+        let ceiling = 10f32.powf(-6.0 / 20.0);
+        let mut sound = noise(8.0, 5000);
+        // Quiet, then peaks at the very start and end and across blocks.
+        sound.extend(vec![0.01; 15_000]);
+        for at in [0, 6000, 7167, 7168, 19_999] {
+            sound[at] = -20.0;
+        }
+        for limiters in 1..=2 {
+            let limited = whole(&mut limited(&sound, limiters));
+            assert_eq!(limited.len(), sound.len());
+            for (at, (out, before)) in limited.iter().zip(&sound).enumerate() {
+                assert!(out.abs() <= ceiling, "{at}: {out}");
+                // Turned down, neither moved nor turned over.
+                assert!(out * before >= 0.0 && out.abs() <= before.abs(), "{at}");
+            }
+            for at in [0, 6000, 19_999] {
+                assert!(limited[at] < -0.95 * ceiling, "{at}: {}", limited[at]);
+            }
+            // Long after a peak, the sound is as it was.
+            assert_eq!(limited[19_500], 0.01);
+        }
+    }
+
+    #[test]
+    fn a_limiter_can_be_entered_anywhere() {
+        let mut sound = noise(0.4, 20_000);
+        sound[9_004] = 3.0;
+        let expected = whole(&mut limited(&sound, 2));
+        let mut plan = limited(&sound, 2);
+        for start in [9_000usize, 12, 15_000] {
+            let (left, _) = render(&mut plan, start as u64);
+            for (at, sample) in left.iter().enumerate() {
+                let expected = expected[start + at];
+                assert!((sample - expected).abs() < 1e-3, "{start} + {at}");
+            }
+        }
     }
 
     #[test]

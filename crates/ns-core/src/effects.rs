@@ -1,7 +1,10 @@
 //! Processors that remember what they heard: filters, equalizer, compressor,
-//! delay and reverberation.
+//! limiter, delay and reverberation.
 
-use std::f32::consts::{FRAC_1_SQRT_2, TAU};
+use std::{
+    collections::VecDeque,
+    f32::consts::{FRAC_1_SQRT_2, TAU},
+};
 
 use crate::{FilterMode, NodeKind, synth::MAX_OCTAVES};
 
@@ -10,6 +13,8 @@ pub const MAX_DELAY: f32 = 5.0;
 /// Longest decay of the reverberation, in seconds.
 pub const MAX_DECAY: f32 = 10.0;
 pub const MAX_FEEDBACK: f32 = 0.95;
+/// How far ahead a limiter listens, in seconds.
+const LOOKAHEAD: f64 = 0.005;
 /// Longest tail kept after the end of a sound, in seconds.
 const MAX_TAIL: f32 = 20.0;
 
@@ -139,6 +144,109 @@ impl Compressor {
             *b *= gain;
         }
     }
+}
+
+/// Listens ahead, so that the level is already down when a peak comes.
+pub struct Limiter {
+    ceiling: f32,
+    release: f64,
+    /// The sound, waiting for what comes after it to be heard.
+    lines: [Line; 2],
+    /// Peaks heard ahead that no later one exceeds, with their times, the
+    /// highest first.
+    peaks: VecDeque<(u64, f32)>,
+    time: u64,
+    /// Gain that falls at once and rises slowly: too slowly for `f32`, in
+    /// which it would stop before 1.
+    gain: f64,
+    /// The last gains, averaged so that the level moves smoothly. Each is low
+    /// enough for the sample coming out, and so is their mean.
+    gains: Vec<f32>,
+    sum: f64,
+}
+
+impl Limiter {
+    fn new(ceiling: f32, release: f32, sample_rate: u32) -> Self {
+        let window = lookahead(sample_rate) + 1;
+        let release = f64::from(release.clamp(1.0, 5_000.0)) * 0.001 * f64::from(sample_rate);
+        Self {
+            ceiling: from_decibels(ceiling.clamp(-60.0, 0.0)),
+            release: (-1.0 / release).exp(),
+            lines: [Line::new(window, window), Line::new(window, window)],
+            peaks: VecDeque::with_capacity(window + 1),
+            time: 0,
+            gain: 1.0,
+            gains: vec![1.0; window],
+            sum: window as f64,
+        }
+    }
+
+    /// What comes out is what came in a lookahead earlier. Both channels are
+    /// turned down together, to keep the stereo image.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let window = self.gains.len() as u64;
+        for (a, b) in left.iter_mut().zip(right) {
+            let level = a.abs().max(b.abs());
+            while self.peaks.back().is_some_and(|peak| peak.1 <= level) {
+                self.peaks.pop_back();
+            }
+            self.peaks.push_back((self.time, level));
+            while self
+                .peaks
+                .front()
+                .is_some_and(|p| p.0 + window <= self.time)
+            {
+                self.peaks.pop_front();
+            }
+            let highest = self.peaks.front().map_or(0.0, |peak| peak.1);
+            let needed = if highest > self.ceiling {
+                f64::from(self.ceiling / highest)
+            } else {
+                1.0
+            };
+            let risen = 1.0 - self.release * (1.0 - self.gain);
+            // Back to exactly 1 in the end, to leave the sound untouched.
+            let risen = if risen > 0.99999 { 1.0 } else { risen };
+            self.gain = risen.min(needed);
+            let oldest = &mut self.gains[(self.time % window) as usize];
+            let newest = self.gain as f32;
+            self.sum += f64::from(newest) - f64::from(*oldest);
+            *oldest = newest;
+            self.time += 1;
+            let gain = (self.sum / window as f64) as f32;
+            for (line, sample) in self.lines.iter_mut().zip([a, b]) {
+                line.write(*sample);
+                // Rounding, or a ceiling just lowered, could still exceed it.
+                *sample = (line.read() * gain).clamp(-self.ceiling, self.ceiling);
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.lines.iter_mut().for_each(Line::reset);
+        self.peaks.clear();
+        self.time = 0;
+        self.gain = 1.0;
+        self.gains.fill(1.0);
+        self.sum = self.gains.len() as f64;
+    }
+
+    fn take_memory(&mut self, old: &mut Limiter) {
+        if self.gains.len() != old.gains.len() {
+            return;
+        }
+        for (new, old) in self.lines.iter_mut().zip(&mut old.lines) {
+            new.take_memory(old);
+        }
+        std::mem::swap(&mut self.peaks, &mut old.peaks);
+        std::mem::swap(&mut self.gains, &mut old.gains);
+        (self.time, self.gain, self.sum) = (old.time, old.gain, old.sum);
+    }
+}
+
+/// How many samples later a limiter gives what it hears.
+pub fn lookahead(sample_rate: u32) -> usize {
+    (LOOKAHEAD * f64::from(sample_rate)).round() as usize
 }
 
 /// A ring of past samples.
@@ -295,6 +403,7 @@ pub enum Effect {
     /// A filter and how its control moves it.
     Filter(Biquad, Sweep),
     Compressor(Compressor),
+    Limiter(Limiter),
     Delay(Delay),
     Reverb(Box<Reverb>),
 }
@@ -353,6 +462,9 @@ impl Effect {
                     envelope: 0.0,
                 })
             }
+            NodeKind::Limiter { ceiling, release } => {
+                Self::Limiter(Limiter::new(ceiling, release, sample_rate))
+            }
             NodeKind::Delay {
                 time,
                 feedback,
@@ -405,6 +517,7 @@ impl Effect {
                 }
             }
             Self::Compressor(compressor) => compressor.process(left, right),
+            Self::Limiter(limiter) => limiter.process(left, right),
             Self::Delay(delay) => {
                 delay.process(0, left);
                 delay.process(1, right);
@@ -422,6 +535,7 @@ impl Effect {
             Self::Bands(bands) => bands.iter_mut().for_each(|b| b.state = [[0.0; 2]; 2]),
             Self::Filter(band, _) => band.state = [[0.0; 2]; 2],
             Self::Compressor(compressor) => compressor.envelope = 0.0,
+            Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
             Self::Reverb(reverb) => {
                 for channel in &mut reverb.channels {
@@ -446,6 +560,7 @@ impl Effect {
             }
             (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
             (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
+            (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
                 for (new, old) in new.lines.iter_mut().zip(&mut old.lines) {
                     new.take_memory(old);
@@ -552,6 +667,39 @@ mod tests {
         let notch = filter(FilterMode::Notch);
         assert!(response(&notch, 1_000.0) < -40.0);
         assert!(response(&notch, 100.0).abs() < 0.2);
+    }
+
+    #[test]
+    fn the_slowest_release_comes_back_whole() {
+        let limiter = NodeKind::Limiter {
+            ceiling: -12.0,
+            release: 1_000.0,
+        };
+        let mut input = vec![0.1; 14 * RATE as usize];
+        input[0] = 1.0;
+        let output = run(&limiter, &input);
+        assert!(output[RATE as usize] < 0.09);
+        assert_eq!(output[output.len() - 1], 0.1);
+    }
+
+    #[test]
+    fn a_new_ceiling_holds_at_once() {
+        let limiter = |ceiling| NodeKind::Limiter {
+            ceiling,
+            release: 100.0,
+        };
+        let mut old = Effect::new(&limiter(0.0), RATE).unwrap();
+        let input = tone(440.0, 3.0);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        old.process(&mut left, &mut right, None);
+        assert!(peak(&left) <= 1.0 && peak(&left) > 0.99);
+        let mut new = Effect::new(&limiter(-12.0), RATE).unwrap();
+        new.take_memory(&mut old);
+        let (mut left, mut right) = (input.clone(), input);
+        new.process(&mut left, &mut right, None);
+        assert!(peak(&left) <= from_decibels(-12.0));
+        // It went on from what was waiting.
+        assert!(peak(&left[..lookahead(RATE)]) > 0.1);
     }
 
     #[test]

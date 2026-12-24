@@ -335,6 +335,16 @@ node.trim:
   fr: "Découpe"
   nl: "Bijsnijden"
 
+node.offset:
+  en: "Offset"
+  fr: "Décalage"
+  nl: "Verschuiving"
+
+node.loop:
+  en: "Loop"
+  fr: "Boucle"
+  nl: "Herhalen"
+
 node.pan:
   en: "Pan"
   fr: "Panoramique"
@@ -389,6 +399,26 @@ trim.tail:
   en: "Cut from the end"
   fr: "Retirer à la fin"
   nl: "Aan het einde wegknippen"
+
+offset.before:
+  en: "Silence before"
+  fr: "Silence avant"
+  nl: "Stilte ervoor"
+
+offset.after:
+  en: "Silence after"
+  fr: "Silence après"
+  nl: "Stilte erna"
+
+loop.times:
+  en: "Number of times"
+  fr: "Nombre de fois"
+  nl: "Aantal keren"
+
+loop.seconds:
+  en: "Duration"
+  fr: "Durée"
+  nl: "Duur"
 
 pan.center:
   en: "Centre"
@@ -459,6 +489,16 @@ node.compressor:
   en: "Compressor"
   fr: "Compresseur"
   nl: "Compressor"
+
+node.limiter:
+  en: "Limiter"
+  fr: "Limiteur"
+  nl: "Limiter"
+
+node.normalize:
+  en: "Normalize"
+  fr: "Normalisation"
+  nl: "Normaliseren"
 
 node.delay:
   en: "Delay"
@@ -544,6 +584,36 @@ compressor.makeup:
   en: "Make-up gain"
   fr: "Gain de compensation"
   nl: "Compensatieversterking"
+
+limiter.ceiling:
+  en: "Ceiling"
+  fr: "Plafond"
+  nl: "Plafond"
+
+normalize.peak:
+  en: "Peak"
+  fr: "Crête"
+  nl: "Piek"
+
+normalize.loudness:
+  en: "Loudness"
+  fr: "Volume perçu"
+  nl: "Luidheid"
+
+normalize.gain:
+  en: "Gain: %{n} dB"
+  fr: "Gain : %{n} dB"
+  nl: "Versterking: %{n} dB"
+
+normalize.limited:
+  en: "Held back by the peaks"
+  fr: "Limité par les crêtes"
+  nl: "Beperkt door de pieken"
+
+normalize.limited_hint:
+  en: "The loudness asked for would clip. Put a Compressor or a Limiter before this node to reach it."
+  fr: "Le volume demandé ferait écrêter le son. Placez un Compresseur ou un Limiteur avant ce nœud pour l'atteindre."
+  nl: "De gevraagde luidheid zou oversturen. Zet een Compressor of Limiter vóór dit knooppunt om die te halen."
 
 delay.time:
   en: "Time"

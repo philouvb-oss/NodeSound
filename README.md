@@ -59,6 +59,8 @@ Solarized light or high contrast.
 | Gain | Changes the level |
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
+| Offset | Adds silence before and after, to place a sound in a mix |
+| Loop | Repeats a sound, a number of times or for a duration |
 | Pan | Moves the sound to the left or right |
 | Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |
@@ -66,6 +68,8 @@ Solarized light or high contrast.
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
 | Compressor | Turns down what is loud |
+| Limiter | Keeps the sound under a ceiling, so that it never clips |
+| Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
 | Pitch | Raises or lowers the pitch, keeping the duration |

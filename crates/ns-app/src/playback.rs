@@ -263,13 +263,18 @@ impl Playback {
 
 #[cfg(test)]
 mod tests {
-    use ns_core::{Node, Port};
+    use ns_core::{LoopLength, Node, Port};
 
     use super::*;
 
     #[test]
     fn nodes_before_a_change_of_time_have_no_position() {
-        for changing in [NodeKind::Speed { speed: 2.0 }, NodeKind::Reverse] {
+        let repeat = NodeKind::Loop {
+            length: LoopLength::Times,
+            times: 2,
+            seconds: 0.0,
+        };
+        for changing in [NodeKind::Speed { speed: 2.0 }, NodeKind::Reverse, repeat] {
             let kinds = [NodeKind::Meter, changing, NodeKind::Output];
             let graph = Graph {
                 nodes: (0..)

@@ -26,3 +26,7 @@
 - [x] 23. Reverse node (v0.5.2)
 - [x] 24. Interface themes (v0.6.0)
 - [x] 25. Tidy up the nodes (v0.6.1)
+- [x] 26. Offset node
+- [x] 27. Loop node
+- [x] 28. Limiter node
+- [x] 29. Normalize node (v0.7.0)

@@ -36,6 +36,24 @@ pub enum NoiseColor {
     Pink,
 }
 
+/// What a normalized sound is measured by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Measure {
+    /// Its highest sample.
+    Peak,
+    /// How loud it seems, in LUFS.
+    Loudness,
+}
+
+/// What says how long a loop lasts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LoopLength {
+    Times,
+    Seconds,
+}
+
 /// What a wire carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PortKind {
@@ -89,6 +107,17 @@ pub enum NodeKind {
         head: f64,
         tail: f64,
     },
+    /// Adds silence before and after, in seconds.
+    Offset {
+        before: f64,
+        after: f64,
+    },
+    /// Repeats the sound, a number of `times` or for some `seconds`.
+    Loop {
+        length: LoopLength,
+        times: u32,
+        seconds: f64,
+    },
     /// Moves the sound to the left (-1) or to the right (1).
     Pan {
         pan: f32,
@@ -133,6 +162,17 @@ pub enum NodeKind {
         attack: f32,
         release: f32,
         makeup: f32,
+    },
+    /// Never lets a sample exceed the ceiling. Release in milliseconds.
+    Limiter {
+        ceiling: f32,
+        release: f32,
+    },
+    /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`.
+    Normalize {
+        measure: Measure,
+        peak: f32,
+        lufs: f32,
     },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
@@ -219,9 +259,12 @@ impl NodeKind {
             | Self::Envelope { .. } => 0,
             Self::Fade { .. }
             | Self::Trim { .. }
+            | Self::Offset { .. }
             | Self::Invert { .. }
             | Self::Equalizer { .. }
             | Self::Compressor { .. }
+            | Self::Limiter { .. }
+            | Self::Normalize { .. }
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter
@@ -232,6 +275,7 @@ impl NodeKind {
             | Self::Speed { .. }
             | Self::Tempo { .. }
             | Self::Reverse
+            | Self::Loop { .. }
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
@@ -248,7 +292,12 @@ impl NodeKind {
     pub fn renders_ahead(&self) -> bool {
         matches!(
             self,
-            Self::Pitch { .. } | Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse
+            Self::Pitch { .. }
+                | Self::Speed { .. }
+                | Self::Tempo { .. }
+                | Self::Reverse
+                | Self::Loop { .. }
+                | Self::Normalize { .. }
         )
     }
 
@@ -256,7 +305,7 @@ impl NodeKind {
     pub fn changes_time(&self) -> bool {
         matches!(
             self,
-            Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse
+            Self::Speed { .. } | Self::Tempo { .. } | Self::Reverse | Self::Loop { .. }
         )
     }
 

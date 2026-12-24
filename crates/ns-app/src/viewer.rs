@@ -8,8 +8,8 @@ use egui_snarl::{
     ui::{PinInfo, SnarlPin, SnarlViewer},
 };
 use ns_core::{
-    DEFAULT_SAMPLE_RATE, FilterMode, MAX_INPUTS, NodeKind, NoiseColor, PortKind, Waveshape,
-    creates_cycle,
+    DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind, NoiseColor,
+    PortKind, Waveshape, analysis, creates_cycle,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
@@ -28,6 +28,13 @@ use crate::{
     views::{Views, is_view, show_disabled},
 };
 
+/// Longest fade or cut, in seconds.
+const MAX_TIME: f64 = 36_000.0;
+/// Longest silence added.
+const MAX_OFFSET: f64 = 3_600.0;
+/// Most repetitions, and longest loop in seconds.
+const MAX_LOOPS: u32 = 1_000;
+const MAX_LOOP: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
 
 /// Every node that can be added, with its initial settings, in menu order.
@@ -77,6 +84,15 @@ pub fn default_kinds() -> Vec<NodeKind> {
             head: 0.0,
             tail: 0.0,
         },
+        NodeKind::Offset {
+            before: 1.0,
+            after: 0.0,
+        },
+        NodeKind::Loop {
+            length: LoopLength::Times,
+            times: 2,
+            seconds: 30.0,
+        },
         NodeKind::Pan {
             pan: 0.0,
             depth: 1.0,
@@ -105,6 +121,15 @@ pub fn default_kinds() -> Vec<NodeKind> {
             attack: 10.0,
             release: 150.0,
             makeup: 0.0,
+        },
+        NodeKind::Limiter {
+            ceiling: -1.0,
+            release: 100.0,
+        },
+        NodeKind::Normalize {
+            measure: Measure::Peak,
+            peak: -1.0,
+            lufs: -14.0,
         },
         NodeKind::Delay {
             time: 0.3,
@@ -167,6 +192,8 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Gain { .. } => t!("node.gain"),
         NodeKind::Fade { .. } => t!("node.fade"),
         NodeKind::Trim { .. } => t!("node.trim"),
+        NodeKind::Offset { .. } => t!("node.offset"),
+        NodeKind::Loop { .. } => t!("node.loop"),
         NodeKind::Pan { .. } => t!("node.pan"),
         NodeKind::Invert { .. } => t!("node.invert"),
         NodeKind::Mixer { .. } => t!("node.mixer"),
@@ -174,6 +201,8 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Filter { .. } => t!("node.filter"),
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
+        NodeKind::Limiter { .. } => t!("node.limiter"),
+        NodeKind::Normalize { .. } => t!("node.normalize"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
@@ -343,7 +372,7 @@ fn describe(clip: &Clip) -> String {
 }
 
 /// Labelled durations, in seconds.
-fn times(ui: &mut Ui, fields: [(&str, &mut f64); 2]) {
+fn times(ui: &mut Ui, most: f64, fields: [(&str, &mut f64); 2]) {
     ui.vertical(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
         for (label, value) in fields {
@@ -351,7 +380,7 @@ fn times(ui: &mut Ui, fields: [(&str, &mut f64); 2]) {
                 ui.label(t!(label));
                 ui.add(
                     egui::DragValue::new(value)
-                        .range(0.0..=36_000.0)
+                        .range(0.0..=most)
                         .speed(0.05)
                         .max_decimals(3)
                         .suffix(" s"),
@@ -761,10 +790,17 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 });
             }
             NodeKind::Fade { fade_in, fade_out } => {
-                times(ui, [("fade.in", fade_in), ("fade.out", fade_out)]);
+                times(ui, MAX_TIME, [("fade.in", fade_in), ("fade.out", fade_out)]);
             }
             NodeKind::Trim { head, tail } => {
-                times(ui, [("trim.head", head), ("trim.tail", tail)]);
+                times(ui, MAX_TIME, [("trim.head", head), ("trim.tail", tail)]);
+            }
+            NodeKind::Offset { before, after } => {
+                times(
+                    ui,
+                    MAX_OFFSET,
+                    [("offset.before", before), ("offset.after", after)],
+                );
             }
             NodeKind::Pan { pan, depth } => {
                 ui.vertical(|ui| {
@@ -811,6 +847,47 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "eq.mid", gain_slider(mid));
                 row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
                 row(ui, "eq.high", gain_slider(high));
+            }),
+            NodeKind::Normalize {
+                measure,
+                peak,
+                lufs,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(measure, Measure::Peak, t!("normalize.peak"));
+                        ui.selectable_value(measure, Measure::Loudness, t!("normalize.loudness"));
+                    });
+                    let slider = match measure {
+                        Measure::Peak => egui::Slider::new(peak, -24.0..=0.0).suffix(" dB"),
+                        Measure::Loudness => egui::Slider::new(lufs, -40.0..=-5.0).suffix(" LUFS"),
+                    };
+                    ui.add(slider.max_decimals(1));
+                    if disabled {
+                        return;
+                    }
+                    if let Some(applied) = self.stretches.normalization(id) {
+                        let gain = format!("{:+.1}", analysis::decibels(applied.gain));
+                        ui.weak(t!("normalize.gain", n = gain));
+                        if applied.limited {
+                            ui.colored_label(ui.visuals().warn_fg_color, t!("normalize.limited"))
+                                .on_hover_text(t!("normalize.limited_hint"));
+                        }
+                    }
+                    rendering_state(ui, self.stretches.state(id));
+                });
+            }
+            NodeKind::Limiter { ceiling, release } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(ceiling, -24.0..=0.0)
+                    .max_decimals(1)
+                    .suffix(" dB");
+                row(ui, "limiter.ceiling", slider);
+                let slider = egui::Slider::new(release, 1.0..=1_000.0)
+                    .logarithmic(true)
+                    .max_decimals(1)
+                    .suffix(" ms");
+                row(ui, "compressor.release", slider);
             }),
             NodeKind::Compressor {
                 threshold,
@@ -860,6 +937,42 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     if !disabled {
                         rendered_length(ui, self.stretches, id);
                     }
+                });
+            }
+            NodeKind::Loop {
+                length,
+                times,
+                seconds,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(length, LoopLength::Times, t!("loop.times"));
+                        ui.selectable_value(length, LoopLength::Seconds, t!("loop.seconds"));
+                    });
+                    match length {
+                        LoopLength::Times => {
+                            let value = egui::DragValue::new(times).range(1..=MAX_LOOPS);
+                            ui.add(value.speed(0.1).prefix("× "));
+                        }
+                        LoopLength::Seconds => {
+                            let value = egui::DragValue::new(seconds).range(0.0..=MAX_LOOP);
+                            ui.add(value.speed(0.1).max_decimals(3).suffix(" s"));
+                        }
+                    }
+                    if disabled {
+                        return;
+                    }
+                    // What was computed is what is repeated.
+                    if let Some(once) = self.stretches.seconds(id) {
+                        let whole = match length {
+                            _ if once == 0.0 => 0.0,
+                            LoopLength::Times => once * f64::from(*times),
+                            LoopLength::Seconds => *seconds,
+                        };
+                        ui.weak(t!("stretch.duration", n = duration(whole)));
+                    }
+                    rendering_state(ui, self.stretches.state(id));
                 });
             }
             NodeKind::Reverse => {
