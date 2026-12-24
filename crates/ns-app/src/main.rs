@@ -8,6 +8,7 @@ mod history;
 mod library;
 mod playback;
 mod quick_add;
+mod recent;
 mod splitter;
 mod stretch;
 mod theme;

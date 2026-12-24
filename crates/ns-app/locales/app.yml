@@ -15,6 +15,16 @@ menu.open:
   fr: "Ouvrir…"
   nl: "Openen…"
 
+menu.recent:
+  en: "Open recent"
+  fr: "Ouvrir un projet récent"
+  nl: "Recent project openen"
+
+menu.clear_recent:
+  en: "Clear list"
+  fr: "Effacer la liste"
+  nl: "Lijst wissen"
+
 menu.save:
   en: "Save"
   fr: "Enregistrer"

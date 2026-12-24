@@ -21,6 +21,7 @@ use crate::{
     library::{Library, State},
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
+    recent::Recent,
     splitter::{self, Wire},
     stretch::{Rendering, Stretches},
     theme::Theme,
@@ -51,10 +52,11 @@ const HELP: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::F1);
 const REDO_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
 
 /// What the user asked to do with the current project.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Action {
     New,
     Open,
+    OpenRecent(PathBuf),
     Quit,
 }
 
@@ -99,6 +101,7 @@ pub struct App {
     help: Help,
     stretches: Stretches,
     theme: Theme,
+    recent: Recent,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
     /// Where the view of the editor goes in the next frame.
@@ -123,6 +126,7 @@ impl App {
         theme.apply(&cc.egui_ctx);
         let mut app = Self {
             theme,
+            recent: cc.storage.map(Recent::load).unwrap_or_default(),
             ..Self::default()
         };
         if let Some(path) = project {
@@ -164,6 +168,7 @@ impl App {
                     self.open(path);
                 }
             }
+            Action::OpenRecent(path) => self.open(path),
             Action::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -185,6 +190,7 @@ impl App {
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
                 self.history.reset(self.saved.clone());
+                self.recent.add(&path);
                 self.path = Some(path);
             }
             Err(error) => self.report("error.open", &path, &error),
@@ -222,10 +228,15 @@ impl App {
                 None => return,
             },
         };
+        self.save_to(path);
+    }
+
+    fn save_to(&mut self, path: PathBuf) {
         let graph = to_graph(&self.snarl);
         match ns_core::save(&path, &graph) {
             Ok(()) => {
                 self.saved = graph;
+                self.recent.add(&path);
                 self.path = Some(path);
             }
             Err(error) => self.report("error.save", &path, &error),
@@ -288,6 +299,9 @@ impl App {
                 }
                 if item(ui, "menu.open", &OPEN) {
                     self.request(Action::Open, &ctx);
+                }
+                if let Some(path) = self.recent.menu(ui) {
+                    self.request(Action::OpenRecent(path), &ctx);
                 }
                 if item(ui, "menu.save", &SAVE) {
                     self.save(false);
@@ -363,7 +377,7 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
-        if let Some(action) = self.pending {
+        if let Some(action) = self.pending.clone() {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label(t!("dialog.unsaved"));
                 ui.horizontal(|ui| {
@@ -751,6 +765,7 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
         storage.set_string(THEME_KEY, self.theme.code().to_owned());
+        self.recent.save(storage);
     }
 }
 
@@ -1388,6 +1403,121 @@ mod tests {
         assert_eq!(wires(&app), [(0, 1)]);
         window(&mut app, &ctx, vec![press(Key::M), text("m")]);
         assert!(app.snarl.nodes().all(|node| !node.disabled));
+    }
+
+    /// Where a text is drawn, by its centre.
+    fn find(app: &mut App, ctx: &egui::Context, text: &str) -> Option<Pos2> {
+        fn inside(shape: &egui::Shape, text: &str) -> Option<Pos2> {
+            match shape {
+                egui::Shape::Text(shape) if shape.galley.text() == text => {
+                    Some(shape.visual_bounding_rect().center())
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| inside(shape, text)),
+                _ => None,
+            }
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        output.textures_delta.clear();
+        let mut shapes = output.shapes.iter();
+        shapes.find_map(|clipped| inside(&clipped.shape, text))
+    }
+
+    /// Clicks on a text, which must be there.
+    fn click_on(app: &mut App, ctx: &egui::Context, text: &str) {
+        let position = find(app, ctx, text).unwrap_or_else(|| panic!("no {text}"));
+        click(app, ctx, position, egui::PointerButton::Primary);
+        window(app, ctx, vec![]);
+    }
+
+    /// A new folder with projects of one node.
+    fn projects(name: &str, files: &[&str]) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("nodesound-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut snarl = Snarl::new();
+        snarl.insert_node(pos2(500.0, 300.0), NodeKind::Reverse.into());
+        for file in files {
+            ns_core::save(&folder.join(file), &to_graph(&snarl)).unwrap();
+        }
+        folder
+    }
+
+    #[test]
+    fn projects_opened_and_saved_are_recent() {
+        let folder = projects("recent", &["a.nsound"]);
+        let (a, b) = (folder.join("a.nsound"), folder.join("b.nsound"));
+        let mut app = App::default();
+        app.open(folder.join("missing.nsound"));
+        assert!(app.error.is_some());
+        app.save_to(folder.join("no-folder/c.nsound"));
+        assert!(app.recent.paths().is_empty());
+        app.open(a.clone());
+        assert_eq!(app.recent.paths(), [a.as_path()]);
+        app.save_to(b.clone());
+        assert_eq!(app.recent.paths(), [b, a]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_recent_project_opens_from_the_menu() {
+        let folder = projects("menu", &["a.nsound", "b.nsound"]);
+        let (a, b) = (folder.join("a.nsound"), folder.join("b.nsound"));
+        let mut app = App::default();
+        app.open(a.clone());
+        app.open(b.clone());
+        let ctx = egui::Context::default();
+        let (file, recent) = (t!("menu.file"), t!("menu.recent"));
+        let show = |app: &mut App| {
+            window(app, &ctx, vec![]);
+            click_on(app, &ctx, &file);
+            click_on(app, &ctx, &recent);
+        };
+
+        show(&mut app);
+        click_on(&mut app, &ctx, "a.nsound");
+        assert_eq!(app.path.as_ref(), Some(&a));
+        assert_eq!(app.recent.paths(), [a.as_path(), b.as_path()]);
+        assert!(find(&mut app, &ctx, "b.nsound").is_none(), "still open");
+
+        // Unsaved changes are not lost without asking.
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        show(&mut app);
+        click_on(&mut app, &ctx, "b.nsound");
+        assert_eq!(app.path.as_ref(), Some(&a));
+        click_on(&mut app, &ctx, &t!("dialog.discard"));
+        assert_eq!(app.path.as_ref(), Some(&b));
+        assert!(!app.modified());
+
+        // A missing file stays in the list, but cannot be chosen until it is back.
+        let away = folder.join("away");
+        std::fs::rename(&a, &away).unwrap();
+        show(&mut app);
+        click_on(&mut app, &ctx, "a.nsound");
+        assert_eq!(app.path.as_ref(), Some(&b));
+        assert!(app.error.is_none());
+        assert_eq!(app.recent.paths().len(), 2);
+        click(
+            &mut app,
+            &ctx,
+            pos2(900.0, 600.0),
+            egui::PointerButton::Primary,
+        );
+        window(&mut app, &ctx, vec![]);
+        assert!(find(&mut app, &ctx, "a.nsound").is_none(), "still open");
+        std::fs::rename(&away, &a).unwrap();
+        show(&mut app);
+        click_on(&mut app, &ctx, "a.nsound");
+        assert_eq!(app.path.as_ref(), Some(&a));
+
+        show(&mut app);
+        click_on(&mut app, &ctx, &t!("menu.clear_recent"));
+        assert!(app.recent.paths().is_empty());
+        assert!(a.is_file() && b.is_file());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
