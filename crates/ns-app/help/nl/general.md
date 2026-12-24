@@ -19,6 +19,7 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 
 ## Draden
 - Sleep van een uitgangspin naar een ingangspin. Een ingang krijgt één draad: een nieuwe vervangt de oude. Een uitgang kan meerdere ingangen voeden.
+- Dubbelklik op een geluidsdraad om er een Verdeler in te zetten, of laat zo'n draad los op een leeg deel om hem met een Verdeler te laten eindigen: deze stip geeft een geluid aan meerdere knooppunten. Klik met de rechtermuisknop terwijl u een draad trekt om hem op te geven.
 - Klik met de rechtermuisknop op een pin om hem los te koppelen.
 - Groene rondjes brengen geluid, oranje vierkantjes besturing, paarse driehoeken beeld. Alleen pinnen van dezelfde soort kunnen worden verbonden.
 - Een draad die een lus zou maken, wordt geweigerd.
@@ -50,6 +51,7 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 ## Sneltoetsen
 - a: een knooppunt toevoegen onder de muis
 - m: het knooppunt onder de muis uit- of inschakelen
+- l: een Verdeler toevoegen onder de muis, in de draad die daar eventueel ligt
 - r: de knooppunten ordenen
 - Spatie: afspelen of pauzeren
 - F1: deze hulp

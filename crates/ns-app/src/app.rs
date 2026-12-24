@@ -21,6 +21,7 @@ use crate::{
     library::{Library, State},
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
+    splitter::{self, Wire},
     stretch::{Rendering, Stretches},
     theme::Theme,
     tidy::{self, tidy},
@@ -426,27 +427,40 @@ impl App {
         let Some(id) = viewer_nodes.at(viewer_nodes.to_global.inverse() * pointer) else {
             return;
         };
-        // Once, however long the key is held.
-        let repeated = ctx.input(|input| {
-            input.events.iter().any(|event| {
-                matches!(
-                    event,
-                    egui::Event::Key {
-                        key: Key::M,
-                        repeat: true,
-                        ..
-                    }
-                )
-            })
-        });
         if take_typed(ctx, "m")
-            && !repeated
+            && !repeats(ctx, Key::M)
             && let Some(node) = self.snarl.get_node_mut(id)
+            && node.kind != NodeKind::Splitter
         {
             node.disabled = !node.disabled;
             // This frame shows it as it was.
             ctx.request_repaint();
         }
+    }
+
+    /// Adds a splitter under the pointer when "l" is typed, in the `wire` that
+    /// is there if any.
+    fn add_splitter(
+        &mut self,
+        ctx: &egui::Context,
+        area: Rect,
+        viewer_nodes: &Nodes,
+        wire: Option<Wire>,
+    ) {
+        let Some(pointer) = self.typing_over(ctx, area) else {
+            return;
+        };
+        let position = viewer_nodes.to_global.inverse() * pointer;
+        if viewer_nodes.at(position).is_some() || !take_typed(ctx, "l") || repeats(ctx, Key::L) {
+            return;
+        }
+        match wire {
+            Some(wire) => splitter::insert(&mut self.snarl, wire, position),
+            None => {
+                splitter::add(&mut self.snarl, position);
+            }
+        }
+        ctx.request_repaint();
     }
 
     /// Tidies up the nodes, if asked by a menu or by typing "r", and shows
@@ -461,14 +475,25 @@ impl App {
             .iter()
             .filter_map(|(id, rect)| Some((u32::try_from(id.0).ok()?, *rect)))
             .collect();
-        let sizes = rects.iter().map(|(&id, rect)| (id, rect.size())).collect();
+        // Neighbours are lined up by their tops: a dot goes lower.
+        let drop = |id: u32| {
+            let dot = splitter::is_splitter(&self.snarl, NodeId(id as usize));
+            egui::vec2(0.0, if dot { splitter::DROP } else { 0.0 })
+        };
+        let sizes = rects
+            .iter()
+            .map(|(&id, rect)| (id, rect.size() + drop(id)))
+            .collect();
         let mut graph = to_graph(&self.snarl);
         for node in &mut graph.nodes {
             if let Some(rect) = rects.get(&node.id) {
                 node.pos = rect.min.into();
             }
         }
-        let places = tidy(&graph, &sizes, area.size());
+        let mut places = tidy(&graph, &sizes, area.size());
+        for (&id, corner) in &mut places {
+            *corner += drop(id);
+        }
         // The position of a node is inside its frame.
         for (&id, &corner) in &places {
             if let Some(node) = self.snarl.get_node_info_mut(NodeId(id as usize)) {
@@ -669,6 +694,15 @@ fn take_typed(ctx: &egui::Context, letter: &str) -> bool {
     })
 }
 
+/// Whether `key` is held: what it does happens once, however long.
+fn repeats(ctx: &egui::Context, key: Key) -> bool {
+    ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(event, egui::Event::Key { key: held, repeat: true, .. } if *held == key)
+        })
+    })
+}
+
 /// Whether a file that `plan` plays is not decoded yet, directly or through a
 /// node rendered ahead.
 fn missing_file(graph: &Graph, plan: &Plan, clips: &Clips) -> bool {
@@ -761,6 +795,8 @@ impl App {
                 help: None,
                 tidy: false,
                 look_at: self.look_at.take(),
+                wire: None,
+                pointer: None,
             };
             let area = ui.available_rect_before_wrap();
             SnarlWidget::new()
@@ -770,6 +806,7 @@ impl App {
                 to_global: viewer.to_global,
                 rects: viewer.node_rects,
             };
+            let (wire, pointer) = (viewer.wire, viewer.pointer);
             self.tidy |= viewer.tidy;
             if let Some(page) = viewer.help {
                 self.help.open(page);
@@ -779,6 +816,11 @@ impl App {
             }
             self.open_quick_add(&ctx, area, &nodes);
             self.toggle_node(&ctx, area, &nodes);
+            if let (Some((wire, true)), Some(position)) = (wire, pointer) {
+                splitter::insert(&mut self.snarl, wire, position);
+                ctx.request_repaint();
+            }
+            self.add_splitter(&ctx, area, &nodes, wire.map(|(wire, _)| wire));
             self.tidy_nodes(&ctx, area, &nodes);
             #[cfg(test)]
             {
@@ -1112,6 +1154,240 @@ mod tests {
         app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
         window(&mut app, &ctx, vec![text("r")]);
         assert!(to_graph(&app.snarl) == before);
+    }
+
+    fn button(position: Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos: position,
+            button,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    fn click(app: &mut App, ctx: &egui::Context, position: Pos2, with: egui::PointerButton) {
+        window(app, ctx, vec![egui::Event::PointerMoved(position)]);
+        window(app, ctx, vec![]);
+        for pressed in [true, false] {
+            window(app, ctx, vec![button(position, with, pressed)]);
+        }
+    }
+
+    fn drag(app: &mut App, ctx: &egui::Context, from: Pos2, to: Pos2) {
+        let primary = egui::PointerButton::Primary;
+        window(app, ctx, vec![egui::Event::PointerMoved(from)]);
+        window(app, ctx, vec![]);
+        window(app, ctx, vec![button(from, primary, true)]);
+        for step in 1..=4 {
+            let position = from + (to - from) * (step as f32 / 4.0);
+            window(app, ctx, vec![egui::Event::PointerMoved(position)]);
+        }
+        window(app, ctx, vec![]);
+        window(app, ctx, vec![button(to, primary, false)]);
+        window(app, ctx, vec![]);
+    }
+
+    /// Where a node is on screen.
+    fn on_screen(app: &App, node: NodeId) -> Rect {
+        let view = app.view.as_ref().expect("a view");
+        let (_, rect) = view
+            .rects
+            .iter()
+            .find(|(id, _)| *id == node)
+            .expect("drawn");
+        view.to_global * *rect
+    }
+
+    /// The wires, as pairs of nodes.
+    fn wires(app: &App) -> Vec<(usize, usize)> {
+        let graph = to_graph(&app.snarl);
+        let wires = graph.connections.iter();
+        wires
+            .map(|wire| (wire.from.node as usize, wire.to.node as usize))
+            .collect()
+    }
+
+    const HALF: egui::Vec2 = egui::vec2(4.0, 0.0);
+
+    /// Two splitters, wired or not, in a window that shows them unscaled.
+    fn two_splitters(wired: bool) -> (App, egui::Context, [Pos2; 2]) {
+        let mut app = App::default();
+        let nodes = [100.0, 400.0].map(|x| splitter::add(&mut app.snarl, pos2(x, 100.0)));
+        if wired {
+            app.snarl.connect(
+                egui_snarl::OutPinId {
+                    node: nodes[0],
+                    output: 0,
+                },
+                egui_snarl::InPinId {
+                    node: nodes[1],
+                    input: 0,
+                },
+            );
+        }
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        for node in nodes {
+            let size = on_screen(&app, node).size();
+            assert!(
+                (size - egui::Vec2::splat(splitter::SIZE)).abs().max_elem() <= 1.0,
+                "{size}"
+            );
+        }
+        let centers = nodes.map(|node| on_screen(&app, node).center());
+        (app, ctx, centers)
+    }
+
+    #[test]
+    fn double_clicking_a_wire_puts_a_splitter_in_it() {
+        let (mut app, ctx, [a, b]) = two_splitters(true);
+        let middle = a + (b - a) / 2.0;
+        let primary = egui::PointerButton::Primary;
+        click(&mut app, &ctx, middle, primary);
+        assert_eq!(wires(&app), [(0, 1)]);
+        for pressed in [true, false] {
+            window(&mut app, &ctx, vec![button(middle, primary, pressed)]);
+        }
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(wires(&app), [(0, 2), (2, 1)]);
+        let added = on_screen(&app, NodeId(2));
+        assert!((added.center() - middle).length() <= 2.0, "{added}");
+        app.undo();
+        assert_eq!(wires(&app), [(0, 1)]);
+        assert_eq!(app.snarl.nodes().count(), 2);
+    }
+
+    #[test]
+    fn typing_l_adds_a_splitter() {
+        let (mut app, ctx, [a, b]) = two_splitters(true);
+        let type_l = |app: &mut App, position| {
+            window(app, &ctx, vec![egui::Event::PointerMoved(position)]);
+            window(app, &ctx, vec![]);
+            window(app, &ctx, vec![press(Key::L), text("l")]);
+            window(app, &ctx, vec![press(Key::L), text("l")]);
+            window(app, &ctx, vec![release(Key::L)]);
+        };
+        // Over a node.
+        type_l(&mut app, a);
+        assert_eq!(app.snarl.nodes().count(), 2);
+        // In the wire.
+        type_l(&mut app, a + (b - a) / 2.0);
+        assert_eq!(wires(&app), [(0, 2), (2, 1)]);
+        // Over nothing.
+        type_l(&mut app, pos2(600.0, 600.0));
+        assert_eq!(wires(&app), [(0, 2), (2, 1)]);
+        assert_eq!(app.snarl.nodes().count(), 4);
+        app.undo();
+        app.undo();
+        assert_eq!(wires(&app), [(0, 1)]);
+    }
+
+    #[test]
+    fn a_wire_dropped_on_nothing_ends_with_a_splitter() {
+        let (mut app, ctx, [a, b]) = two_splitters(false);
+        drag(&mut app, &ctx, a + HALF, pos2(700.0, 500.0));
+        assert_eq!(wires(&app), [(0, 2)]);
+        let added = on_screen(&app, NodeId(2)).center();
+        assert!((added - pos2(700.0, 500.0)).length() <= 2.0, "{added}");
+        // From an input.
+        drag(&mut app, &ctx, b - HALF, pos2(300.0, 600.0));
+        assert_eq!(wires(&app), [(0, 2), (3, 1)]);
+    }
+
+    #[test]
+    fn a_wire_can_be_dropped_anywhere_on_a_splitter() {
+        for aim in [egui::vec2(-10.0, 0.0), -HALF, HALF, egui::vec2(0.0, 10.0)] {
+            let (mut app, ctx, [a, b]) = two_splitters(false);
+            drag(&mut app, &ctx, a + HALF, b + aim);
+            assert_eq!(wires(&app), [(0, 1)], "{aim}");
+            let (mut app, ctx, [a, b]) = two_splitters(false);
+            drag(&mut app, &ctx, b - HALF, a + aim);
+            assert_eq!(wires(&app), [(0, 1)], "{aim}");
+            // Not on itself, nor in a loop.
+            drag(&mut app, &ctx, b + HALF, a + aim);
+            drag(&mut app, &ctx, a + HALF, a - HALF);
+            assert_eq!(wires(&app), [(0, 1)], "{aim}");
+        }
+    }
+
+    #[test]
+    fn a_wire_from_another_node_can_be_dropped_anywhere_on_a_splitter() {
+        let (mut app, ctx, [a, _]) = two_splitters(false);
+        let noise = default_kinds()
+            .into_iter()
+            .find(|kind| matches!(kind, NodeKind::Noise { .. }))
+            .expect("noise");
+        let noise = app.snarl.insert_node(pos2(100.0, 300.0), noise.into());
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        let rect = on_screen(&app, noise);
+        // Its pin is somewhere along its right side.
+        for step in 0..(rect.height() / 4.0) as usize {
+            let pin = rect.right_top() + egui::vec2(-12.0, 4.0 * step as f32);
+            drag(&mut app, &ctx, pin, a + HALF);
+            if !wires(&app).is_empty() {
+                break;
+            }
+            app.snarl.get_node_info_mut(noise).expect("noise").pos = pos2(100.0, 300.0);
+            window(&mut app, &ctx, vec![]);
+        }
+        assert_eq!(wires(&app), [(noise.0, 0)]);
+    }
+
+    #[test]
+    fn tidying_puts_a_splitter_level_with_the_pins() {
+        // The pin is 11 points high.
+        for off in [-4.0, 4.0] {
+            let (mut app, ctx, _) = two_splitters(true);
+            let reverse = app
+                .snarl
+                .insert_node(pos2(800.0, 500.0), NodeKind::Reverse.into());
+            let (from, to) = (
+                egui_snarl::OutPinId {
+                    node: NodeId(1),
+                    output: 0,
+                },
+                egui_snarl::InPinId {
+                    node: reverse,
+                    input: 0,
+                },
+            );
+            app.snarl.connect(from, to);
+            window(
+                &mut app,
+                &ctx,
+                vec![egui::Event::PointerMoved(pos2(600.0, 700.0))],
+            );
+            window(&mut app, &ctx, vec![text("r")]);
+            window(&mut app, &ctx, vec![]);
+            app.look_at = Some(TSTransform::from_translation(egui::vec2(100.0, 200.0)));
+            window(&mut app, &ctx, vec![]);
+            window(&mut app, &ctx, vec![]);
+            let dot = on_screen(&app, NodeId(1)).center();
+            let node = on_screen(&app, reverse);
+            assert!(dot.x < node.left(), "{dot} {node}");
+            // A wire is pulled from the pin of the node at the height of the dot.
+            let pin = pos2(node.left() + 12.0, dot.y + off);
+            drag(&mut app, &ctx, pin, pos2(600.0, 700.0));
+            assert_eq!(wires(&app), [(0, 1), (3, 2)]);
+        }
+    }
+
+    #[test]
+    fn the_ring_moves_a_splitter_and_m_leaves_it_alone() {
+        let (mut app, ctx, [a, _]) = two_splitters(true);
+        let ring = egui::vec2(0.0, -10.0);
+        drag(&mut app, &ctx, a + ring, a + ring + egui::vec2(50.0, 80.0));
+        let moved = on_screen(&app, NodeId(0)).center();
+        assert!(
+            (moved - a - egui::vec2(50.0, 80.0)).length() <= 2.0,
+            "{moved}"
+        );
+        assert_eq!(wires(&app), [(0, 1)]);
+        window(&mut app, &ctx, vec![press(Key::M), text("m")]);
+        assert!(app.snarl.nodes().all(|node| !node.disabled));
     }
 
     #[test]

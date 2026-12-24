@@ -19,6 +19,7 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 
 ## Les fils
 - Tirez d'une broche de sortie vers une broche d'entrée. Une entrée reçoit un seul fil : un nouveau remplace l'ancien. Une sortie peut alimenter plusieurs entrées.
+- Double-cliquez sur un fil de son pour y placer un Répartiteur, ou lâchez un tel fil sur une zone vide pour le terminer par un Répartiteur : ce point donne un son à plusieurs nœuds. Un clic droit pendant que vous tirez un fil l'abandonne.
 - Un clic droit sur une broche la débranche.
 - Les ronds verts transportent le son, les carrés orange les contrôles, les triangles violets les images. On ne relie que des broches de même sorte.
 - Un fil qui formerait une boucle est refusé.
@@ -50,6 +51,7 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 ## Raccourcis
 - a : ajouter un nœud sous la souris
 - m : désactiver ou réactiver le nœud sous la souris
+- l : ajouter un Répartiteur sous la souris, dans le fil qui s'y trouve s'il y en a un
 - r : ranger les nœuds
 - Espace : lecture ou pause
 - F1 : cette aide

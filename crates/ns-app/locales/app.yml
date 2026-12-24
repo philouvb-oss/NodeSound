@@ -370,6 +370,11 @@ node.concat:
   fr: "Concaténation"
   nl: "Aaneenschakelen"
 
+node.splitter:
+  en: "Splitter"
+  fr: "Répartiteur"
+  nl: "Verdeler"
+
 node.add_input:
   en: "Add an input"
   fr: "Ajouter une entrée"
