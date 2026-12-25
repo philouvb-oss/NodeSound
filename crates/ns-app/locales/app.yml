@@ -1019,3 +1019,48 @@ error.recovery:
   en: "Unsaved changes could not be backed up: save your project often"
   fr: "Impossible de sauvegarder les modifications en cours : enregistrez souvent votre projet"
   nl: "Er kan geen reservekopie van de wijzigingen worden gemaakt: sla uw project vaak op"
+
+file.missing:
+  en: "File not found"
+  fr: "Fichier introuvable"
+  nl: "Bestand niet gevonden"
+
+menu.find_missing:
+  en: "Find missing files…"
+  fr: "Retrouver les fichiers manquants…"
+  nl: "Ontbrekende bestanden zoeken…"
+
+relink.missing:
+  en: "The project cannot find these files:"
+  fr: "Le projet ne trouve pas ces fichiers :"
+  nl: "Het project vindt deze bestanden niet:"
+
+relink.still_missing:
+  en: "These files are still missing:"
+  fr: "Ces fichiers manquent encore :"
+  nl: "Deze bestanden ontbreken nog:"
+
+relink.several:
+  en: "several files have this name: choose it in the node"
+  fr: "plusieurs fichiers portent ce nom : choisissez-le dans le nœud"
+  nl: "meerdere bestanden hebben deze naam: kies het in het knooppunt"
+
+relink.none:
+  en: "No file is missing."
+  fr: "Aucun fichier ne manque."
+  nl: "Er ontbreekt geen bestand."
+
+relink.search:
+  en: "Search in a folder…"
+  fr: "Chercher dans un dossier…"
+  nl: "In een map zoeken…"
+
+relink.searching:
+  en: "Searching… %{n} folders"
+  fr: "Recherche… %{n} dossiers"
+  nl: "Zoeken… %{n} mappen"
+
+relink.close:
+  en: "Close"
+  fr: "Fermer"
+  nl: "Sluiten"

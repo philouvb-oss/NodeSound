@@ -81,6 +81,17 @@ pub enum MediaError {
     Cancelled,
 }
 
+impl MediaError {
+    /// Whether the file is not there, rather than unreadable.
+    pub fn is_missing(&self) -> bool {
+        match self {
+            Self::Ffmpeg(ffmpeg::Error::Other { errno }) => *errno == ffmpeg::error::ENOENT,
+            Self::Io(error) => error.kind() == std::io::ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+}
+
 /// A file of the project that could not be loaded.
 #[derive(Debug, thiserror::Error)]
 #[error("{path}: {error}")]

@@ -23,6 +23,7 @@ use crate::{
     quick_add::{Outcome, QuickAdd},
     recent::Recent,
     recovery::Recovery,
+    relink::{Moves, Relink},
     splitter::{self, Wire},
     stretch::{Rendering, Stretches},
     theme::Theme,
@@ -104,6 +105,7 @@ pub struct App {
     theme: Theme,
     recent: Recent,
     recovery: Recovery,
+    relink: Relink,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
     /// Where the view of the editor goes in the next frame.
@@ -195,6 +197,7 @@ impl App {
             .map(|graph| to_graph(&from_graph(&graph)))
             .unwrap_or_default();
         self.path = path;
+        self.relink.check(graph);
     }
 
     fn open(&mut self, path: PathBuf) {
@@ -203,11 +206,32 @@ impl App {
                 self.replace(from_graph(&graph));
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
+                self.relink.check(&self.saved);
                 self.recent.add(&path);
                 self.path = Some(path);
             }
             Err(error) => self.report("error.open", &path, &error),
         }
+    }
+
+    /// Asks where the missing files are.
+    fn find_missing(&mut self) {
+        // A disk may have been plugged in.
+        self.library.retry_missing();
+        self.relink.ask(&to_graph(&self.snarl));
+    }
+
+    /// Has the nodes read the files where they are now. One step to undo.
+    fn move_files(&mut self, moves: &Moves) {
+        self.history.record(to_graph(&self.snarl));
+        for node in self.snarl.nodes_mut() {
+            if let Some(path) = node.kind.path_mut()
+                && let Some(found) = moves.get(path)
+            {
+                path.clone_from(found);
+            }
+        }
+        self.history.record(to_graph(&self.snarl));
     }
 
     /// Adds what changed to the history, once the change is over: a whole
@@ -328,6 +352,9 @@ impl App {
                 if ui.button(t!("menu.save_as")).clicked() {
                     self.save(true);
                 }
+                if ui.button(t!("menu.find_missing")).clicked() {
+                    self.find_missing();
+                }
                 ui.separator();
                 if item(ui, "menu.export", &EXPORT) {
                     self.start_export(&ctx);
@@ -398,6 +425,10 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some((graph, path)) = self.recovery.show(ctx) {
             self.recover(&graph, path);
+        }
+        if let Some(moves) = self.relink.show(ctx) {
+            self.move_files(&moves);
+            ctx.request_repaint();
         }
         if let Some(action) = self.pending.clone() {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
@@ -615,6 +646,7 @@ impl App {
             || self.error.is_some()
             || self.export.is_open()
             || self.recovery.is_open()
+            || self.relink.is_open()
     }
 
     /// Exports what is heard, once all its files are loaded.
@@ -1665,6 +1697,75 @@ mod tests {
         for folder in [folder, copies] {
             std::fs::remove_dir_all(folder).unwrap();
         }
+    }
+
+    #[test]
+    fn missing_files_are_found_in_a_folder() {
+        let folder = projects("missing", &[]);
+        std::fs::create_dir_all(folder.join("sounds/deep")).unwrap();
+        std::fs::write(folder.join("sounds/deep/a.wav"), "").unwrap();
+        std::fs::write(folder.join("sounds/b.mp4"), "").unwrap();
+        let file = |path: &str| NodeKind::File { path: path.into() };
+        let video = |path: &str| NodeKind::Video {
+            path: path.into(),
+            start: 1.5,
+            end: Some(3.0),
+        };
+        let mut snarl = Snarl::new();
+        let kinds = [
+            file("/gone/a.wav"),
+            file("/gone/a.wav"),
+            video("/gone/b.mp4"),
+            file("/gone/c.wav"),
+        ];
+        for kind in kinds.clone() {
+            snarl.insert_node(pos2(0.0, 0.0), kind.into());
+        }
+        let project = folder.join("p.nsound");
+        ns_core::save(&project, &to_graph(&snarl)).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        app.open(project);
+        window(&mut app, &ctx, vec![]);
+        let before = to_graph(&app.snarl);
+        assert!(find(&mut app, &ctx, &t!("relink.missing")).is_some());
+        let search = |app: &mut App| {
+            app.relink.start(folder.join("sounds"), &ctx);
+            let start = std::time::Instant::now();
+            while find(app, &ctx, &t!("relink.search")).is_none() && app.relink.is_open() {
+                assert!(start.elapsed().as_secs() < 10, "never found");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        search(&mut app);
+        let (a, b) = (
+            folder.join("sounds/deep/a.wav"),
+            folder.join("sounds/b.mp4"),
+        );
+        let (a, b) = (a.to_str().unwrap(), b.to_str().unwrap());
+        let found = [file(a), file(a), video(b), kinds[3].clone()];
+        assert!(app.snarl.nodes().map(|node| &node.kind).eq(&found));
+        // One is left.
+        assert!(find(&mut app, &ctx, &t!("relink.still_missing")).is_some());
+        assert!(find(&mut app, &ctx, "c.wav").is_some());
+        assert!(find(&mut app, &ctx, "b.mp4").is_some(), "in its node");
+        click_on(&mut app, &ctx, &t!("relink.close"));
+        assert!(!app.modal_open() && app.modified());
+        app.undo();
+        assert!(to_graph(&app.snarl) == before);
+        app.redo();
+
+        // From the menu, once the last one is back.
+        std::fs::write(folder.join("sounds/c.wav"), "").unwrap();
+        click_on(&mut app, &ctx, &t!("menu.file"));
+        click_on(&mut app, &ctx, &t!("menu.find_missing"));
+        search(&mut app);
+        assert!(!app.modal_open());
+        click_on(&mut app, &ctx, &t!("menu.file"));
+        click_on(&mut app, &ctx, &t!("menu.find_missing"));
+        assert!(find(&mut app, &ctx, &t!("relink.none")).is_some());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

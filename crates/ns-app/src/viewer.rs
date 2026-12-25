@@ -255,7 +255,12 @@ fn loading(ui: &mut Ui) {
 }
 
 fn unreadable(ui: &mut Ui, error: &MediaError) {
-    ui.colored_label(ui.visuals().error_fg_color, t!("file.unreadable"))
+    let text = if error.is_missing() {
+        t!("file.missing")
+    } else {
+        t!("file.unreadable")
+    };
+    ui.colored_label(ui.visuals().error_fg_color, text)
         .on_hover_text(error.to_string());
 }
 
