@@ -219,27 +219,33 @@ impl App {
         }
     }
 
-    fn save(&mut self, choose_path: bool) {
+    /// Returns whether the project was written: the user may choose no file.
+    fn save(&mut self, choose_path: bool) -> bool {
         let path = match &self.path {
             Some(path) if !choose_path => path.clone(),
             _ => match dialog().save_file() {
                 Some(path) if path.extension().is_some() => path,
                 Some(path) => path.with_extension(EXTENSION),
-                None => return,
+                None => return false,
             },
         };
-        self.save_to(path);
+        self.save_to(path)
     }
 
-    fn save_to(&mut self, path: PathBuf) {
+    /// Returns whether the project was written; reports the error if not.
+    fn save_to(&mut self, path: PathBuf) -> bool {
         let graph = to_graph(&self.snarl);
         match ns_core::save(&path, &graph) {
             Ok(()) => {
                 self.saved = graph;
                 self.recent.add(&path);
                 self.path = Some(path);
+                true
             }
-            Err(error) => self.report("error.save", &path, &error),
+            Err(error) => {
+                self.report("error.save", &path, &error);
+                false
+            }
         }
     }
 
@@ -381,6 +387,11 @@ impl App {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label(t!("dialog.unsaved"));
                 ui.horizontal(|ui| {
+                    // Still asks if nothing could be written.
+                    if ui.button(t!("dialog.save")).clicked() && self.save(false) {
+                        self.pending = None;
+                        self.perform(action.clone(), ctx);
+                    }
                     if ui.button(t!("dialog.discard")).clicked() {
                         self.pending = None;
                         self.perform(action, ctx);
@@ -1517,6 +1528,37 @@ mod tests {
         click_on(&mut app, &ctx, &t!("menu.clear_recent"));
         assert!(app.recent.paths().is_empty());
         assert!(a.is_file() && b.is_file());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn unsaved_changes_can_be_saved_before_going_on() {
+        let folder = projects("unsaved", &["a.nsound", "b.nsound"]);
+        let (a, b) = (folder.join("a.nsound"), folder.join("b.nsound"));
+        let mut app = App::default();
+        app.open(a.clone());
+        let ctx = egui::Context::default();
+        window(&mut app, &ctx, vec![]);
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        let changed = to_graph(&app.snarl);
+
+        // It cannot be written: nothing is lost, and the question stays.
+        app.path = Some(folder.join("no-folder/a.nsound"));
+        app.request(Action::OpenRecent(b.clone()), &ctx);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("dialog.save"));
+        assert!(app.error.is_some() && app.pending.is_some());
+        assert!(to_graph(&app.snarl) == changed);
+        click_on(&mut app, &ctx, "OK");
+        assert!(app.error.is_none() && app.pending.is_some());
+
+        app.path = Some(a.clone());
+        click_on(&mut app, &ctx, &t!("dialog.save"));
+        assert!(app.pending.is_none());
+        assert_eq!(app.path.as_ref(), Some(&b));
+        assert!(!app.modified());
+        assert_eq!(ns_core::load(&a).unwrap(), changed);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -1,6 +1,10 @@
 //! Reading and writing `.nsound` project files.
 
-use std::{fs, io, path::Path};
+use std::{
+    fs,
+    io::{self, Write},
+    path::Path,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -42,7 +46,10 @@ pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
     // Write next to the target, then rename, so a failure keeps the old file.
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
-    fs::write(&temporary, json)?;
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(json.as_bytes())?;
+    // On the disk before it takes the place of the old one, in case of a power cut.
+    file.sync_all()?;
     fs::rename(&temporary, path)?;
     Ok(())
 }
