@@ -525,6 +525,11 @@ pin.voice:
   fr: "voix"
   nl: "stem"
 
+node.de_esser:
+  en: "De-esser"
+  fr: "De-esser"
+  nl: "De-esser"
+
 node.compressor:
   en: "Compressor"
   fr: "Compresseur"

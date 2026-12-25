@@ -387,6 +387,7 @@ impl Plan {
                 | NodeKind::Equalizer { .. }
                 | NodeKind::Gate { .. }
                 | NodeKind::Duck { .. }
+                | NodeKind::DeEsser { .. }
                 | NodeKind::Compressor { .. }
                 | NodeKind::Limiter { .. }
                 | NodeKind::Delay { .. }
