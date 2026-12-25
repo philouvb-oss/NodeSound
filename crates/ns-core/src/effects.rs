@@ -6,7 +6,7 @@ use std::{
     f32::consts::{FRAC_1_SQRT_2, TAU},
 };
 
-use crate::{FilterMode, NodeKind, synth::MAX_OCTAVES};
+use crate::{FilterMode, NodeKind, loudness::Interpolator, synth::MAX_OCTAVES};
 
 /// Longest delay between two echoes, in seconds.
 pub const MAX_DELAY: f32 = 5.0;
@@ -388,6 +388,12 @@ impl DeEsser {
 pub struct Limiter {
     ceiling: f32,
     release: f64,
+    /// Computes the levels between samples, if they count.
+    interpolator: Option<Interpolator>,
+    /// The last samples of each side.
+    recent: [Recent; 2],
+    /// Samples left during which something between them may exceed the ceiling.
+    loud: usize,
     /// The sound, waiting for what comes after it to be heard.
     lines: [Line; 2],
     /// Peaks heard ahead that no later one exceeds, with their times, the
@@ -404,14 +410,18 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    fn new(ceiling: f32, release: f32, sample_rate: u32) -> Self {
+    fn new(ceiling: f32, release: f32, true_peak: bool, sample_rate: u32) -> Self {
         let window = lookahead(sample_rate) + 1;
+        let held = limiter_lookahead(sample_rate) + 1;
         let release = f64::from(release.clamp(1.0, 5_000.0)) * 0.001 * f64::from(sample_rate);
         Self {
             ceiling: from_decibels(ceiling.clamp(-60.0, 0.0)),
             release: (-1.0 / release).exp(),
-            lines: [Line::new(window, window), Line::new(window, window)],
-            peaks: VecDeque::with_capacity(window + 1),
+            interpolator: true_peak.then(Interpolator::new),
+            recent: [Recent::default(), Recent::default()],
+            loud: 0,
+            lines: [Line::new(held, held), Line::new(held, held)],
+            peaks: VecDeque::with_capacity(window + 2),
             time: 0,
             gain: 1.0,
             gains: vec![1.0; window],
@@ -419,21 +429,43 @@ impl Limiter {
         }
     }
 
+    /// Takes the next samples. Gives the level of the ones [`Recent::LATE`]
+    /// earlier and of what follows them, up to the next ones.
+    fn level(&mut self, a: f32, b: f32) -> f32 {
+        self.recent[0].push(a);
+        self.recent[1].push(b);
+        let [first, second] = self.recent.each_ref().map(Recent::samples);
+        let middle = Interpolator::MIDDLE;
+        let level = first[middle].abs().max(second[middle].abs());
+        let Some(interpolator) = &self.interpolator else {
+            return level;
+        };
+        if a.abs().max(b.abs()) * interpolator.most > self.ceiling {
+            self.loud = Interpolator::TAPS;
+        }
+        if self.loud == 0 {
+            return level;
+        }
+        self.loud -= 1;
+        let between = interpolator
+            .highest(first)
+            .max(interpolator.highest(second));
+        level.max(between)
+    }
+
     /// What comes out is what came in a lookahead earlier. Both channels are
     /// turned down together, to keep the stereo image.
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let window = self.gains.len() as u64;
+        // What is between two samples holds for both: one sample more.
+        let held = window + u64::from(self.interpolator.is_some());
         for (a, b) in left.iter_mut().zip(right) {
-            let level = a.abs().max(b.abs());
+            let level = self.level(*a, *b);
             while self.peaks.back().is_some_and(|peak| peak.1 <= level) {
                 self.peaks.pop_back();
             }
             self.peaks.push_back((self.time, level));
-            while self
-                .peaks
-                .front()
-                .is_some_and(|p| p.0 + window <= self.time)
-            {
+            while self.peaks.front().is_some_and(|p| p.0 + held <= self.time) {
                 self.peaks.pop_front();
             }
             let highest = self.peaks.front().map_or(0.0, |peak| peak.1);
@@ -462,6 +494,8 @@ impl Limiter {
 
     fn reset(&mut self) {
         self.lines.iter_mut().for_each(Line::reset);
+        self.recent = [Recent::default(), Recent::default()];
+        self.loud = 0;
         self.peaks.clear();
         self.time = 0;
         self.gain = 1.0;
@@ -476,13 +510,54 @@ impl Limiter {
         for (new, old) in self.lines.iter_mut().zip(&mut old.lines) {
             new.take_memory(old);
         }
+        std::mem::swap(&mut self.recent, &mut old.recent);
+        // The ceiling may be lower now.
+        self.loud = Interpolator::TAPS;
         std::mem::swap(&mut self.peaks, &mut old.peaks);
         std::mem::swap(&mut self.gains, &mut old.gains);
         (self.time, self.gain, self.sum) = (old.time, old.gain, old.sum);
     }
 }
 
-/// How many samples later a limiter or a gate gives what it hears.
+/// The last samples of a side, in one piece.
+struct Recent {
+    /// Each is written twice, so that they follow each other from any place.
+    samples: [f32; 2 * Interpolator::TAPS],
+    cursor: usize,
+}
+
+impl Default for Recent {
+    fn default() -> Self {
+        Self {
+            samples: [0.0; 2 * Interpolator::TAPS],
+            cursor: 0,
+        }
+    }
+}
+
+impl Recent {
+    /// How long ago the sample in the middle came.
+    const LATE: usize = Interpolator::TAPS - 1 - Interpolator::MIDDLE;
+
+    fn push(&mut self, sample: f32) {
+        self.samples[self.cursor] = sample;
+        self.samples[self.cursor + Interpolator::TAPS] = sample;
+        self.cursor = (self.cursor + 1) % Interpolator::TAPS;
+    }
+
+    /// The oldest first.
+    fn samples(&self) -> &[f32] {
+        &self.samples[self.cursor..self.cursor + Interpolator::TAPS]
+    }
+}
+
+/// How many samples later a limiter gives what it hears: it needs the next
+/// samples to know what is between two of them.
+pub fn limiter_lookahead(sample_rate: u32) -> usize {
+    lookahead(sample_rate) + Recent::LATE
+}
+
+/// How many samples later a gate gives what it hears.
 pub fn lookahead(sample_rate: u32) -> usize {
     (LOOKAHEAD * f64::from(sample_rate)).round() as usize
 }
@@ -644,7 +719,7 @@ pub enum Effect {
     Duck(Duck),
     DeEsser(DeEsser),
     Compressor(Compressor),
-    Limiter(Limiter),
+    Limiter(Box<Limiter>),
     Delay(Delay),
     Reverb(Box<Reverb>),
 }
@@ -758,9 +833,16 @@ impl Effect {
                     envelope: 0.0,
                 })
             }
-            NodeKind::Limiter { ceiling, release } => {
-                Self::Limiter(Limiter::new(ceiling, release, sample_rate))
-            }
+            NodeKind::Limiter {
+                ceiling,
+                release,
+                true_peak,
+            } => Self::Limiter(Box::new(Limiter::new(
+                ceiling,
+                release,
+                true_peak,
+                sample_rate,
+            ))),
             NodeKind::Delay {
                 time,
                 feedback,
@@ -979,6 +1061,7 @@ mod tests {
         let limiter = NodeKind::Limiter {
             ceiling: -12.0,
             release: 1_000.0,
+            true_peak: true,
         };
         let mut input = vec![0.1; 14 * RATE as usize];
         input[0] = 1.0;
@@ -988,10 +1071,47 @@ mod tests {
     }
 
     #[test]
+    fn the_limiter_holds_what_is_between_samples() {
+        // Tones whose crests fall between samples, noise, and lone peaks.
+        let mut seed = 1u32;
+        let sound: Vec<f32> = (0..3 * RATE)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                let turn = f64::from(i) / f64::from(RATE);
+                let tone = |hertz: f64| (std::f64::consts::TAU * (hertz * turn + 0.125)).sin();
+                match i / RATE {
+                    0 => 1.5 * tone(12_000.0) as f32,
+                    1 => 2.0 * noise,
+                    _ if i % 5_000 < 2 => 1.4,
+                    _ => 0.3 * tone(7_000.0) as f32,
+                }
+            })
+            .collect();
+        let true_peak = |true_peak: bool| {
+            let limiter = NodeKind::Limiter {
+                ceiling: -1.0,
+                release: 50.0,
+                true_peak,
+            };
+            let output = run(&limiter, &sound);
+            assert!(peak(&output) <= from_decibels(-1.0));
+            let mut meter = crate::loudness::Meter::new(RATE);
+            meter.push(&output, &output);
+            20.0 * meter.finish().true_peak.log10()
+        };
+        assert!(true_peak(false) > 0.5, "{}", true_peak(false));
+        assert!(true_peak(true) <= -0.95, "{}", true_peak(true));
+        // Not lower than needed.
+        assert!(true_peak(true) > -1.1, "{}", true_peak(true));
+    }
+
+    #[test]
     fn a_new_ceiling_holds_at_once() {
         let limiter = |ceiling| NodeKind::Limiter {
             ceiling,
             release: 100.0,
+            true_peak: false,
         };
         let mut old = Effect::new(&limiter(0.0), RATE).unwrap();
         let input = tone(440.0, 3.0);

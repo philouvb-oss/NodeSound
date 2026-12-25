@@ -41,3 +41,4 @@
 - [x] 38. Ducking node
 - [x] 39. De-esser node
 - [x] 40. Loudness node: LUFS, range and true peak
+- [x] 41. True peak limiter
