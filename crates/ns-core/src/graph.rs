@@ -46,6 +46,26 @@ pub enum Measure {
     Loudness,
 }
 
+/// The settings of a noise reduction that has no print yet, in dB.
+fn print_reduction() -> f32 {
+    15.0
+}
+
+fn print_sensitivity() -> f32 {
+    3.0
+}
+
+/// How a noise is told from the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DenoiseMode {
+    /// Everything but a voice is noise.
+    #[default]
+    Voice,
+    /// The noise is steady, and learned from a part of the sound.
+    Print,
+}
+
 /// What says how long a loop lasts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -209,9 +229,21 @@ pub enum NodeKind {
         #[serde(default)]
         ceiling: Option<f32>,
     },
-    /// Removes the noise around a voice. `strength` goes from 0 to 1.
+    /// Removes a noise. `strength`, from 0 to 1, is for the voice mode. The rest
+    /// is for the print: how much it lowers the noise and how far above the print
+    /// it does, in dB, and where only the noise is heard, in seconds.
     Denoise {
+        #[serde(default)]
+        mode: DenoiseMode,
         strength: f32,
+        #[serde(default = "print_reduction")]
+        reduction: f32,
+        #[serde(default = "print_sensitivity")]
+        sensitivity: f32,
+        #[serde(default)]
+        from: f64,
+        #[serde(default)]
+        to: f64,
     },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {

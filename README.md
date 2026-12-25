@@ -86,7 +86,7 @@ Solarized light or high contrast.
 | Splitter | A dot that hands one sound to several nodes, to keep wires tidy |
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
-| Noise reduction | Removes the noise under a voice, such as a fan or traffic |
+| Noise reduction | Removes the noise under a voice, or a steady noise learned from a part where it is alone |
 | Noise gate | Turns down what is quiet, such as the noise between sentences |
 | Ducking | Turns music down while a voice speaks |
 | De-esser | Softens the hissing "s" of a voice |

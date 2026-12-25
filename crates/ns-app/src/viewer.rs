@@ -11,8 +11,9 @@ use egui_snarl::{
     ui::{AnyPins, PinInfo, SelectionStyle, SnarlPin, SnarlStyle, SnarlViewer},
 };
 use ns_core::{
-    DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind, NoiseColor,
-    PortKind, Waveshape, analysis, creates_cycle,
+    DEFAULT_SAMPLE_RATE, DenoiseMode, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind,
+    NoiseColor, PortKind, Waveshape, analysis, creates_cycle,
+    denoise::Print,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
@@ -125,7 +126,14 @@ pub fn default_kinds() -> Vec<NodeKind> {
             mid_frequency: 1_000.0,
             high: 0.0,
         },
-        NodeKind::Denoise { strength: 0.9 },
+        NodeKind::Denoise {
+            mode: DenoiseMode::Voice,
+            strength: 0.9,
+            reduction: 15.0,
+            sensitivity: 3.0,
+            from: 0.0,
+            to: 0.0,
+        },
         NodeKind::Gate {
             threshold: -45.0,
             reduction: 20.0,
@@ -447,6 +455,29 @@ fn times(ui: &mut Ui, most: f64, fields: [(&str, &mut f64); 2]) {
             });
         }
     });
+}
+
+/// Where a node finds only the noise: the part chosen in the transport bar, or
+/// times typed.
+fn print_form(ui: &mut Ui, playback: &Playback, id: u32, from: &mut f64, to: &mut f64) {
+    // The time of the node may not be that of what is heard.
+    let offset = playback.heard(id).filter(|_| playback.timed(id));
+    let part = playback.region().zip(offset).map(|((start, end), offset)| {
+        let rate = f64::from(DEFAULT_SAMPLE_RATE);
+        let time = |frame: u64| ((frame as i64 + offset).max(0) as f64 / rate * 1e3).round() / 1e3;
+        (time(start), time(end))
+    });
+    let part = part.filter(|(start, end)| start < end);
+    let take = ui.add_enabled(part.is_some(), egui::Button::new(t!("denoise.take")));
+    let take = take
+        .on_hover_text(t!("denoise.take_hint"))
+        .on_disabled_hover_text(t!("denoise.take_hint"));
+    if let Some(part) = part
+        && take.clicked()
+    {
+        (*from, *to) = part;
+    }
+    times(ui, MAX_TIME, [("denoise.from", from), ("denoise.to", to)]);
 }
 
 /// Labelled settings, one per line.
@@ -1075,13 +1106,57 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
                 row(ui, "eq.high", gain_slider(high));
             }),
-            NodeKind::Denoise { strength } => {
+            NodeKind::Denoise {
+                mode,
+                strength,
+                reduction,
+                sensitivity,
+                from,
+                to,
+            } => {
                 ui.vertical(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     ui.horizontal(|ui| {
-                        ui.label(t!("denoise.strength"));
-                        ui.add(percent_slider(strength, 1.0));
+                        let modes = [
+                            (DenoiseMode::Voice, "denoise.voice"),
+                            (DenoiseMode::Print, "denoise.print"),
+                        ];
+                        for (choice, label) in modes {
+                            ui.selectable_value(mode, choice, t!(label))
+                                .on_hover_text(t!(format!("{label}_hint")));
+                        }
                     });
+                    match mode {
+                        DenoiseMode::Voice => {
+                            ui.horizontal(|ui| {
+                                ui.label(t!("denoise.strength"));
+                                ui.add(percent_slider(strength, 1.0));
+                            });
+                        }
+                        DenoiseMode::Print => {
+                            settings(ui, id, |ui| {
+                                let decibels = |value, most| {
+                                    egui::Slider::new(value, 0.0..=most)
+                                        .max_decimals(1)
+                                        .suffix(" dB")
+                                };
+                                row(ui, "gate.reduction", decibels(reduction, 40.0));
+                                row(ui, "denoise.sensitivity", decibels(sensitivity, 12.0));
+                            });
+                            print_form(ui, self.playback, id, from, to);
+                            let print = Print {
+                                from: *from,
+                                to: *to,
+                                reduction: *reduction,
+                                sensitivity: *sensitivity,
+                            };
+                            // As long as what comes in.
+                            let length = self.stretches.seconds(id);
+                            if length.is_some_and(|s| !print.fits(s, DEFAULT_SAMPLE_RATE)) {
+                                ui.label(t!("denoise.no_print"));
+                            }
+                        }
+                    }
                     if !disabled {
                         rendering_state(ui, self.stretches.state(id));
                     }
