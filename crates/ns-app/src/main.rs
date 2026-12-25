@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod collect;
 mod convert;
 mod export;
 mod format;

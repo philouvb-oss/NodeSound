@@ -36,6 +36,12 @@ impl History {
         self.future.clear();
     }
 
+    /// Changes every state, past and undone ones too.
+    pub fn change_all(&mut self, change: impl FnMut(&mut Graph)) {
+        let states = self.past.iter_mut().chain(&mut self.future);
+        states.chain([&mut self.current]).for_each(change);
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.past.is_empty()
     }

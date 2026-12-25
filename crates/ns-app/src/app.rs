@@ -14,6 +14,7 @@ use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
+    collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
     export::Export,
     help::{self, Help},
@@ -106,6 +107,7 @@ pub struct App {
     recent: Recent,
     recovery: Recovery,
     relink: Relink,
+    collect: Collect,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
     /// Where the view of the editor goes in the next frame.
@@ -219,6 +221,41 @@ impl App {
         // A disk may have been plugged in.
         self.library.retry_missing();
         self.relink.ask(&to_graph(&self.snarl));
+    }
+
+    /// Whether every file is there. If not, asks where they are.
+    fn complete(&mut self) -> bool {
+        self.library.retry_missing();
+        self.relink.check(&to_graph(&self.snarl));
+        !self.relink.is_open()
+    }
+
+    /// Copies the project and its files into a new folder in `parent`.
+    fn collect_in(&mut self, parent: PathBuf, ctx: &egui::Context) {
+        let name = self.path.as_deref().and_then(Path::file_stem).map_or_else(
+            || t!("project.untitled").into_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        self.collect.start(to_graph(&self.snarl), name, parent, ctx);
+    }
+
+    /// Goes on with the collected project. Undoing does not go back to the
+    /// original files.
+    fn use_collected(&mut self, collected: Collected) {
+        let moves = &collected.moves;
+        self.history.record(to_graph(&self.snarl));
+        self.history
+            .change_all(|graph| collect::relocate(graph, moves));
+        for node in self.snarl.nodes_mut() {
+            if let Some(path) = node.kind.path_mut()
+                && let Some(copy) = moves.get(path)
+            {
+                path.clone_from(copy);
+            }
+        }
+        self.saved = to_graph(&self.snarl);
+        self.recent.add(&collected.project);
+        self.path = Some(collected.project);
     }
 
     /// Has the nodes read the files where they are now. One step to undo.
@@ -355,6 +392,15 @@ impl App {
                 if ui.button(t!("menu.find_missing")).clicked() {
                     self.find_missing();
                 }
+                if ui
+                    .button(t!("menu.collect"))
+                    .on_hover_text(t!("menu.collect_hint"))
+                    .clicked()
+                    && self.complete()
+                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
+                {
+                    self.collect_in(folder, &ctx);
+                }
                 ui.separator();
                 if item(ui, "menu.export", &EXPORT) {
                     self.start_export(&ctx);
@@ -425,6 +471,11 @@ impl App {
     fn dialogs(&mut self, ctx: &egui::Context) {
         if let Some((graph, path)) = self.recovery.show(ctx) {
             self.recover(&graph, path);
+        }
+        match self.collect.show(ctx) {
+            Some(Ok(collected)) => self.use_collected(collected),
+            Some(Err(error)) => self.error = Some(error),
+            None => {}
         }
         if let Some(moves) = self.relink.show(ctx) {
             self.move_files(&moves);
@@ -647,6 +698,7 @@ impl App {
             || self.export.is_open()
             || self.recovery.is_open()
             || self.relink.is_open()
+            || self.collect.is_open()
     }
 
     /// Exports what is heard, once all its files are loaded.
@@ -1765,6 +1817,65 @@ mod tests {
         click_on(&mut app, &ctx, &t!("menu.file"));
         click_on(&mut app, &ctx, &t!("menu.find_missing"));
         assert!(find(&mut app, &ctx, &t!("relink.none")).is_some());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_collected_project_becomes_the_open_one() {
+        let folder = projects("collect", &[]);
+        let sound = folder.join("a.wav");
+        let out = folder.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        window(&mut app, &ctx, vec![]);
+        let path = sound.to_str().unwrap().to_owned();
+        app.snarl
+            .insert_node(pos2(500.0, 300.0), NodeKind::File { path }.into());
+        window(&mut app, &ctx, vec![]);
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        window(&mut app, &ctx, vec![]);
+
+        // Not without its file: asks where it is.
+        click_on(&mut app, &ctx, &t!("menu.file"));
+        click_on(&mut app, &ctx, &t!("menu.collect"));
+        assert!(app.relink.is_open() && !app.collect.is_open());
+        click_on(&mut app, &ctx, &t!("relink.close"));
+        std::fs::write(&sound, "").unwrap();
+        assert!(app.complete());
+
+        app.path = Some(folder.join("show.nsound"));
+        app.collect_in(out.clone(), &ctx);
+        let start = std::time::Instant::now();
+        while find(&mut app, &ctx, &t!("collect.done")).is_none() {
+            assert!(start.elapsed().as_secs() < 10, "never collected");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        click_on(&mut app, &ctx, "OK");
+        assert!(!app.modal_open() && !app.modified());
+        let project = out.join("show/show.nsound");
+        assert_eq!(app.path.as_ref(), Some(&project));
+        assert_eq!(app.recent.paths(), [project.as_path()]);
+        assert_eq!(ns_core::load(&project).unwrap(), to_graph(&app.snarl));
+        // The changes can still be undone, with the copies.
+        app.undo();
+        let copy = out.join("show/media/a.wav");
+        assert_eq!(
+            kinds(&app),
+            [&NodeKind::File {
+                path: copy.to_str().unwrap().to_owned()
+            }]
+        );
+
+        // A folder that cannot be written to.
+        app.collect_in(folder.join("nowhere"), &ctx);
+        let start = std::time::Instant::now();
+        while app.error.is_none() {
+            assert!(start.elapsed().as_secs() < 10, "never failed");
+            window(&mut app, &ctx, vec![]);
+        }
+        assert_eq!(app.path.as_ref(), Some(&project));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -1064,3 +1064,28 @@ relink.close:
   en: "Close"
   fr: "Fermer"
   nl: "Sluiten"
+
+menu.collect:
+  en: "Collect the project…"
+  fr: "Rassembler le projet…"
+  nl: "Project verzamelen…"
+
+menu.collect_hint:
+  en: "Copies the project and all its files into a new folder"
+  fr: "Copie le projet et tous ses fichiers dans un nouveau dossier"
+  nl: "Kopieert het project en al zijn bestanden naar een nieuwe map"
+
+collect.copying:
+  en: "Copying the project and its files…"
+  fr: "Copie du projet et de ses fichiers…"
+  nl: "Het project en zijn bestanden worden gekopieerd…"
+
+collect.done:
+  en: "The project and its files are now in:"
+  fr: "Le projet et ses fichiers sont maintenant dans :"
+  nl: "Het project en zijn bestanden staan nu in:"
+
+error.collect:
+  en: "Could not collect the project"
+  fr: "Impossible de rassembler le projet"
+  nl: "Kan het project niet verzamelen"
