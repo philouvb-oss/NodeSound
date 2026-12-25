@@ -43,6 +43,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Bestand > Recent project openen toont de laatste tien geopende of opgeslagen projecten. Een grijs project is verplaatst of verwijderd, of de schijf is niet aangesloten.
 - Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf. Verplaats of kopieer ze samen met het project, in dezelfde mappen, en het vindt ze terug.
 - Als er bij het openen van een project bestanden ontbreken, kies dan een map: NodeSound zoekt ze daar op naam, ook in de mappen erin. Bestand > Ontbrekende bestanden zoeken doet dat op elk moment opnieuw.
+- Bestand > Project verzamelen kopieert het project en al zijn bestanden naar een nieuwe map, om het te archiveren of door te geven. U werkt daarna in die kopie; de originelen blijven zoals ze zijn.
 
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
