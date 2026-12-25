@@ -10,6 +10,8 @@ Meet hoe luid het geluid lijkt, zoals platforms en omroepen dat doen. Het geluid
 - Ware piek: het hoogste niveau, ook tussen de samples, in dBTP. Rood boven 0 dB. Blijf op -1 dBTP of lager om te exporteren als MP3, AAC, Ogg of Opus.
 - Korte termijn en momentaan: de luidheid van de laatste 3 seconden en de laatste 0,4 seconde, op de afspeelpositie, en daarna de hoogste van het hele geluid.
 - De curve is de luidheid op korte termijn in de tijd, de horizontale lijn die van het hele geluid. Klik erop om het afspelen daarheen te verplaatsen.
+- Knoppen − en +: uit- of inzoomen rond de weergavepositie. Shift+Ctrl+muiswiel: inzoomen onder de muis. Shift+muiswiel, of Shift en twee vingers op een touchpad: vooruit of achteruit. Dubbelklik: alles weer tonen.
+- Ingezoomd volgt de weergave het afspelen; de lijn onder de tijden toont welk deel van het geluid zichtbaar is.
 
 ## Gebruikelijke waarden
 - Podcasts: -16 LUFS.

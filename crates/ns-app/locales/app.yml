@@ -15,6 +15,11 @@ menu.open:
   fr: "Ouvrir…"
   nl: "Openen…"
 
+menu.add_files:
+  en: "Add files…"
+  fr: "Ajouter des fichiers…"
+  nl: "Bestanden toevoegen…"
+
 menu.recent:
   en: "Open recent"
   fr: "Ouvrir un projet récent"
@@ -64,11 +69,6 @@ node.disabled_hint:
   en: "Leaves this node out of what is heard and exported (m)"
   fr: "Retire ce nœud de ce qui est entendu et exporté (m)"
   nl: "Laat dit knooppunt weg uit wat u hoort en exporteert (m)"
-
-menu.remove_node:
-  en: "Remove node"
-  fr: "Supprimer le nœud"
-  nl: "Knooppunt verwijderen"
 
 menu.language:
   en: "Language"
@@ -195,6 +195,11 @@ error.open:
   fr: "Impossible d’ouvrir le projet"
   nl: "Kan het project niet openen"
 
+error.add_files:
+  en: "These files are neither sound nor video, or cannot be found:"
+  fr: "Ces fichiers ne sont ni du son ni de la vidéo, ou sont introuvables :"
+  nl: "Deze bestanden zijn geen geluid of video, of zijn niet te vinden:"
+
 error.save:
   en: "Could not save the project"
   fr: "Impossible d’enregistrer le projet"
@@ -249,6 +254,16 @@ transport.stop:
   en: "Stop"
   fr: "Arrêt"
   nl: "Stoppen"
+
+transport.loop:
+  en: "Repeat the chosen part (b)"
+  fr: "Répéter la partie choisie (b)"
+  nl: "Het gekozen deel herhalen (b)"
+
+transport.region:
+  en: "Drag to choose the part to repeat, or its ends to change it. Double-click to forget it."
+  fr: "Glissez pour choisir la partie à répéter, ou déplacez ses bords. Double-cliquez pour l’oublier."
+  nl: "Sleep om het te herhalen deel te kiezen, of versleep de randen. Dubbelklik om het te vergeten."
 
 transport.nothing:
   en: "Wire an audio file to an output node"
@@ -479,6 +494,16 @@ node.spectrogram:
   en: "Spectrogram"
   fr: "Spectrogramme"
   nl: "Spectrogram"
+
+view.zoom_in:
+  en: "Zoom in (Shift+Ctrl+mouse wheel)"
+  fr: "Agrandir (Maj+Ctrl+molette)"
+  nl: "Inzoomen (Shift+Ctrl+muiswiel)"
+
+view.zoom_out:
+  en: "Zoom out (Shift+Ctrl+mouse wheel). Double-click the view to show everything."
+  fr: "Réduire (Maj+Ctrl+molette). Double-cliquez sur la vue pour tout revoir."
+  nl: "Uitzoomen (Shift+Ctrl+muiswiel). Dubbelklik op de weergave om alles te tonen."
 
 view.computing:
   en: "Computing…"
@@ -824,6 +849,31 @@ menu.redo:
   en: "Redo"
   fr: "Rétablir"
   nl: "Opnieuw"
+
+menu.cut:
+  en: "Cut"
+  fr: "Couper"
+  nl: "Knippen"
+
+menu.copy:
+  en: "Copy"
+  fr: "Copier"
+  nl: "Kopiëren"
+
+menu.paste:
+  en: "Paste"
+  fr: "Coller"
+  nl: "Plakken"
+
+menu.duplicate:
+  en: "Duplicate"
+  fr: "Dupliquer"
+  nl: "Dupliceren"
+
+menu.remove:
+  en: "Remove"
+  fr: "Supprimer"
+  nl: "Verwijderen"
 
 menu.tidy:
   en: "Tidy up nodes"

@@ -11,6 +11,18 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Of zet de muis op een leeg deel en typ a (kleine letter): typ enkele letters van de naam, beweeg met de pijltjes en druk op Enter. Escape sluit de lijst.
 - Of gebruik het menu Knooppunt toevoegen.
 
+## Bestanden toevoegen
+- Kopieer bestanden in uw bestandsbeheer en druk op Ctrl+V boven de editor: elk wordt een knooppunt Audiobestand of Video, onder elkaar.
+- Of kies Bestand > Bestanden toevoegen, dat er meerdere tegelijk neemt.
+- Een project (.nsound) dat alleen wordt geplakt, wordt geopend.
+- Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
+
+## Knooppunten kopiëren
+- Een klik op een knooppunt, naast de instellingen, selecteert het; Shift en een klik voegen er nog een toe. Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Een klik op de achtergrond heft de selectie op.
+- Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.
+- Zonder selectie werken deze toetsen op het knooppunt onder de muis. Het menu Bewerken en de rechtermuisknop op een knooppunt bieden hetzelfde.
+- Gekopieerde knooppunten kunt u ook in een ander project of venster plakken: stel één stem één keer in en kopieer dan haar keten voor de andere.
+
 ## Een knooppunt uitschakelen
 - Vink Uitgeschakeld aan in het knooppunt, of klik er met de rechtermuisknop op en kies Uitschakelen, of zet de muis erop en typ m (kleine letter). Doe hetzelfde om het weer in te schakelen.
 - Geluid gaat onveranderd door een uitgeschakeld knooppunt: handig om met en zonder effect te vergelijken. Van een knooppunt met meerdere ingangen gaat alleen de eerste verbonden ingang door.
@@ -29,12 +41,19 @@ Een LFO of een Omhullende verandert een instelling in de tijd: het volume van ee
 
 ## Rondbewegen
 - Sleep de achtergrond om het beeld te verschuiven; Ctrl en het muiswiel om te zoomen.
+- Shift+Ctrl+muiswiel en Shift+muiswiel boven een golfvorm, spectrogram of luidheid: inzoomen en door het geluid gaan.
 - Sleep een knooppunt om het te verplaatsen. Klik er met de rechtermuisknop op voor hulp, om het uit te schakelen of om het te verwijderen.
 - Typ r (kleine letter) boven de editor, of kies Knooppunten ordenen in het menu Bewerken of met de rechtermuisknop, om alle knooppunten langs het signaal te zetten en ze allemaal te zien. Een lange keten komt op meerdere regels. Ctrl+Z zet ze terug.
 - De knop ? van een knooppunt opent zijn hulp.
 
 ## Luisteren
 De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en laat u door het geluid bewegen. Klikken op een Golfvorm of Spectrogram verplaatst ook de weergave.
+
+## Een deel herhalen
+- Typ i waar het deel begint en o waar het eindigt, tijdens het afspelen of in pauze, en dan b of de knop 🔁 om het te herhalen. Verander de instellingen terwijl het blijft lopen.
+- Of sleep met de muis over de strook boven de afspeelbalk; beide randen kunnen worden versleept. Een dubbelklik vergeet het deel.
+- Zonder gekozen deel wordt het hele geluid herhaald.
+- Dit is alleen om te luisteren: de export houdt er geen rekening mee. Gebruik een knooppunt Lus om een geluid in het resultaat te herhalen.
 
 ## Ongedaan maken en projecten
 - Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
@@ -57,5 +76,10 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 - m: het knooppunt onder de muis uit- of inschakelen
 - l: een Verdeler toevoegen onder de muis, in de draad die daar eventueel ligt
 - r: de knooppunten ordenen
+- Ctrl+C, Ctrl+X, Ctrl+V: knooppunten kopiëren, knippen, plakken
+- Ctrl+D: knooppunten dupliceren
+- Delete: knooppunten verwijderen
 - Spatie: afspelen of pauzeren
+- i en o: begin en einde van het te herhalen deel
+- b: het deel wel of niet herhalen
 - F1: deze hulp

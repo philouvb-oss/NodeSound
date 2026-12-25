@@ -43,3 +43,8 @@
 - [x] 40. Loudness node: LUFS, range and true peak
 - [x] 41. True peak limiter
 - [x] 42. Level presets: podcast, web and television (v0.9.0)
+- [x] 43. Copying, pasting and duplicating nodes
+- [x] 44. Adding several files: pasted, chosen or dropped
+- [x] 45. No clicks when moving or changing the graph while listening
+- [x] 46. Repeating a part while listening
+- [x] 47. Zooming on the views over time (v0.10.0)

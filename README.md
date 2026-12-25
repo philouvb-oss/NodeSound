@@ -36,7 +36,8 @@ cargo run --release -p ns-app -- project.nsound
 Right-click on the canvas to add a node, or type `a` over an empty part of it
 to search for one by name. Drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.
-What reaches an output node is heard: the space bar plays and pauses.
+What reaches an output node is heard: the space bar plays and pauses. Type `i`
+and `o` where a part starts and ends, then `b` to repeat it.
 
 Type `m` over a node, tick its *Disabled* box or use its right-click menu to
 leave it out: sound goes through it unchanged. Do the same to enable it again.
@@ -108,6 +109,19 @@ Solarized light or high contrast.
 Green wires carry sound, orange wires carry controls. An LFO or an envelope
 drives the volume of a gain or an oscillator, the pitch of an oscillator, the
 frequency of a filter or the panning.
+
+## Add files
+
+Copy files in a file manager and press Ctrl+V over the editor, or use *File >
+Add files…*: each becomes a node. On X11, they can also be dropped on the window.
+
+## Copy and paste
+
+Click a node to select it; Shift+click adds others, and Shift+drag takes those
+around which it goes. Ctrl+C, Ctrl+X and
+Ctrl+V copy, cut and paste them with the wires between them, also from one
+project or window to another; Ctrl+D duplicates them and Delete removes them.
+Without a selection, the node under the pointer is taken.
 
 ## Undo
 

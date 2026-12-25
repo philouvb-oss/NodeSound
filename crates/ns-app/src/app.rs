@@ -6,17 +6,20 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, ViewportCommand, emath::TSTransform, pos2,
+    self, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, ViewportCommand,
+    emath::TSTransform, pos2,
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
-use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
+use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, from_text, to_text};
 use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
+    clipboard::{self, Edit},
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
     export::Export,
+    files,
     help::{self, Help},
     history::History,
     library::{Library, State},
@@ -29,8 +32,12 @@ use crate::{
     stretch::{Rendering, Stretches},
     theme::Theme,
     tidy::{self, tidy},
+    timeline::Wheel,
     videos::Videos,
-    viewer::{Viewer, add_node_menu},
+    viewer::{
+        DUPLICATE, MEDIA_EXTENSIONS, PASTE, REMOVE, VIDEO_EXTENSIONS, Viewer, add_node_menu,
+        edit_menu, editor_style,
+    },
     views::Views,
 };
 
@@ -39,6 +46,12 @@ const THEME_KEY: &str = "theme";
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
+/// How far the pins of a node may stand out.
+const PIN_MARGIN: f32 = 12.0;
+/// Files listed in a message.
+const MAX_NAMES: usize = 10;
+/// How many passes the clipboard may take to come.
+const PASTE_WAIT: u64 = 10;
 /// The least zoom of the editor.
 const MIN_ZOOM: f32 = 0.2;
 
@@ -88,6 +101,8 @@ pub struct App {
     playback: Playback,
     export: Export,
     views: Views,
+    /// The wheel being turned is for a view.
+    wheeling: bool,
     videos: Videos,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
@@ -108,12 +123,25 @@ pub struct App {
     recovery: Recovery,
     relink: Relink,
     collect: Collect,
+    /// The nodes selected when last drawn.
+    selected: Vec<NodeId>,
+    /// Selected nodes to copy, remove... once drawn, asked by the menu.
+    edit: Option<Edit>,
+    /// The clipboard has been asked for, at which pass: where its nodes go, or
+    /// None for the middle of the view.
+    paste: Option<(u64, Option<Pos2>)>,
+    /// The paste key is down, and gave something or was typed alone.
+    paste_known: bool,
+    /// Files to add once the editor is drawn, in the middle of the view.
+    new_files: Vec<PathBuf>,
+    /// Changes with the project: the editor remembers the selected nodes by
+    /// their numbers, which are those of other nodes in another project.
+    editor: u32,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
     /// Where the view of the editor goes in the next frame.
     look_at: Option<TSTransform>,
     /// What was drawn last.
-    #[cfg(test)]
     view: Option<Nodes>,
 }
 
@@ -181,6 +209,8 @@ impl App {
     fn replace(&mut self, snarl: Snarl<EditorNode>) {
         self.quick_add = None;
         self.quick_add_typed = None;
+        self.editor = self.editor.wrapping_add(1);
+        self.selected.clear();
         self.history.reset(to_graph(&snarl));
         self.snarl = snarl;
         self.library.clear();
@@ -188,6 +218,7 @@ impl App {
         self.videos.clear();
         self.stretches.clear();
         self.playback.stop();
+        self.playback.clear_region();
     }
 
     /// Goes on with work left by a crash, unsaved, in its project if it has one.
@@ -401,6 +432,14 @@ impl App {
                 {
                     self.collect_in(folder, &ctx);
                 }
+                if ui.button(t!("menu.add_files")).clicked() {
+                    let sounds_and_videos = [MEDIA_EXTENSIONS, VIDEO_EXTENSIONS].concat();
+                    let chosen = rfd::FileDialog::new()
+                        .add_filter(t!("dialog.media_files"), &sounds_and_videos)
+                        .add_filter(t!("dialog.all_files"), &["*"])
+                        .pick_files();
+                    self.new_files = chosen.unwrap_or_default();
+                }
                 ui.separator();
                 if item(ui, "menu.export", &EXPORT) {
                     self.start_export(&ctx);
@@ -424,6 +463,13 @@ impl App {
                 }
                 if item(ui, "menu.redo", self.history.can_redo(), &REDO) {
                     self.redo();
+                }
+                ui.separator();
+                if let Some(edit) = edit_menu(ui, !self.selected.is_empty()) {
+                    self.edit = Some(edit);
+                }
+                if item(ui, "menu.paste", true, &PASTE) {
+                    self.ask_paste(&ctx, None);
                 }
                 ui.separator();
                 let button = egui::Button::new(t!("menu.tidy")).shortcut_text("r");
@@ -638,24 +684,246 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Where the pointer is over the editor, which covers `area`, if a letter
-    /// typed now is meant for what is there.
-    fn typing_over(&self, ctx: &egui::Context, area: Rect) -> Option<Pos2> {
-        if self.quick_add.is_some()
+    /// Adds a node per file, from `position` in the graph. A project alone is
+    /// opened instead.
+    fn add_files(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>, position: Pos2) {
+        if let [path] = &paths[..]
+            && path.is_file()
+            && path.extension().is_some_and(|found| found == EXTENSION)
+        {
+            self.request(Action::OpenRecent(paths.remove(0)), ctx);
+            return;
+        }
+        let refused = files::add(&mut self.snarl, paths, position.round());
+        if !refused.is_empty() {
+            let mut lines = vec![t!("error.add_files").into_owned()];
+            let shown = refused.iter().take(MAX_NAMES);
+            lines.extend(shown.map(|path| path.display().to_string()));
+            if refused.len() > MAX_NAMES {
+                lines.push("…".to_owned());
+            }
+            self.error = Some(lines.join("\n"));
+        }
+        ctx.request_repaint();
+    }
+
+    /// Adds the files chosen in the menu, or dropped on the window.
+    fn receive_files(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        let to_graph = viewer_nodes.to_global.inverse();
+        let chosen = std::mem::take(&mut self.new_files);
+        if !chosen.is_empty() {
+            self.add_files(ctx, chosen, to_graph * area.center());
+        }
+        let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        let dropped: Vec<_> = dropped.iter().map(|file| file.path().to_owned()).collect();
+        if !dropped.is_empty() && !self.modal_open() {
+            let pointer = ctx.input(|input| input.pointer.latest_pos());
+            let place = pointer.filter(|&pointer| area.contains(pointer));
+            self.add_files(ctx, dropped, to_graph * place.unwrap_or(area.center()));
+        }
+    }
+
+    /// Whether the paste key was used without giving any event, as when the
+    /// clipboard has files: only its release tells.
+    fn pasted_nothing(&mut self, ctx: &egui::Context) -> bool {
+        ctx.input(|input| {
+            let mut nothing = false;
+            for event in &input.events {
+                match event {
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => self.paste_known = true,
+                    egui::Event::Key {
+                        key: Key::V,
+                        pressed,
+                        ..
+                    } => {
+                        nothing |= !pressed && !self.paste_known;
+                        self.paste_known = *pressed;
+                    }
+                    _ => {}
+                }
+            }
+            nothing
+        })
+    }
+
+    /// Asks for what is in the clipboard. It comes in a later frame, except
+    /// files.
+    fn ask_paste(&mut self, ctx: &egui::Context, position: Option<Pos2>) {
+        let copied = files::copied();
+        if !copied.is_empty() {
+            match position {
+                Some(position) => self.add_files(ctx, copied, position),
+                None => self.new_files = copied,
+            }
+            return;
+        }
+        self.paste = Some((ctx.cumulative_pass_nr(), position));
+        ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
+        ctx.request_repaint();
+    }
+
+    /// Copies, pastes or removes nodes, if asked by the keyboard or a menu:
+    /// those selected, or else the one under the pointer. `menu` is what was
+    /// asked for one node.
+    fn edit_nodes(
+        &mut self,
+        ctx: &egui::Context,
+        area: Rect,
+        viewer_nodes: &Nodes,
+        menu: Option<(Edit, NodeId)>,
+    ) {
+        let from_menu = self.edit.take();
+        let pasted_nothing = self.pasted_nothing(ctx);
+        if let Some((edit, node)) = menu {
+            // The selection only counts if the menu is that of one of its nodes.
+            let nodes = if self.selected.contains(&node) {
+                self.selected.clone()
+            } else {
+                vec![node]
+            };
+            self.apply(ctx, edit, &nodes);
+            return;
+        }
+        if let Some(edit) = from_menu {
+            self.apply(ctx, edit, &self.selected.clone());
+            return;
+        }
+        // Nothing comes if the clipboard is empty.
+        let now = ctx.cumulative_pass_nr();
+        self.paste.take_if(|(asked, _)| now > *asked + PASTE_WAIT);
+        if self.paste.is_none() && (!self.typing(ctx) || covered(ctx)) {
+            return;
+        }
+        let pointer = self
+            .typing_over(ctx, area)
+            .map(|pointer| viewer_nodes.to_global.inverse() * pointer);
+        let middle = viewer_nodes.to_global.inverse() * area.center();
+        if pasted_nothing {
+            let copied = files::copied();
+            if !copied.is_empty() {
+                self.add_files(ctx, copied, pointer.unwrap_or(middle));
+            }
+            return;
+        }
+        if let Some(text) = take_pasted(ctx) {
+            let asked = self.paste.take().map(|(_, position)| position);
+            let position = asked.unwrap_or(pointer).unwrap_or(middle);
+            if let Some(graph) = from_text(&text) {
+                clipboard::insert(&mut self.snarl, &graph, position.round());
+                ctx.request_repaint();
+                return;
+            }
+            // Some file managers also give the files as text.
+            let mut paths = files::copied();
+            if paths.is_empty() {
+                paths = files::named(&text);
+            }
+            if !paths.is_empty() {
+                self.add_files(ctx, paths, position);
+            }
+            return;
+        }
+        if self.paste.is_some() {
+            return;
+        }
+        let nodes = if self.selected.is_empty() {
+            let under = pointer.and_then(|pointer| viewer_nodes.at(pointer));
+            under.into_iter().collect()
+        } else {
+            self.selected.clone()
+        };
+        if nodes.is_empty() {
+            return;
+        }
+        let held = repeats(ctx, Key::D);
+        let edit = ctx.input_mut(|input| {
+            if take_event(input, &egui::Event::Copy) {
+                Some(Edit::Copy)
+            } else if take_event(input, &egui::Event::Cut) {
+                Some(Edit::Cut)
+            } else if input.consume_shortcut(&DUPLICATE) && !held {
+                Some(Edit::Duplicate)
+            } else if input.consume_shortcut(&REMOVE) {
+                Some(Edit::Remove)
+            } else {
+                None
+            }
+        });
+        if let Some(edit) = edit {
+            self.apply(ctx, edit, &nodes);
+        }
+    }
+
+    fn apply(&mut self, ctx: &egui::Context, edit: Edit, nodes: &[NodeId]) {
+        if matches!(edit, Edit::Copy | Edit::Cut) {
+            match to_text(&clipboard::extract(&self.snarl, nodes)) {
+                Ok(text) => ctx.copy_text(text),
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    return;
+                }
+            }
+        }
+        match edit {
+            Edit::Copy => {}
+            Edit::Duplicate => clipboard::duplicate(&mut self.snarl, nodes),
+            Edit::Cut | Edit::Remove => {
+                clipboard::remove(&mut self.snarl, nodes);
+                self.selected.clear();
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Gives the wheel to the view under the mouse while Shift is held. Returns
+    /// whether it did.
+    fn wheel_for_views(&mut self, ctx: &egui::Context) -> bool {
+        let (wheel, shift) = ctx.input(|input| {
+            let wheel = Wheel {
+                zoom: input.zoom_delta(),
+                scroll: input.smooth_scroll_delta(),
+            };
+            (wheel, input.modifiers.shift)
+        });
+        let turned = wheel.zoom != 1.0 || wheel.scroll != egui::Vec2::ZERO;
+        // A turn goes on for a while, maybe after the key is released.
+        self.wheeling = self.views.take_hovered() && turned && (shift || self.wheeling);
+        self.views.set_wheel(self.wheeling.then_some(wheel));
+        self.wheeling
+    }
+
+    /// Chooses the part to repeat when "i" or "o" is typed, and repeats it or
+    /// not with "b".
+    fn region_keys(&mut self, ctx: &egui::Context) {
+        if !self.typing(ctx) {
+            return;
+        }
+        if take_typed(ctx, "i") {
+            self.playback.start_region();
+        }
+        if take_typed(ctx, "o") {
+            self.playback.end_region();
+        }
+        if take_typed(ctx, "b") && !repeats(ctx, Key::B) {
+            self.playback.toggle_loop();
+        }
+    }
+
+    /// Whether a key typed now is meant for the editor.
+    fn typing(&self, ctx: &egui::Context) -> bool {
+        !(self.quick_add.is_some()
             || self.quick_add_typed.is_some()
             || self.modal_open()
             || ctx.text_edit_focused()
             || egui::Popup::is_any_open(ctx)
-            || ctx.input(|input| input.pointer.any_down())
-        {
-            return None;
-        }
+            || ctx.input(|input| input.pointer.any_down()))
+    }
+
+    /// Where the pointer is over the editor, which covers `area`, if a letter
+    /// typed now is meant for what is there.
+    fn typing_over(&self, ctx: &egui::Context, area: Rect) -> Option<Pos2> {
         let pointer = ctx.input(|input| input.pointer.hover_pos())?;
-        // Windows and menus are above the background.
-        let covered = ctx
-            .layer_id_at(pointer)
-            .is_some_and(|layer| layer.order != egui::Order::Background);
-        (!covered && area.contains(pointer)).then_some(pointer)
+        (self.typing(ctx) && !covered(ctx) && area.contains(pointer)).then_some(pointer)
     }
 
     fn show_quick_add(&mut self, ctx: &egui::Context) {
@@ -810,6 +1078,93 @@ impl App {
     }
 }
 
+/// Whether the pointer is over a window or a menu, which are above the
+/// background.
+fn covered(ctx: &egui::Context) -> bool {
+    ctx.input(|input| input.pointer.hover_pos())
+        .and_then(|pointer| ctx.layer_id_at(pointer))
+        .is_some_and(|layer| layer.order != egui::Order::Background)
+}
+
+/// What a click without any modifier does to the selection.
+#[derive(Clone, Copy)]
+enum Choice {
+    /// Only this node is selected.
+    Click,
+    /// The same, for a node that starts to move.
+    Drag(NodeId),
+    /// Nothing is selected any more.
+    Nothing,
+}
+
+impl Choice {
+    /// The editor only selects with modifiers: those that do the same.
+    fn modifiers(self) -> Modifiers {
+        match self {
+            Self::Click | Self::Drag(_) => Modifiers::SHIFT | Modifiers::COMMAND,
+            Self::Nothing => Modifiers::COMMAND,
+        }
+    }
+}
+
+/// What is clicked or dragged in this frame without modifiers, in the editor
+/// called `editor`: a node by its frame, or the background. A click on a
+/// setting or a pin is only for them.
+fn plain_choice(
+    ctx: &egui::Context,
+    editor: egui::Id,
+    area: Rect,
+    view: Option<&Nodes>,
+    selected: &[NodeId],
+) -> Option<Choice> {
+    let view = view?;
+    let (modifiers, pointer) = ctx.input(|input| (input.modifiers, input.pointer.interact_pos()));
+    let pointer = pointer.filter(|&pointer| area.contains(pointer))?;
+    let primary = ctx.input(|input| {
+        input.pointer.primary_down() || input.pointer.button_released(PointerButton::Primary)
+    });
+    if modifiers.any() || !primary || covered(ctx) {
+        return None;
+    }
+    let (clicked, dragged) = ctx.interaction_snapshot(|now| (now.clicked, now.drag_started));
+    // The name that the editor gives to the frame of a node.
+    let node = |id: egui::Id| {
+        let mut nodes = view.rects.iter().map(|(node, _)| *node);
+        nodes.find(|node| editor.with(("snarl-node", *node)).with("frame") == id)
+    };
+    if let Some(node) = dragged.and_then(node) {
+        // Selected nodes move together.
+        return (!selected.contains(&node)).then_some(Choice::Drag(node));
+    }
+    if clicked.and_then(node).is_some() {
+        return Some(Choice::Click);
+    }
+    let place = view.to_global.inverse() * pointer;
+    let near = |rect: &Rect| rect.expand(PIN_MARGIN).contains(place);
+    let free = !view.rects.iter().any(|(_, rect)| near(rect));
+    (clicked.is_some() && free).then_some(Choice::Nothing)
+}
+
+/// Removes an event of this frame, so that nothing else receives it. Returns
+/// whether there was one.
+fn take_event(input: &mut egui::InputState, wanted: &egui::Event) -> bool {
+    let before = input.events.len();
+    input.events.retain(|event| event != wanted);
+    input.events.len() < before
+}
+
+/// Removes the text pasted during this frame.
+fn take_pasted(ctx: &egui::Context) -> Option<String> {
+    ctx.input_mut(|input| {
+        let mut events = input.events.iter();
+        let index = events.position(|event| matches!(event, egui::Event::Paste(_)))?;
+        match input.events.remove(index) {
+            egui::Event::Paste(text) => Some(text),
+            _ => None,
+        }
+    })
+}
+
 /// Removes the `letter` typed during this frame, so that nothing else, such as
 /// the search field, receives it. Returns whether there was one.
 fn take_typed(ctx: &egui::Context, letter: &str) -> bool {
@@ -918,6 +1273,12 @@ impl App {
             if self.snarl.nodes().next().is_none() {
                 ui.weak(t!("editor.empty"));
             }
+            if self.wheel_for_views(&ctx)
+                && let Some(view) = &self.view
+            {
+                // The editor would move too.
+                self.look_at.get_or_insert(view.to_global);
+            }
             let mut viewer = Viewer {
                 library: &mut self.library,
                 views: &mut self.views,
@@ -930,19 +1291,48 @@ impl App {
                 node_rects: Vec::new(),
                 help: None,
                 tidy: false,
+                edit: None,
+                paste: None,
                 look_at: self.look_at.take(),
                 wire: None,
                 pointer: None,
             };
             let area = ui.available_rect_before_wrap();
-            SnarlWidget::new()
-                .id_salt("editor")
-                .show(&mut self.snarl, &mut viewer, ui);
+            // Else a text in a node would take the clicks meant for the node.
+            ui.style_mut().interaction.selectable_labels = false;
+            let zoom = self
+                .view
+                .as_ref()
+                .map_or(1.0, |view| view.to_global.scaling);
+            let id = egui::Id::unique(("editor", self.editor));
+            let widget = SnarlWidget::new()
+                .id(id)
+                .style(editor_style(ui.style(), zoom));
+            let choice = plain_choice(&ctx, id, area, self.view.as_ref(), &self.selected);
+            if let Some(choice) = choice {
+                ctx.input_mut(|input| input.modifiers = choice.modifiers());
+            }
+            widget.show(&mut self.snarl, &mut viewer, ui);
+            if let Some(choice) = choice {
+                ctx.input_mut(|input| input.modifiers = Modifiers::NONE);
+                // With modifiers, the editor does not move the node.
+                if let Choice::Drag(node) = choice
+                    && let Some(node) = self.snarl.get_node_info_mut(node)
+                {
+                    node.pos += ctx.input(|input| input.pointer.delta()) / zoom;
+                }
+                // The frame of the selection was drawn before the click.
+                ctx.request_repaint();
+            }
+            self.selected = widget.get_selected_nodes(ui);
+            self.selected
+                .retain(|&node| self.snarl.get_node(node).is_some());
             let nodes = Nodes {
                 to_global: viewer.to_global,
                 rects: viewer.node_rects,
             };
             let (wire, pointer) = (viewer.wire, viewer.pointer);
+            let (edit, paste) = (viewer.edit, viewer.paste);
             self.tidy |= viewer.tidy;
             if let Some(page) = viewer.help {
                 self.help.open(page);
@@ -950,6 +1340,12 @@ impl App {
             if let Some(position) = viewer.seek {
                 self.playback.seek(position);
             }
+            if paste.is_some() {
+                self.ask_paste(&ctx, paste);
+            }
+            self.edit_nodes(&ctx, area, &nodes, edit);
+            self.receive_files(&ctx, area, &nodes);
+            self.region_keys(&ctx);
             self.open_quick_add(&ctx, area, &nodes);
             self.toggle_node(&ctx, area, &nodes);
             if let (Some((wire, true)), Some(position)) = (wire, pointer) {
@@ -958,10 +1354,7 @@ impl App {
             }
             self.add_splitter(&ctx, area, &nodes, wire.map(|(wire, _)| wire));
             self.tidy_nodes(&ctx, area, &nodes);
-            #[cfg(test)]
-            {
-                self.view = Some(nodes);
-            }
+            self.view = Some(nodes);
         });
         self.help.show(&ctx);
         self.show_quick_add(&ctx);
@@ -1350,6 +1743,8 @@ mod tests {
             .collect()
     }
 
+    /// From the centre of a splitter to a part that is not its pins.
+    const RING: egui::Vec2 = egui::vec2(0.0, -10.0);
     const HALF: egui::Vec2 = egui::vec2(4.0, 0.0);
 
     /// Two splitters, wired or not, in a window that shows them unscaled.
@@ -1381,6 +1776,113 @@ mod tests {
         }
         let centers = nodes.map(|node| on_screen(&app, node).center());
         (app, ctx, centers)
+    }
+
+    #[test]
+    fn the_wheel_zooms_a_waveform_and_a_click_goes_to_the_right_time() {
+        let mut app = App::default();
+        let kinds = [
+            NodeKind::Oscillator {
+                wave: ns_core::Waveshape::Sine,
+                frequency: 440.0,
+                level: -12.0,
+                duration: 8.0,
+                pitch: 1.0,
+                depth: 1.0,
+            },
+            NodeKind::Waveform,
+            NodeKind::Output,
+        ];
+        let mut x = -300.0;
+        let nodes = kinds.map(|kind| {
+            x += 400.0;
+            app.snarl.insert_node(pos2(x, 100.0), kind.into())
+        });
+        for pair in nodes.windows(2) {
+            let from = egui_snarl::OutPinId {
+                node: pair[0],
+                output: 0,
+            };
+            let to = egui_snarl::InPinId {
+                node: pair[1],
+                input: 0,
+            };
+            app.snarl.connect(from, to);
+        }
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        let start = std::time::Instant::now();
+        // The scale is drawn with the sound: here from 0 to 8 seconds.
+        let mark = loop {
+            window(&mut app, &ctx, vec![]);
+            if let Some(mark) = find(&mut app, &ctx, "0:04") {
+                break mark;
+            }
+            assert!(start.elapsed().as_secs() < 20, "never drawn");
+            std::thread::yield_now();
+        };
+        let at = mark - egui::vec2(0.0, 50.0);
+        let click_at = |app: &mut App, position| {
+            click(app, &ctx, position, egui::PointerButton::Primary);
+            // Not a double click with the next one.
+            for _ in 0..60 {
+                window(app, &ctx, vec![]);
+            }
+            app.playback.position() as f64 / 48_000.0
+        };
+        let before = click_at(&mut app, at);
+        assert!((4.0..4.8).contains(&before), "{before}");
+
+        let turn = |app: &mut App, modifiers, lines| {
+            let view = app.view.as_ref().unwrap().to_global;
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, lines),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers,
+            };
+            let held = egui::Event::ModifiersChanged(modifiers);
+            window(app, &ctx, vec![held, wheel]);
+            for _ in 0..60 {
+                window(app, &ctx, vec![]);
+            }
+            let released = egui::Event::ModifiersChanged(Modifiers::NONE);
+            window(app, &ctx, vec![released]);
+            app.view.as_ref().unwrap().to_global != view
+        };
+        let both = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT;
+        assert!(!turn(&mut app, both, 4.0), "the editor does not move");
+        // The time under the mouse stays, and the scale is finer.
+        let zoomed = click_at(&mut app, at);
+        assert!((zoomed - before).abs() < 0.05, "{zoomed} for {before}");
+        let near = click_at(&mut app, at + egui::vec2(32.0, 0.0));
+        assert!((0.1..0.3).contains(&(near - zoomed)), "{near} {zoomed}");
+        // Down goes further in time.
+        assert!(!turn(&mut app, Modifiers::SHIFT, -2.0));
+        let later = click_at(&mut app, at);
+        assert!((0.3..0.6).contains(&(later - zoomed)), "{later} {zoomed}");
+        // The buttons do the same around the playback position.
+        let shown = app.playback.position();
+        click_on(&mut app, &ctx, "+");
+        click_on(&mut app, &ctx, "−");
+        assert_eq!(app.playback.position(), shown, "a button does not seek");
+        assert!((click_at(&mut app, at) - later).abs() < 0.05);
+        click_on(&mut app, &ctx, "+");
+        let near = click_at(&mut app, at + egui::vec2(32.0, 0.0));
+        assert!((0.05..0.15).contains(&(near - later)), "{near} {later}");
+        // Without Shift, the wheel is for the editor.
+        assert!(turn(&mut app, Modifiers::NONE, 1.0));
+        assert!(turn(&mut app, Modifiers::NONE, -1.0));
+        // A double click shows everything again.
+        for _ in 0..2 {
+            click(&mut app, &ctx, at, egui::PointerButton::Primary);
+        }
+        for _ in 0..60 {
+            window(&mut app, &ctx, vec![]);
+        }
+        let all = click_at(&mut app, at);
+        assert!((all - before).abs() < 0.05, "{all} for {before}");
     }
 
     #[test]
@@ -1521,8 +2023,7 @@ mod tests {
     #[test]
     fn the_ring_moves_a_splitter_and_m_leaves_it_alone() {
         let (mut app, ctx, [a, _]) = two_splitters(true);
-        let ring = egui::vec2(0.0, -10.0);
-        drag(&mut app, &ctx, a + ring, a + ring + egui::vec2(50.0, 80.0));
+        drag(&mut app, &ctx, a + RING, a + RING + egui::vec2(50.0, 80.0));
         let moved = on_screen(&app, NodeId(0)).center();
         assert!(
             (moved - a - egui::vec2(50.0, 80.0)).length() <= 2.0,
@@ -1559,6 +2060,377 @@ mod tests {
         let position = find(app, ctx, text).unwrap_or_else(|| panic!("no {text}"));
         click(app, ctx, position, egui::PointerButton::Primary);
         window(app, ctx, vec![]);
+    }
+
+    /// One frame, and the text it copied.
+    fn copied(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Option<String> {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        output.textures_delta.clear();
+        let commands = output.platform_output.commands.into_iter();
+        commands
+            .filter_map(|command| match command {
+                egui::OutputCommand::CopyText(text) => Some(text),
+                _ => None,
+            })
+            .next_back()
+    }
+
+    fn with(modifiers: Modifiers, mut event: egui::Event) -> egui::Event {
+        if let egui::Event::Key { modifiers: m, .. }
+        | egui::Event::PointerButton { modifiers: m, .. } = &mut event
+        {
+            *m = modifiers;
+        }
+        event
+    }
+
+    /// Selects a node with Shift held.
+    fn select(app: &mut App, ctx: &egui::Context, position: Pos2) {
+        let shift = Modifiers::SHIFT;
+        let primary = egui::PointerButton::Primary;
+        window(app, ctx, vec![egui::Event::ModifiersChanged(shift)]);
+        window(app, ctx, vec![egui::Event::PointerMoved(position)]);
+        window(app, ctx, vec![]);
+        for pressed in [true, false] {
+            let event = with(shift, button(position, primary, pressed));
+            window(app, ctx, vec![event]);
+        }
+        window(
+            app,
+            ctx,
+            vec![egui::Event::ModifiersChanged(Modifiers::NONE)],
+        );
+    }
+
+    fn duplicate_key() -> egui::Event {
+        with(Modifiers::COMMAND, press(Key::D))
+    }
+
+    /// A new folder with these files, empty.
+    fn media(name: &str, files: &[&str]) -> (PathBuf, Vec<PathBuf>) {
+        let folder = projects(name, &[]);
+        let files = files.iter().map(|file| {
+            let path = folder.join(file);
+            std::fs::write(&path, "").unwrap();
+            path
+        });
+        let files = files.collect();
+        (folder, files)
+    }
+
+    #[test]
+    fn copied_files_become_nodes_under_the_pointer() {
+        let names = ["voix d\u{e9}but.WAV", "film.mp4", "notes.txt"];
+        let (folder, paths) = media("paste", &names);
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(300.0, 200.0));
+        let place = app.view.as_ref().unwrap().to_global.inverse() * pos2(300.0, 200.0);
+        // Typing a "v" is not pasting.
+        files::COPIED.set(paths.clone());
+        window(&mut app, &ctx, vec![press(Key::V), text("v")]);
+        window(&mut app, &ctx, vec![release(Key::V)]);
+        assert!(kinds(&app).is_empty());
+        // No other event than this one for files.
+        window(&mut app, &ctx, vec![release(Key::V)]);
+        let graph = to_graph(&app.snarl);
+        assert_eq!(graph.nodes.len(), 2);
+        assert!(
+            matches!(&graph.nodes[0].kind, NodeKind::File { path } if *path == paths[0].to_str().unwrap())
+        );
+        assert!(
+            matches!(&graph.nodes[1].kind, NodeKind::Video { path, .. } if *path == paths[1].to_str().unwrap())
+        );
+        assert_eq!(graph.nodes[0].pos, [place.x.round(), place.y.round()]);
+        assert!(app.error.take().expect("a message").contains("notes.txt"));
+        window(&mut app, &ctx, vec![]);
+        app.undo();
+        assert!(kinds(&app).is_empty());
+        // From the menu.
+        click_on(&mut app, &ctx, &t!("menu.edit"));
+        click_on(&mut app, &ctx, &t!("menu.paste"));
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(kinds(&app).len(), 2);
+        app.error = None;
+        window(&mut app, &ctx, vec![]);
+        // As text, after a paste that gives an event: only once.
+        files::COPIED.set(vec![]);
+        let named = paths[0].to_str().unwrap().to_owned();
+        window(&mut app, &ctx, vec![egui::Event::Paste(named)]);
+        window(&mut app, &ctx, vec![release(Key::V)]);
+        assert_eq!(kinds(&app).len(), 3);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err(String::new())
+        }
+    }
+
+    #[test]
+    fn dropped_files_are_added_and_a_project_opens() {
+        let (folder, paths) = media("drop", &["a.flac"]);
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(300.0, 200.0));
+        let drop = |app: &mut App, path: PathBuf| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+                dropped_files: vec![std::sync::Arc::new(Dropped(path))],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.show(ui));
+            output.textures_delta.clear();
+        };
+        drop(&mut app, paths[0].clone());
+        assert!(matches!(kinds(&app)[..], [NodeKind::File { .. }]));
+        let project = folder.join("p.nsound");
+        ns_core::save(&project, &Graph::default()).unwrap();
+        // Asks first what to do with the work.
+        drop(&mut app, project.clone());
+        assert!(app.pending.is_some());
+        app.pending = None;
+        app.replace(Snarl::new());
+        drop(&mut app, project.clone());
+        assert_eq!(app.path, Some(project));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Two nodes with settings, in a window that shows them unscaled.
+    fn two_gains() -> (App, egui::Context, [NodeId; 2]) {
+        let mut app = App::default();
+        let gain = default_kinds()
+            .into_iter()
+            .find(|kind| matches!(kind, NodeKind::Gain { .. }))
+            .expect("a gain");
+        let nodes =
+            [100.0, 600.0].map(|x| app.snarl.insert_node(pos2(x, 100.0), gain.clone().into()));
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        (app, ctx, nodes)
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_node_selects_it_alone() {
+        let (mut app, ctx, [first, second]) = two_gains();
+        let primary = egui::PointerButton::Primary;
+        // On its name.
+        let name = find(&mut app, &ctx, &t!("node.gain")).expect("a name");
+        let node = if on_screen(&app, first).contains(name) {
+            first
+        } else {
+            second
+        };
+        click(&mut app, &ctx, name, primary);
+        assert_eq!(app.selected, [node]);
+        for node in [first, second] {
+            let corner = on_screen(&app, node).left_bottom() + egui::vec2(20.0, -4.0);
+            click(&mut app, &ctx, corner, primary);
+            assert_eq!(app.selected, [node]);
+        }
+        // Shift adds one, also by its name.
+        let other = if node == first { second } else { first };
+        let corner = on_screen(&app, other).left_bottom() + egui::vec2(20.0, -4.0);
+        click(&mut app, &ctx, corner, primary);
+        select(&mut app, &ctx, name);
+        assert_eq!(app.selected.len(), 2);
+        // The modifiers are back to what they are.
+        assert!(!ctx.input(|input| input.modifiers.any()));
+        click(&mut app, &ctx, pos2(500.0, 600.0), primary);
+        assert!(app.selected.is_empty());
+    }
+
+    #[test]
+    fn a_dragged_node_is_selected_and_follows_the_pointer() {
+        let (mut app, ctx, [first, second]) = two_gains();
+        let places = |app: &App| [first, second].map(|node| on_screen(app, node).min);
+        let before = places(&app);
+        let way = egui::vec2(60.0, 200.0);
+        let grab = |app: &App, node| on_screen(app, node).left_bottom() + egui::vec2(20.0, -4.0);
+        let from = grab(&app, first);
+        drag(&mut app, &ctx, from, from + way);
+        assert_eq!(app.selected, [first]);
+        let after = places(&app);
+        assert!((after[0] - before[0] - way).length() < 2.0, "{after:?}");
+        assert_eq!(after[1], before[1]);
+        // Both, once selected, keep together and selected.
+        let position = grab(&app, second);
+        select(&mut app, &ctx, position);
+        drag(&mut app, &ctx, position, position + way);
+        assert_eq!(app.selected.len(), 2);
+        let last = places(&app);
+        for index in 0..2 {
+            assert!(
+                (last[index] - after[index] - way).length() < 2.0,
+                "{last:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn selected_nodes_have_a_thick_frame() {
+        fn frames(shape: &egui::Shape, color: egui::Color32) -> usize {
+            match shape {
+                egui::Shape::Rect(rect) => {
+                    usize::from(rect.stroke.color == color && rect.stroke.width >= 2.9)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().map(|s| frames(s, color)).sum(),
+                _ => 0,
+            }
+        }
+        let (mut app, ctx, centers) = two_splitters(true);
+        let drawn = |app: &mut App| -> usize {
+            let color = ctx.global_style().visuals.hyperlink_color;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.show(ui));
+            output.textures_delta.clear();
+            let shapes = output.shapes.iter();
+            shapes.map(|clipped| frames(&clipped.shape, color)).sum()
+        };
+        assert_eq!(drawn(&mut app), 0);
+        for (index, center) in centers.into_iter().enumerate() {
+            select(&mut app, &ctx, center + RING);
+            assert_eq!(drawn(&mut app), index + 1);
+        }
+        // Also from afar.
+        app.look_at = Some(TSTransform::from_scaling(MIN_ZOOM));
+        drawn(&mut app);
+        drawn(&mut app);
+        assert_eq!(drawn(&mut app), 2);
+    }
+
+    #[test]
+    fn selected_nodes_are_copied_to_another_window() {
+        let (mut app, ctx, centers) = two_splitters(true);
+        for center in centers {
+            select(&mut app, &ctx, center + RING);
+        }
+        assert_eq!(app.selected.len(), 2);
+        // Wherever the pointer is.
+        window(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos2(600.0, 500.0))],
+        );
+        let text = copied(&mut app, &ctx, vec![egui::Event::Copy]).expect("a copy");
+        let mut other = App::default();
+        let ctx = pointing_at(&mut other, pos2(600.0, 400.0));
+        window(&mut other, &ctx, vec![egui::Event::Paste(text.clone())]);
+        assert_eq!(wires(&other), [(0, 1)]);
+        window(&mut other, &ctx, vec![]);
+        // One step.
+        other.undo();
+        assert!(kinds(&other).is_empty());
+        // Not over what waits for an answer.
+        other.error = Some(String::new());
+        window(&mut other, &ctx, vec![egui::Event::Paste(text)]);
+        other.error = None;
+        window(&mut other, &ctx, vec![egui::Event::Paste("hello".into())]);
+        assert!(kinds(&other).is_empty());
+    }
+
+    #[test]
+    fn without_a_selection_the_node_under_the_pointer_is_edited() {
+        let (mut app, ctx, [first, second]) = two_splitters(true);
+        window(&mut app, &ctx, vec![duplicate_key()]);
+        window(&mut app, &ctx, vec![release(Key::D)]);
+        assert_eq!(kinds(&app).len(), 2);
+        window(&mut app, &ctx, vec![egui::Event::PointerMoved(first)]);
+        window(&mut app, &ctx, vec![duplicate_key()]);
+        window(&mut app, &ctx, vec![release(Key::D)]);
+        assert_eq!(kinds(&app).len(), 3);
+        assert_eq!(wires(&app), [(0, 1)]);
+        window(&mut app, &ctx, vec![egui::Event::PointerMoved(second)]);
+        window(&mut app, &ctx, vec![press(Key::Delete)]);
+        assert_eq!(kinds(&app).len(), 2);
+        assert!(wires(&app).is_empty());
+        window(&mut app, &ctx, vec![]);
+        app.undo();
+        assert_eq!(wires(&app), [(0, 1)]);
+    }
+
+    #[test]
+    fn cutting_removes_what_it_copies() {
+        let (mut app, ctx, [first, _]) = two_splitters(true);
+        window(&mut app, &ctx, vec![egui::Event::PointerMoved(first)]);
+        let text = copied(&mut app, &ctx, vec![egui::Event::Cut]).expect("a copy");
+        assert_eq!(kinds(&app).len(), 1);
+        window(&mut app, &ctx, vec![egui::Event::Paste(text)]);
+        assert_eq!(kinds(&app).len(), 2);
+    }
+
+    #[test]
+    fn another_project_starts_without_a_selection() {
+        let folder = projects("selection", &["a.nsound"]);
+        let (mut app, ctx, [first, _]) = two_splitters(false);
+        select(&mut app, &ctx, first + RING);
+        assert_eq!(app.selected, [NodeId(0)]);
+        // Its node has the number of the selected one.
+        app.open(folder.join("a.nsound"));
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        assert!(app.selected.is_empty());
+        window(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos2(5.0, 300.0))],
+        );
+        window(&mut app, &ctx, vec![press(Key::Delete)]);
+        assert_eq!(kinds(&app).len(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn keys_in_a_text_field_leave_the_nodes_alone() {
+        let (mut app, ctx, [first, _]) = two_splitters(false);
+        select(&mut app, &ctx, first + RING);
+        window(
+            &mut app,
+            &ctx,
+            vec![egui::Event::PointerMoved(pos2(600.0, 500.0))],
+        );
+        window(&mut app, &ctx, vec![text("a")]);
+        assert!(app.quick_add.is_some());
+        window(&mut app, &ctx, vec![text("mix")]);
+        window(&mut app, &ctx, vec![press(Key::Delete)]);
+        window(&mut app, &ctx, vec![egui::Event::Cut]);
+        assert_eq!(kinds(&app).len(), 2);
+    }
+
+    #[test]
+    fn menus_edit_and_paste_nodes() {
+        let (mut app, ctx, [first, _]) = two_splitters(false);
+        click(&mut app, &ctx, first + RING, egui::PointerButton::Secondary);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("menu.duplicate"));
+        assert_eq!(kinds(&app).len(), 3);
+        let first = on_screen(&app, NodeId(0)).center();
+        window(&mut app, &ctx, vec![egui::Event::PointerMoved(first)]);
+        let copy = copied(&mut app, &ctx, vec![egui::Event::Copy]).expect("a copy");
+        let place = pos2(700.0, 200.0);
+        click(&mut app, &ctx, place, egui::PointerButton::Secondary);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("menu.paste"));
+        window(&mut app, &ctx, vec![egui::Event::Paste(copy)]);
+        window(&mut app, &ctx, vec![]);
+        let pasted = on_screen(&app, NodeId(3)).min;
+        assert!((pasted - place).length() < 40.0, "{pasted}");
     }
 
     /// A new folder with projects of one node.

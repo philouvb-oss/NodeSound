@@ -3,12 +3,15 @@
 
 use std::f32::consts::TAU;
 
-use crate::{NodeKind, NoiseColor, Waveshape};
+use crate::{NodeKind, NoiseColor, Waveshape, effects::Glide};
 
 /// Longest sound a generator can produce, in seconds.
 pub const MAX_DURATION: f64 = 3_600.0;
 /// Range of pitch modulation, in octaves.
 pub const MAX_OCTAVES: f32 = 4.0;
+
+/// Time taken by a change of level.
+const RAMP_SECONDS: f32 = 0.01;
 
 /// Value of a wave at `phase`, in turns from 0 to 1.
 fn shape(wave: Waveshape, phase: f32) -> f32 {
@@ -83,7 +86,7 @@ enum Signal {
     Oscillator {
         wave: Waveshape,
         hertz: f32,
-        level: f32,
+        level: Glide,
         /// Octaves per unit of the pitch control.
         octaves: f32,
         /// How much the volume follows its control.
@@ -93,7 +96,7 @@ enum Signal {
     },
     Noise {
         color: NoiseColor,
-        level: f32,
+        level: Glide,
     },
     Lfo {
         wave: Waveshape,
@@ -132,7 +135,10 @@ impl Generator {
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = f64::from(sample_rate);
         let samples = |seconds: f32| f64::from(seconds.clamp(0.0, 3_600.0)) * rate;
-        let amplitude = |decibels: f32| 10f32.powf(decibels.clamp(-90.0, 12.0) / 20.0);
+        let amplitude = |decibels: f32| {
+            let level = 10f32.powf(decibels.clamp(-90.0, 12.0) / 20.0);
+            Glide::new(level, 1.0, RAMP_SECONDS * sample_rate as f32)
+        };
         let signal = match *kind {
             NodeKind::Oscillator {
                 wave,
@@ -212,10 +218,10 @@ impl Generator {
                     let value = oscillate(*wave, *position as f32, step as f32);
                     *position = (*position + step).fract();
                     let factor = volume.map_or(1.0, |c| volume_factor(c[index], *depth));
-                    value * *level * factor
+                    value * level.next() * factor
                 }
                 Signal::Noise { color, level } => sounding(time).map_or(0.0, |time| {
-                    *level
+                    level.next()
                         * match color {
                             NoiseColor::White => random(time, 0),
                             NoiseColor::Pink => pink(time),
@@ -267,16 +273,39 @@ impl Generator {
         }
     }
 
+    /// Whether this one can go on from `old` without a jump in the sound.
+    pub fn continues(&self, old: &Self) -> bool {
+        match (&self.signal, &old.signal) {
+            (Signal::Oscillator { wave, .. }, Signal::Oscillator { wave: old, .. })
+            | (Signal::Lfo { wave, .. }, Signal::Lfo { wave: old, .. }) => wave == old,
+            (Signal::Noise { color, .. }, Signal::Noise { color: old, .. }) => color == old,
+            _ => std::mem::discriminant(&self.signal) == std::mem::discriminant(&old.signal),
+        }
+    }
+
+    /// Samples for which it sounds, from time zero.
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+
     /// Continues the cycle of `old`, the same node with other settings.
     pub fn take_memory(&mut self, old: &Generator) {
-        if let (
-            Signal::Oscillator { phase, .. },
-            Signal::Oscillator {
-                phase: previous, ..
-            },
-        ) = (&mut self.signal, &old.signal)
-        {
-            *phase = *previous;
+        match (&mut self.signal, &old.signal) {
+            (
+                Signal::Oscillator { phase, level, .. },
+                Signal::Oscillator {
+                    phase: previous,
+                    level: old,
+                    ..
+                },
+            ) => {
+                *phase = *previous;
+                level.take_memory(old);
+            }
+            (Signal::Noise { level, .. }, Signal::Noise { level: old, .. }) => {
+                level.take_memory(old);
+            }
+            _ => {}
         }
     }
 }

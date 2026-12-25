@@ -1,8 +1,10 @@
 mod app;
 mod cli;
+mod clipboard;
 mod collect;
 mod convert;
 mod export;
+mod files;
 mod format;
 mod help;
 mod history;
@@ -16,6 +18,7 @@ mod splitter;
 mod stretch;
 mod theme;
 mod tidy;
+mod timeline;
 mod videos;
 mod viewer;
 mod views;

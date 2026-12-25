@@ -119,13 +119,72 @@ impl Biquad {
     }
 }
 
+/// Time taken by a change of a setting.
+const RAMP_SECONDS: f32 = 0.01;
+/// Time taken to let the sound into an effect: that of the fades of the
+/// playback.
+const FADE_SECONDS: f32 = 0.005;
+
+/// A setting that goes to its new value in small steps, to avoid clicks.
+pub(crate) struct Glide {
+    value: f32,
+    target: f32,
+    /// Largest change from one sample to the next.
+    step: f32,
+}
+
+impl Glide {
+    /// Already at `target`. A change of `range` takes `samples`.
+    pub(crate) fn new(target: f32, range: f32, samples: f32) -> Self {
+        Self {
+            value: target,
+            target,
+            step: range / samples.max(1.0),
+        }
+    }
+
+    pub(crate) fn next(&mut self) -> f32 {
+        self.value += (self.target - self.value).clamp(-self.step, self.step);
+        self.value
+    }
+
+    /// Starts from where the same setting was.
+    pub(crate) fn take_memory(&mut self, old: &Self) {
+        self.value = old.value;
+    }
+}
+
+/// Lets the sound into an effect that repeats it. Closed around a cut, else
+/// the cut would be heard again in the echoes.
+struct Entry([Glide; 2]);
+
+impl Entry {
+    fn new(sample_rate: u32) -> Self {
+        let samples = FADE_SECONDS * sample_rate as f32;
+        Self([0, 1].map(|_| Glide::new(1.0, 1.0, samples)))
+    }
+
+    fn open(&mut self, open: bool) {
+        for side in &mut self.0 {
+            side.target = if open { 1.0 } else { 0.0 };
+        }
+    }
+
+    /// Opens from nothing.
+    fn restart(&mut self) {
+        for side in &mut self.0 {
+            (side.value, side.target) = (0.0, 1.0);
+        }
+    }
+}
+
 pub struct Compressor {
     threshold: f32,
     /// Part of the excess, in dB, that is removed.
     slope: f32,
     attack: f32,
     release: f32,
-    makeup: f32,
+    makeup: Glide,
     /// Level followed, linear.
     envelope: f32,
 }
@@ -146,7 +205,7 @@ impl Compressor {
                 from_decibels(-over * self.slope)
             } else {
                 1.0
-            } * self.makeup;
+            } * self.makeup.next();
             *a *= gain;
             *b *= gain;
         }
@@ -606,7 +665,8 @@ impl Line {
 pub struct Delay {
     lines: [Line; 2],
     feedback: f32,
-    mix: f32,
+    mix: [Glide; 2],
+    entry: Entry,
 }
 
 impl Delay {
@@ -614,8 +674,9 @@ impl Delay {
         let line = &mut self.lines[channel];
         for sample in samples {
             let echo = line.read();
-            line.write(*sample + echo * self.feedback);
-            *sample = *sample * (1.0 - self.mix) + echo * self.mix;
+            line.write(*sample * self.entry.0[channel].next() + echo * self.feedback);
+            let mix = self.mix[channel].next();
+            *sample = *sample * (1.0 - mix) + echo * mix;
         }
     }
 }
@@ -641,11 +702,12 @@ struct Channel {
 pub struct Reverb {
     channels: [Channel; 2],
     damping: f32,
-    mix: f32,
+    mix: [Glide; 2],
+    entry: Entry,
 }
 
 impl Reverb {
-    fn new(decay: f32, damping: f32, mix: f32, sample_rate: u32) -> Self {
+    fn new(decay: f32, damping: f32, mix: [Glide; 2], sample_rate: u32) -> Self {
         let decay = decay.clamp(0.1, MAX_DECAY);
         let scale = |length: usize| length * sample_rate as usize / 44_100;
         let channel = |spread: usize| Channel {
@@ -670,14 +732,16 @@ impl Reverb {
         Self {
             channels: [channel(0), channel(SPREAD)],
             damping: damping.clamp(0.0, 1.0) * 0.7,
-            mix: mix.clamp(0.0, 1.0),
+            mix,
+            entry: Entry::new(sample_rate),
         }
     }
 
     fn process(&mut self, channel: usize, samples: &mut [f32]) {
+        let (entry, mix) = (&mut self.entry.0[channel], &mut self.mix[channel]);
         let channel = &mut self.channels[channel];
         for sample in samples {
-            let input = *sample * 0.03;
+            let input = *sample * entry.next() * 0.03;
             let mut wet = 0.0;
             for comb in &mut channel.combs {
                 let out = comb.line.read();
@@ -690,7 +754,8 @@ impl Reverb {
                 line.write(wet + held * 0.5);
                 wet = held - wet;
             }
-            *sample = *sample * (1.0 - self.mix) + wet * self.mix;
+            let mix = mix.next();
+            *sample = *sample * (1.0 - mix) + wet * mix;
         }
     }
 }
@@ -729,6 +794,8 @@ impl Effect {
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = sample_rate as f32;
         let samples = |milliseconds: f32| milliseconds.clamp(0.1, 5_000.0) * 0.001 * rate;
+        let ramp = RAMP_SECONDS * rate;
+        let mixed = |mix: f32| [0, 1].map(|_| Glide::new(mix.clamp(0.0, 1.0), 1.0, ramp));
         Some(match *kind {
             NodeKind::Filter {
                 mode,
@@ -829,7 +896,10 @@ impl Effect {
                     slope: 1.0 - 1.0 / ratio.clamp(1.0, 100.0),
                     attack: speed(attack),
                     release: speed(release),
-                    makeup: from_decibels(makeup.clamp(0.0, 36.0)),
+                    makeup: {
+                        let makeup = from_decibels(makeup.clamp(0.0, 36.0));
+                        Glide::new(makeup, makeup, ramp)
+                    },
                     envelope: 0.0,
                 })
             }
@@ -853,14 +923,20 @@ impl Effect {
                 Self::Delay(Delay {
                     lines: [Line::new(capacity, delay), Line::new(capacity, delay)],
                     feedback: feedback.clamp(0.0, MAX_FEEDBACK),
-                    mix: mix.clamp(0.0, 1.0),
+                    mix: mixed(mix),
+                    entry: Entry::new(sample_rate),
                 })
             }
             NodeKind::Reverb {
                 decay,
                 damping,
                 mix,
-            } => Self::Reverb(Box::new(Reverb::new(decay, damping, mix, sample_rate))),
+            } => Self::Reverb(Box::new(Reverb::new(
+                decay,
+                damping,
+                mixed(mix),
+                sample_rate,
+            ))),
             _ => return None,
         })
     }
@@ -933,10 +1009,47 @@ impl Effect {
         }
     }
 
+    fn entry(&mut self) -> Option<&mut Entry> {
+        match self {
+            Self::Delay(delay) => Some(&mut delay.entry),
+            Self::Reverb(reverb) => Some(&mut reverb.entry),
+            _ => None,
+        }
+    }
+
+    /// Lets the sound in or not, little by little, if it will be repeated.
+    pub fn open_entry(&mut self, open: bool) {
+        if let Some(entry) = self.entry() {
+            entry.open(open);
+        }
+    }
+
+    /// Lets the sound in from nothing, after a jump in its middle.
+    pub fn restart_entry(&mut self) {
+        if let Some(entry) = self.entry() {
+            entry.restart();
+        }
+    }
+
+    /// Whether this one can go on from `old` without a jump in the sound.
+    pub fn continues(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Bands(new), Self::Bands(old)) => new.len() == old.len(),
+            (Self::Filter(_, new), Self::Filter(_, old)) => new.mode == old.mode,
+            (Self::Limiter(new), Self::Limiter(old)) => {
+                new.gains.len() == old.gains.len()
+                    && new.interpolator.is_some() == old.interpolator.is_some()
+            }
+            // Its echoes come from another place.
+            (Self::Delay(new), Self::Delay(old)) => new.lines[0].delay == old.lines[0].delay,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(old),
+        }
+    }
+
     /// Continues where `old`, the same node with other settings, was. Does not
     /// allocate.
     pub fn take_memory(&mut self, old: &mut Effect) {
-        match (self, old) {
+        match (&mut *self, old) {
             (Self::Bands(new), Self::Bands(old)) if new.len() == old.len() => {
                 for (new, old) in new.iter_mut().zip(old) {
                     new.state = old.state;
@@ -946,14 +1059,29 @@ impl Effect {
             (Self::Gate(new), Self::Gate(old)) => new.take_memory(old),
             (Self::Duck(new), Self::Duck(old)) => new.take_memory(old),
             (Self::DeEsser(new), Self::DeEsser(old)) => new.take_memory(old),
-            (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
+            (Self::Compressor(new), Self::Compressor(old)) => {
+                new.envelope = old.envelope;
+                new.makeup.take_memory(&old.makeup);
+            }
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
+                for (new, old) in new.mix.iter_mut().zip(&old.mix) {
+                    new.take_memory(old);
+                }
+                for (new, old) in new.entry.0.iter_mut().zip(&old.entry.0) {
+                    new.take_memory(old);
+                }
                 for (new, old) in new.lines.iter_mut().zip(&mut old.lines) {
                     new.take_memory(old);
                 }
             }
             (Self::Reverb(new), Self::Reverb(old)) => {
+                for (new, old) in new.mix.iter_mut().zip(&old.mix) {
+                    new.take_memory(old);
+                }
+                for (new, old) in new.entry.0.iter_mut().zip(&old.entry.0) {
+                    new.take_memory(old);
+                }
                 for (new, old) in new.channels.iter_mut().zip(&mut old.channels) {
                     for (new, old) in new.combs.iter_mut().zip(&mut old.combs) {
                         new.line.take_memory(&mut old.line);
@@ -964,7 +1092,8 @@ impl Effect {
                     }
                 }
             }
-            _ => {}
+            // Another effect under the same number.
+            _ => self.restart_entry(),
         }
     }
 }

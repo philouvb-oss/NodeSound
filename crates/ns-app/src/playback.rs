@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use eframe::egui::{self, Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers, Rect, Sense, Stroke, pos2, style::HandleShape, vec2};
 use ns_audio::Player;
 use ns_core::{AudioBuffer, Connection, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use rust_i18n::t;
@@ -52,6 +52,12 @@ impl Sound {
     }
 }
 
+/// Shortest part that can be repeated, in frames.
+const SHORTEST: u64 = DEFAULT_SAMPLE_RATE as u64 / 10;
+/// Height of what shows the part to repeat, and how near its ends are grabbed.
+const REGION_HEIGHT: f32 = 12.0;
+const GRAB: f32 = 8.0;
+
 #[derive(Default)]
 pub struct Playback {
     /// Opened on first use, so the program starts without a sound card.
@@ -66,6 +72,13 @@ pub struct Playback {
     untimed: HashSet<u32>,
     /// Position while there is no player.
     position: u64,
+    /// The part to repeat, in frames, as chosen: the sound may be shorter now.
+    region: Option<(u64, u64)>,
+    looping: bool,
+    /// What the player repeats.
+    sent: Option<(u64, u64)>,
+    /// While the part is drawn or changed by the mouse, its other end.
+    anchor: Option<u64>,
 }
 
 impl Playback {
@@ -116,6 +129,7 @@ impl Playback {
         if self.player.as_ref().is_some_and(Player::failed) {
             self.position = self.position();
             self.player = None;
+            self.sent = None;
             self.sound = None;
             return Some(t!("error.device_lost").into_owned());
         }
@@ -132,6 +146,71 @@ impl Playback {
                 // Build it again on the next frame.
                 self.sound = None;
             }
+            let region = self.region().filter(|_| self.looping);
+            if let Some(player) = &mut self.player
+                && self.sent != region
+                && player.set_region(region)
+            {
+                self.sent = region;
+            }
+        }
+    }
+
+    /// The part to repeat, within the sound.
+    fn region(&self) -> Option<(u64, u64)> {
+        let (start, end) = self.region?;
+        let end = end.min(self.frames);
+        (end >= start + SHORTEST).then_some((start, end))
+    }
+
+    /// Keeps this part if it is long enough. Its ends come in any order.
+    fn set_region(&mut self, one: u64, other: u64) {
+        let (start, end) = (one.min(other), one.max(other).min(self.frames));
+        if end >= start + SHORTEST {
+            self.region = Some((start, end));
+        }
+    }
+
+    /// The part to repeat starts where the sound is.
+    pub fn start_region(&mut self) {
+        let position = self.position();
+        let end = self.region().map(|(_, end)| end);
+        let end = end.filter(|&end| end >= position + SHORTEST);
+        self.set_region(position, end.unwrap_or(self.frames));
+    }
+
+    /// The part to repeat ends where the sound is.
+    pub fn end_region(&mut self) {
+        let position = self.position();
+        let start = self.region().map(|(start, _)| start);
+        let start = start.filter(|&start| start + SHORTEST <= position);
+        self.set_region(start.unwrap_or(0), position);
+    }
+
+    pub fn clear_region(&mut self) {
+        self.region = None;
+        self.looping = false;
+        self.anchor = None;
+    }
+
+    /// Repeats the part chosen, or the whole sound without one.
+    pub fn toggle_loop(&mut self) {
+        self.looping = !self.looping;
+        if self.looping {
+            if self.region().is_none() {
+                self.set_region(0, self.frames);
+            }
+            self.enter_region();
+        }
+        self.looping &= self.region().is_some();
+    }
+
+    /// Goes to the part to repeat, if the sound is elsewhere.
+    fn enter_region(&mut self) {
+        if let Some((start, end)) = self.region()
+            && !(start..end).contains(&self.position())
+        {
+            self.seek(start);
         }
     }
 
@@ -186,6 +265,9 @@ impl Playback {
             return Ok(());
         }
         let playing = self.playing();
+        if !playing && self.looping {
+            self.enter_region();
+        }
         self.open()?;
         if let Some(player) = &mut self.player {
             if playing {
@@ -239,6 +321,10 @@ impl Playback {
                 if ui.button("⏹").on_hover_text(t!("transport.stop")).clicked() {
                     self.stop();
                 }
+                let repeat = egui::Button::selectable(self.looping, "🔁");
+                if ui.add(repeat).on_hover_text(t!("transport.loop")).clicked() {
+                    self.toggle_loop();
+                }
             });
             let rate = f64::from(DEFAULT_SAMPLE_RATE);
             let mut position = self.position();
@@ -248,17 +334,103 @@ impl Playback {
                 duration(self.frames as f64 / rate)
             ));
             if ready {
-                ui.spacing_mut().slider_width = ui.available_width() - 8.0;
-                let slider = egui::Slider::new(&mut position, 0..=self.frames).show_value(false);
-                if ui.add(slider).changed() {
-                    self.seek(position);
-                }
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.spacing_mut().slider_width = ui.available_width() - 8.0;
+                    let size = vec2(ui.spacing().slider_width, REGION_HEIGHT);
+                    let (strip, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+                    let slider =
+                        egui::Slider::new(&mut position, 0..=self.frames).show_value(false);
+                    let slider = ui.add(slider);
+                    if slider.changed() {
+                        self.seek(position);
+                    }
+                    self.region_bar(ui, strip, &response, rail(ui, slider.rect));
+                });
             } else {
                 ui.weak(t!("transport.nothing"));
             }
         });
         result
     }
+
+    /// Shows the part to repeat above the position, and lets the mouse draw it
+    /// or move its ends.
+    fn region_bar(
+        &mut self,
+        ui: &egui::Ui,
+        strip: Rect,
+        response: &egui::Response,
+        rail: egui::Rangef,
+    ) {
+        let frames = self.frames as f32;
+        let x = |frame: u64| rail.min + rail.span() * (frame as f32 / frames);
+        let near = |x: f32, frame_x: f32| (x - frame_x).abs() <= GRAB;
+        let ends = self.region();
+        let on_end = |at: f32| ends.is_some_and(|(a, b)| near(at, x(a)) || near(at, x(b)));
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(origin) = ui.input(|input| input.pointer.press_origin())
+        {
+            let frame = |x: f32| self.frame_at(rail, x);
+            self.anchor = Some(match ends {
+                // The nearest end follows the mouse, the other one stays.
+                Some((start, end)) if on_end(origin.x) => {
+                    let first = (origin.x - x(start)).abs() < (origin.x - x(end)).abs();
+                    if first { end } else { start }
+                }
+                _ => frame(origin.x),
+            });
+        }
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let (Some(anchor), Some(pointer)) = (self.anchor, response.interact_pointer_pos())
+        {
+            self.set_region(anchor, self.frame_at(rail, pointer.x));
+        } else {
+            self.anchor = None;
+        }
+        if response.double_clicked() {
+            self.clear_region();
+        }
+        if response.dragged() || response.hover_pos().is_some_and(|at| on_end(at.x)) {
+            ui.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        response.clone().on_hover_text(t!("transport.region"));
+
+        let track = Rect::from_x_y_ranges(rail, strip.y_range().shrink(3.0));
+        let painter = ui.painter();
+        let empty = ui.visuals().widgets.noninteractive.bg_stroke.color;
+        painter.rect_filled(track, 2.0, empty);
+        if let Some((start, end)) = self.region() {
+            let accent = ui.visuals().hyperlink_color;
+            let color = if self.looping {
+                accent
+            } else {
+                ui.visuals().weak_text_color()
+            };
+            let part = Rect::from_x_y_ranges(x(start)..=x(end), track.y_range());
+            painter.rect_filled(part, 2.0, color.gamma_multiply(0.4));
+            for end in [part.left(), part.right()] {
+                let (top, bottom) = (pos2(end, strip.top()), pos2(end, strip.bottom()));
+                painter.line_segment([top, bottom], Stroke::new(3.0, color));
+            }
+        }
+    }
+
+    /// The frame shown at `x`.
+    fn frame_at(&self, rail: egui::Rangef, x: f32) -> u64 {
+        let part = ((x - rail.min) / rail.span().max(1.0)).clamp(0.0, 1.0);
+        (f64::from(part) * self.frames as f64).round() as u64
+    }
+}
+
+/// Where the handle of a slider goes, from its first value to its last.
+fn rail(ui: &egui::Ui, slider: Rect) -> egui::Rangef {
+    let radius = slider.height() / 2.5;
+    let inset = match ui.visuals().handle_shape {
+        HandleShape::Circle => radius,
+        HandleShape::Rect { aspect_ratio } => radius * aspect_ratio,
+    };
+    slider.x_range().shrink(inset)
 }
 
 #[cfg(test)]
@@ -329,5 +501,103 @@ mod tests {
         };
         playback.update(&graph, Clips::new());
         assert!(playback.plan.is_some());
+    }
+
+    /// A sound of ten seconds.
+    fn ten_seconds() -> Playback {
+        Playback {
+            frames: 480_000,
+            ..Playback::default()
+        }
+    }
+
+    #[test]
+    fn a_region_is_set_from_where_the_sound_is() {
+        let mut playback = ten_seconds();
+        playback.seek(96_000);
+        playback.start_region();
+        assert_eq!(playback.region(), Some((96_000, 480_000)));
+        playback.seek(192_000);
+        playback.end_region();
+        assert_eq!(playback.region(), Some((96_000, 192_000)));
+        // Before its start: from the beginning of the sound.
+        playback.seek(48_000);
+        playback.end_region();
+        assert_eq!(playback.region(), Some((0, 48_000)));
+        // Too short: nothing changes.
+        playback.seek(10);
+        playback.end_region();
+        assert_eq!(playback.region(), Some((0, 48_000)));
+    }
+
+    #[test]
+    fn looping_goes_to_the_region() {
+        let mut playback = ten_seconds();
+        playback.toggle_loop();
+        assert_eq!(playback.region(), Some((0, 480_000)), "the whole sound");
+        playback.set_region(200_000, 100_000);
+        playback.toggle_loop();
+        assert!(!playback.looping);
+        playback.toggle_loop();
+        assert_eq!(playback.position(), 100_000);
+        // A shorter sound, then as before.
+        playback.frames = 150_000;
+        assert_eq!(playback.region(), Some((100_000, 150_000)));
+        playback.frames = 50_000;
+        assert_eq!(playback.region(), None);
+        playback.frames = 480_000;
+        assert_eq!(playback.region(), Some((100_000, 200_000)));
+        playback.clear_region();
+        assert!(!playback.looping && playback.region().is_none());
+        // Nothing to repeat.
+        playback.frames = 0;
+        playback.toggle_loop();
+        assert!(!playback.looping);
+    }
+
+    #[test]
+    fn the_mouse_draws_a_region_and_moves_its_ends() {
+        let ctx = egui::Context::default();
+        let mut playback = ten_seconds();
+        let show = |playback: &mut Playback, events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 60.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                playback.transport_bar(ui).unwrap();
+            });
+            output.textures_delta.clear();
+        };
+        let button = |x: f32, pressed| egui::Event::PointerButton {
+            pos: pos2(x, 8.0),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let drag = |playback: &mut Playback, from: f32, to: f32| {
+            let moved = |x| egui::Event::PointerMoved(pos2(x, 8.0));
+            show(playback, vec![moved(from)]);
+            show(playback, vec![button(from, true)]);
+            show(playback, vec![moved((from + to) / 2.0)]);
+            show(playback, vec![moved(to)]);
+            show(playback, vec![button(to, false)]);
+            show(playback, vec![]);
+        };
+        drag(&mut playback, 800.0, 500.0);
+        let (start, end) = playback.region().expect("a region");
+        assert!(start > 100_000 && end > start + 100_000);
+        // Its start follows, its end stays.
+        drag(&mut playback, 501.0, 600.0);
+        let (later, same) = playback.region().unwrap();
+        assert!(later > start + 30_000);
+        assert_eq!(same, end);
+        // Past the other end, they change places.
+        drag(&mut playback, 601.0, 900.0);
+        let (start, longer) = playback.region().unwrap();
+        assert_eq!(start, end);
+        assert!(longer > end + 30_000);
+        assert_eq!(playback.position(), 0, "the sound stays where it is");
     }
 }

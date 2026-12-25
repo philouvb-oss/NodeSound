@@ -11,6 +11,18 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Ou placez la souris sur une zone vide et tapez a (minuscule) : tapez quelques lettres du nom, déplacez-vous avec les flèches, validez avec Entrée. Échap ferme la liste.
 - Ou passez par le menu Ajouter un nœud.
 
+## Ajouter des fichiers
+- Copiez des fichiers dans votre gestionnaire de fichiers, puis faites Ctrl+V sur l'éditeur : chacun devient un nœud Fichier audio ou Vidéo, l'un sous l'autre.
+- Ou choisissez Fichier > Ajouter des fichiers, qui en prend plusieurs à la fois.
+- Un projet (.nsound) collé seul s'ouvre.
+- Sous X11, vous pouvez aussi les faire glisser dans la fenêtre. Sous Wayland, ce n'est pas encore possible.
+
+## Copier des nœuds
+- Un clic sur un nœud, hors de ses réglages, le sélectionne ; Maj et un clic en ajoutent un autre. Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Un clic sur le fond désélectionne tout.
+- Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.
+- Sans sélection, ces touches agissent sur le nœud sous la souris. Le menu Édition et le clic droit sur un nœud donnent les mêmes choix.
+- Les nœuds copiés se collent aussi dans un autre projet ou une autre fenêtre : réglez une voix une fois, puis recopiez sa chaîne pour les autres.
+
 ## Désactiver un nœud
 - Cochez Désactivé dans le nœud, ou faites un clic droit dessus et choisissez Désactiver, ou placez la souris dessus et tapez m (minuscule). Faites de même pour le réactiver.
 - Le son traverse un nœud désactivé sans changer : pratique pour comparer avec et sans un effet. D'un Mélangeur ou d'une Concaténation, seule la première entrée branchée passe.
@@ -29,12 +41,19 @@ Un LFO ou une Enveloppe fait varier un réglage au cours du temps : le volume d'
 
 ## Se déplacer
 - Faites glisser le fond pour déplacer la vue ; Ctrl et la molette pour zoomer.
+- Maj+Ctrl+molette et Maj+molette sur une Forme d'onde, un Spectrogramme ou un Volume perçu : agrandir et parcourir le son.
 - Faites glisser un nœud pour le déplacer. Un clic droit dessus donne son aide, le désactive ou le supprime.
 - Tapez r (minuscule) sur l'éditeur, ou choisissez Ranger les nœuds dans le menu Édition ou le clic droit, pour aligner tous les nœuds dans le sens du signal et les voir tous. Une longue chaîne se met sur plusieurs lignes. Ctrl+Z les remet en place.
 - Le bouton ? d'un nœud ouvre son aide.
 
 ## Écouter
 La barre d'espace lance et met en pause. La barre du bas arrête, affiche le temps et permet de se déplacer dans le son. Un clic sur une Forme d'onde ou un Spectrogramme y déplace aussi la lecture.
+
+## Répéter un passage
+- Tapez i là où le passage commence et o là où il finit, pendant l'écoute ou en pause, puis b ou le bouton 🔁 pour le répéter. Changez les réglages pendant qu'il tourne.
+- Ou faites glisser la souris sur la bande au-dessus de la barre de lecture ; ses deux bords se déplacent. Un double-clic l'oublie.
+- Sans passage choisi, tout le son se répète.
+- Cela ne sert qu'à l'écoute : l'export n'en tient pas compte. Pour répéter un son dans le résultat, utilisez un nœud Boucle.
 
 ## Annuler et projets
 - Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit. Un glissement entier compte pour une modification.
@@ -57,5 +76,10 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 - m : désactiver ou réactiver le nœud sous la souris
 - l : ajouter un Répartiteur sous la souris, dans le fil qui s'y trouve s'il y en a un
 - r : ranger les nœuds
+- Ctrl+C, Ctrl+X, Ctrl+V : copier, couper, coller des nœuds
+- Ctrl+D : dupliquer les nœuds
+- Suppr : supprimer les nœuds
 - Espace : lecture ou pause
+- i et o : début et fin du passage à répéter
+- b : répéter le passage ou non
 - F1 : cette aide

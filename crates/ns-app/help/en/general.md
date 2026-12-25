@@ -11,6 +11,18 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Or put the pointer on an empty part and type a (lowercase): type some letters of the name, move with the arrows, press Enter. Escape closes the list.
 - Or use the Add node menu.
 
+## Adding files
+- Copy files in your file manager, then press Ctrl+V over the editor: each becomes an Audio file or Video node, one below the other.
+- Or choose File > Add files, which takes several at once.
+- A project (.nsound) pasted alone opens.
+- On X11, you can also drag them into the window. On Wayland, this is not possible yet.
+
+## Copying nodes
+- A click on a node, away from its settings, selects it; Shift and a click add another one. Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. A click on the background deselects everything.
+- Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.
+- Without a selection, these keys act on the node under the pointer. The Edit menu and a right click on a node offer the same.
+- Copied nodes can also be pasted in another project or window: set up one voice once, then copy its chain for the others.
+
 ## Disabling a node
 - Tick Disabled in the node, or right-click it and choose Disable, or put the pointer on it and type m (lowercase). Do the same to enable it again.
 - Sound goes through a disabled node unchanged: handy to compare with and without an effect. Of a Mixer or a Concatenate, only the first wired input goes through.
@@ -29,12 +41,19 @@ An LFO or an Envelope changes a setting over time: the volume of a Gain or an Os
 
 ## Moving around
 - Drag the background to move the view; Ctrl and the mouse wheel to zoom.
+- Shift+Ctrl+mouse wheel and Shift+mouse wheel over a Waveform, a Spectrogram or a Loudness node: zoom and move along the sound.
 - Drag a node to move it. Right-click it for its help, to disable it or to remove it.
 - Type r (lowercase) over the editor, or choose Tidy up nodes in the Edit or right-click menu, to line up all nodes along the signal and see them all. Long chains go on several lines. Ctrl+Z puts them back.
 - The ? button of a node opens its help.
 
 ## Listening
 The space bar plays and pauses. The bar at the bottom stops, shows the time and lets you move through the sound. Clicking a Waveform or a Spectrogram also moves there.
+
+## Repeating a part
+- Type i where the part starts and o where it ends, while playing or paused, then b or the 🔁 button to repeat it. Change the settings while it goes round.
+- Or drag the mouse along the strip above the position bar; both its ends can be moved. A double-click forgets it.
+- Without a chosen part, the whole sound is repeated.
+- This is only for listening: exports ignore it. To repeat a sound in the result, use a Loop node.
 
 ## Undo and projects
 - Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A whole drag counts as one change.
@@ -57,5 +76,10 @@ The Theme menu changes the colours of the interface. System follows the light or
 - m: disable or enable the node under the pointer
 - l: add a Splitter under the pointer, in the wire that is there if any
 - r: tidy up the nodes
+- Ctrl+C, Ctrl+X, Ctrl+V: copy, cut, paste nodes
+- Ctrl+D: duplicate nodes
+- Delete: remove nodes
 - Space: play or pause
+- i and o: start and end of the part to repeat
+- b: repeat the part or not
 - F1: this help

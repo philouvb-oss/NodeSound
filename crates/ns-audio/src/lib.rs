@@ -26,6 +26,7 @@ enum Command {
     Pause,
     Stop,
     Seek(u64),
+    Region(Option<(u64, u64)>),
 }
 
 /// What the callback reports to the interface.
@@ -88,9 +89,14 @@ impl Player {
                         Command::Pause => transport.pause(),
                         Command::Stop => transport.stop(),
                         Command::Seek(position) => transport.seek(position),
+                        Command::Region(region) => transport.set_region(region),
                     }
                 }
                 transport.process(output, CHANNELS.into());
+                if let Some(old) = transport.take_retired() {
+                    // A plan sent for each one handed back: cannot be full.
+                    let _ = retire.push(old);
+                }
                 shared
                     .position
                     .store(transport.position(), Ordering::Relaxed);
@@ -146,6 +152,13 @@ impl Player {
     pub fn seek(&mut self, position: u64) {
         self.status.position.store(position, Ordering::Relaxed);
         let _ = self.commands.push(Command::Seek(position));
+    }
+
+    /// Repeats a part of the sound, or no longer does. Returns false if the
+    /// callback is too far behind to know.
+    #[must_use]
+    pub fn set_region(&mut self, region: Option<(u64, u64)>) -> bool {
+        self.commands.push(Command::Region(region)).is_ok()
     }
 
     pub fn position(&self) -> u64 {
