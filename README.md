@@ -86,6 +86,7 @@ Solarized light or high contrast.
 | Equalizer | Bass, middle and treble |
 | Noise gate | Turns down what is quiet, such as the noise between sentences |
 | Ducking | Turns music down while a voice speaks |
+| De-esser | Softens the hissing "s" of a voice |
 | Compressor | Turns down what is loud |
 | Limiter | Keeps the sound under a ceiling, so that it never clips |
 | Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice |

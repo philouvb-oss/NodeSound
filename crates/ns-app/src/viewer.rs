@@ -131,6 +131,11 @@ pub fn default_kinds() -> Vec<NodeKind> {
             hold: 500.0,
             release: 800.0,
         },
+        NodeKind::DeEsser {
+            frequency: 6_000.0,
+            threshold: -30.0,
+            reduction: 8.0,
+        },
         NodeKind::Compressor {
             threshold: -18.0,
             ratio: 4.0,
@@ -219,6 +224,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
         NodeKind::Gate { .. } => t!("node.gate"),
         NodeKind::Duck { .. } => t!("node.duck"),
+        NodeKind::DeEsser { .. } => t!("node.de_esser"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Normalize { .. } => t!("node.normalize"),
@@ -1061,6 +1067,21 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     "compressor.release",
                     milliseconds_slider(release, 2_000.0),
                 );
+            }),
+            NodeKind::DeEsser {
+                frequency,
+                threshold,
+                reduction,
+            } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(frequency, 2_000.0..=12_000.0)
+                    .logarithmic(true)
+                    .max_decimals(0)
+                    .suffix(" Hz");
+                row(ui, "filter.frequency", slider);
+                let slider = egui::Slider::new(threshold, -80.0..=0.0).suffix(" dB");
+                row(ui, "compressor.threshold", slider);
+                let slider = egui::Slider::new(reduction, 0.0..=24.0).suffix(" dB");
+                row(ui, "gate.reduction", slider);
             }),
             NodeKind::Compressor {
                 threshold,

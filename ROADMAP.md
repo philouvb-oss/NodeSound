@@ -39,3 +39,4 @@
 - [x] 36. Collect a project and its files in one folder (v0.8.0)
 - [x] 37. Noise gate node
 - [x] 38. Ducking node
+- [x] 39. De-esser node

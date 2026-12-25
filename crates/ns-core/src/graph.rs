@@ -174,6 +174,13 @@ pub enum NodeKind {
         hold: f32,
         release: f32,
     },
+    /// Turns down the highs, from `frequency`, by up to `reduction` dB while
+    /// they exceed the threshold.
+    DeEsser {
+        frequency: f32,
+        threshold: f32,
+        reduction: f32,
+    },
     /// Turns down what exceeds the threshold. Attack and release in
     /// milliseconds.
     Compressor {
@@ -299,6 +306,7 @@ impl NodeKind {
             | Self::Splitter
             | Self::Equalizer { .. }
             | Self::Gate { .. }
+            | Self::DeEsser { .. }
             | Self::Compressor { .. }
             | Self::Limiter { .. }
             | Self::Normalize { .. }

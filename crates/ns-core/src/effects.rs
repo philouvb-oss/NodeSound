@@ -1,5 +1,5 @@
 //! Processors that remember what they heard: filters, equalizer, gate,
-//! ducking, compressor, limiter, delay and reverberation.
+//! ducking, de-esser, compressor, limiter, delay and reverberation.
 
 use std::{
     collections::VecDeque,
@@ -311,6 +311,79 @@ pub fn duck_lookahead(sample_rate: u32) -> usize {
     (DUCK_LOOKAHEAD * f64::from(sample_rate)).round() as usize
 }
 
+/// Turns the highs down while there are too many of them.
+pub struct DeEsser {
+    /// Keeps only the highs, to measure them.
+    highs: Biquad,
+    /// Turns them down in the sound.
+    shelf: Biquad,
+    hertz: f32,
+    threshold: f32,
+    reduction: f32,
+    attack: f32,
+    release: f32,
+    /// Level of the highs, linear.
+    envelope: f32,
+    sample_rate: u32,
+}
+
+impl DeEsser {
+    /// Samples between two changes of level.
+    const STEP: usize = 16;
+    /// The shelf starts lower than what is measured, to be down there.
+    const SHELF: f32 = 0.7;
+    /// In milliseconds.
+    const ATTACK: f32 = 1.0;
+    const RELEASE: f32 = 60.0;
+
+    /// Both channels are turned down together, to keep the stereo image.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let blocks = left
+            .chunks_mut(Self::STEP)
+            .zip(right.chunks_mut(Self::STEP));
+        for (left, right) in blocks {
+            let mut highs = [[0.0; Self::STEP]; 2];
+            let length = left.len();
+            for (channel, sound) in [&*left, &*right].into_iter().enumerate() {
+                highs[channel][..length].copy_from_slice(sound);
+                self.highs.process(channel, &mut highs[channel][..length]);
+            }
+            for (a, b) in highs[0][..length].iter().zip(&highs[1]) {
+                let level = a.abs().max(b.abs());
+                let speed = if level > self.envelope {
+                    self.attack
+                } else {
+                    self.release
+                };
+                self.envelope = flush(level + speed * (self.envelope - level));
+            }
+            let over = 20.0 * self.envelope.log10() - self.threshold;
+            let band = Band::HighShelf(-over.clamp(0.0, self.reduction));
+            let shelf = Biquad::new(
+                band,
+                self.hertz * Self::SHELF,
+                FRAC_1_SQRT_2,
+                self.sample_rate,
+            );
+            self.shelf.coefficients = shelf.coefficients;
+            self.shelf.process(0, left);
+            self.shelf.process(1, right);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.highs.state = [[0.0; 2]; 2];
+        self.shelf.state = [[0.0; 2]; 2];
+        self.envelope = 0.0;
+    }
+
+    fn take_memory(&mut self, old: &DeEsser) {
+        self.highs.state = old.highs.state;
+        self.shelf.state = old.shelf.state;
+        self.envelope = old.envelope;
+    }
+}
+
 /// Listens ahead, so that the level is already down when a peak comes.
 pub struct Limiter {
     ceiling: f32,
@@ -569,6 +642,7 @@ pub enum Effect {
     Filter(Biquad, Sweep),
     Gate(Gate),
     Duck(Duck),
+    DeEsser(DeEsser),
     Compressor(Compressor),
     Limiter(Limiter),
     Delay(Delay),
@@ -645,6 +719,27 @@ impl Effect {
                     voice: Line::new(ahead, ahead - early),
                 })
             }
+            NodeKind::DeEsser {
+                frequency,
+                threshold,
+                reduction,
+            } => {
+                let hertz = frequency.clamp(1_000.0, 16_000.0);
+                let highs = Band::Filter(FilterMode::HighPass);
+                let speed = |milliseconds: f32| (-1.0 / samples(milliseconds)).exp();
+                Self::DeEsser(DeEsser {
+                    highs: Biquad::new(highs, hertz, FRAC_1_SQRT_2, sample_rate),
+                    // Its shape is set as the sound goes.
+                    shelf: Biquad::new(Band::HighShelf(0.0), hertz, FRAC_1_SQRT_2, sample_rate),
+                    hertz,
+                    threshold: threshold.clamp(-80.0, 0.0),
+                    reduction: reduction.clamp(0.0, 24.0),
+                    attack: speed(DeEsser::ATTACK),
+                    release: speed(DeEsser::RELEASE),
+                    envelope: 0.0,
+                    sample_rate,
+                })
+            }
             NodeKind::Compressor {
                 threshold,
                 ratio,
@@ -719,6 +814,7 @@ impl Effect {
             }
             Self::Gate(gate) => gate.process(left, right),
             Self::Duck(duck) => duck.process(left, right, control),
+            Self::DeEsser(de_esser) => de_esser.process(left, right),
             Self::Compressor(compressor) => compressor.process(left, right),
             Self::Limiter(limiter) => limiter.process(left, right),
             Self::Delay(delay) => {
@@ -739,6 +835,7 @@ impl Effect {
             Self::Filter(band, _) => band.state = [[0.0; 2]; 2],
             Self::Gate(gate) => gate.reset(),
             Self::Duck(duck) => duck.reset(),
+            Self::DeEsser(de_esser) => de_esser.reset(),
             Self::Compressor(compressor) => compressor.envelope = 0.0,
             Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
@@ -766,6 +863,7 @@ impl Effect {
             (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
             (Self::Gate(new), Self::Gate(old)) => new.take_memory(old),
             (Self::Duck(new), Self::Duck(old)) => new.take_memory(old),
+            (Self::DeEsser(new), Self::DeEsser(old)) => new.take_memory(old),
             (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
@@ -959,6 +1057,51 @@ mod tests {
         let late = lookahead(RATE);
         assert_eq!(left[..late], input[input.len() - late..]);
         assert_eq!(left[late..], input[..input.len() - late]);
+    }
+
+    fn de_esser(threshold: f32, reduction: f32) -> NodeKind {
+        NodeKind::DeEsser {
+            frequency: 6_000.0,
+            threshold,
+            reduction,
+        }
+    }
+
+    #[test]
+    fn the_de_esser_turns_down_loud_highs_only() {
+        // Tones at -12 dB.
+        let high = response(&de_esser(-30.0, 8.0), 9_000.0);
+        assert!((high + 8.0).abs() < 0.7, "{high}");
+        // No more than what is over the threshold.
+        let little = response(&de_esser(-15.0, 8.0), 9_000.0);
+        assert!((-4.0..-1.5).contains(&little), "{little}");
+        assert!(response(&de_esser(-30.0, 8.0), 300.0).abs() < 0.05);
+        // Quiet highs are as they were, to the last bit.
+        let quiet = tone(9_000.0, 0.02);
+        assert_eq!(run(&de_esser(-30.0, 8.0), &quiet), quiet);
+    }
+
+    #[test]
+    fn the_de_esser_leaves_the_low_part_of_a_hiss() {
+        // Both at once: the voice under the hiss keeps its level.
+        let voice = tone(300.0, 0.25);
+        let hiss = tone(9_000.0, 0.25);
+        let both: Vec<f32> = voice.iter().zip(&hiss).map(|(a, b)| a + b).collect();
+        let output = run(&de_esser(-30.0, 12.0), &both);
+        // How much there is of a tone.
+        let amount = |samples: &[f32], tone: &[f32]| {
+            let half = RATE as usize / 2..;
+            let product = samples[half.clone()].iter().zip(&tone[half.clone()]);
+            let square: f32 = tone[half].iter().map(|s| s * s).sum();
+            product.map(|(a, b)| a * b).sum::<f32>() / square
+        };
+        assert!((amount(&output, &voice) - 1.0).abs() < 0.02);
+        assert!(amount(&output, &hiss).abs() < 0.35);
+        // Once the hiss is over, the highs come back.
+        let mut stops = both.clone();
+        stops[24_000..].copy_from_slice(&tone(9_000.0, 0.02)[24_000..]);
+        let output = run(&de_esser(-30.0, 12.0), &stops);
+        assert!((peak(&output[40_000..]) - 0.02).abs() < 1e-3);
     }
 
     #[test]
