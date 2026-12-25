@@ -510,6 +510,21 @@ node.gate:
   fr: "Noise gate"
   nl: "Noise gate"
 
+node.duck:
+  en: "Ducking"
+  fr: "Ducking"
+  nl: "Ducking"
+
+pin.music:
+  en: "music"
+  fr: "musique"
+  nl: "muziek"
+
+pin.voice:
+  en: "voice"
+  fr: "voix"
+  nl: "stem"
+
 node.compressor:
   en: "Compressor"
   fr: "Compresseur"

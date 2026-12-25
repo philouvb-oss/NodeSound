@@ -124,6 +124,13 @@ pub fn default_kinds() -> Vec<NodeKind> {
             hold: 200.0,
             release: 150.0,
         },
+        NodeKind::Duck {
+            threshold: -35.0,
+            reduction: 12.0,
+            attack: 100.0,
+            hold: 500.0,
+            release: 800.0,
+        },
         NodeKind::Compressor {
             threshold: -18.0,
             ratio: 4.0,
@@ -211,6 +218,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Filter { .. } => t!("node.filter"),
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
         NodeKind::Gate { .. } => t!("node.gate"),
+        NodeKind::Duck { .. } => t!("node.duck"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Normalize { .. } => t!("node.normalize"),
@@ -760,6 +768,11 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             PortKind::Audio if matches!(node, NodeKind::Concat { .. } | NodeKind::Mixer { .. }) => {
                 ui.label(t!("pin.input_n", n = port + 1))
             }
+            PortKind::Audio if matches!(node, NodeKind::Duck { .. }) => ui.label(if port == 0 {
+                t!("pin.music")
+            } else {
+                t!("pin.voice")
+            }),
             PortKind::Audio => ui.label(t!("pin.input")),
         };
         splitter::watch_pin(ui, Pulled::FromInput);
@@ -1020,6 +1033,13 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "compressor.release", slider);
             }),
             NodeKind::Gate {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            }
+            | NodeKind::Duck {
                 threshold,
                 reduction,
                 attack,
