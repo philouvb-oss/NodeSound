@@ -10,6 +10,8 @@ Mesure le volume perçu, comme le font les plateformes et les diffuseurs. Le son
 - Crête vraie : le niveau le plus haut, y compris entre les échantillons, en dBTP. En rouge au-dessus de 0 dB. Restez à -1 dBTP ou moins pour exporter en MP3, AAC, Ogg ou Opus.
 - Court terme et momentané : le volume des 3 dernières secondes et des 0,4 dernières secondes, à la position de lecture, puis le plus fort de tout le son.
 - La courbe est le volume à court terme au cours du temps, la ligne horizontale celui de tout le son. Cliquez dessus pour y déplacer la lecture.
+- Maj+Ctrl+molette : agrandir sous la souris. Maj+molette : avancer ou reculer. Double-clic : tout revoir.
+- Agrandie, la vue suit la lecture ; le trait sous les temps montre quelle partie du son est affichée.
 
 ## Valeurs habituelles
 - Podcasts : -16 LUFS.

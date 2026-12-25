@@ -32,6 +32,7 @@ use crate::{
     stretch::{Rendering, Stretches},
     theme::Theme,
     tidy::{self, tidy},
+    timeline::Wheel,
     videos::Videos,
     viewer::{
         DUPLICATE, MEDIA_EXTENSIONS, PASTE, REMOVE, VIDEO_EXTENSIONS, Viewer, add_node_menu,
@@ -100,6 +101,8 @@ pub struct App {
     playback: Playback,
     export: Export,
     views: Views,
+    /// The wheel being turned is for a view.
+    wheeling: bool,
     videos: Videos,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
@@ -872,6 +875,23 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Gives the wheel to the view under the mouse while Shift is held. Returns
+    /// whether it did.
+    fn wheel_for_views(&mut self, ctx: &egui::Context) -> bool {
+        let (wheel, shift) = ctx.input(|input| {
+            let wheel = Wheel {
+                zoom: input.zoom_delta(),
+                scroll: input.smooth_scroll_delta(),
+            };
+            (wheel, input.modifiers.shift)
+        });
+        let turned = wheel.zoom != 1.0 || wheel.scroll != egui::Vec2::ZERO;
+        // A turn goes on for a while, maybe after the key is released.
+        self.wheeling = self.views.take_hovered() && turned && (shift || self.wheeling);
+        self.views.set_wheel(self.wheeling.then_some(wheel));
+        self.wheeling
+    }
+
     /// Chooses the part to repeat when "i" or "o" is typed, and repeats it or
     /// not with "b".
     fn region_keys(&mut self, ctx: &egui::Context) {
@@ -1252,6 +1272,12 @@ impl App {
         egui::CentralPanel::default().show(ui, |ui| {
             if self.snarl.nodes().next().is_none() {
                 ui.weak(t!("editor.empty"));
+            }
+            if self.wheel_for_views(&ctx)
+                && let Some(view) = &self.view
+            {
+                // The editor would move too.
+                self.look_at.get_or_insert(view.to_global);
             }
             let mut viewer = Viewer {
                 library: &mut self.library,
@@ -1750,6 +1776,104 @@ mod tests {
         }
         let centers = nodes.map(|node| on_screen(&app, node).center());
         (app, ctx, centers)
+    }
+
+    #[test]
+    fn the_wheel_zooms_a_waveform_and_a_click_goes_to_the_right_time() {
+        let mut app = App::default();
+        let kinds = [
+            NodeKind::Oscillator {
+                wave: ns_core::Waveshape::Sine,
+                frequency: 440.0,
+                level: -12.0,
+                duration: 8.0,
+                pitch: 1.0,
+                depth: 1.0,
+            },
+            NodeKind::Waveform,
+            NodeKind::Output,
+        ];
+        let mut x = -300.0;
+        let nodes = kinds.map(|kind| {
+            x += 400.0;
+            app.snarl.insert_node(pos2(x, 100.0), kind.into())
+        });
+        for pair in nodes.windows(2) {
+            let from = egui_snarl::OutPinId {
+                node: pair[0],
+                output: 0,
+            };
+            let to = egui_snarl::InPinId {
+                node: pair[1],
+                input: 0,
+            };
+            app.snarl.connect(from, to);
+        }
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        let start = std::time::Instant::now();
+        // The scale is drawn with the sound: here from 0 to 8 seconds.
+        let mark = loop {
+            window(&mut app, &ctx, vec![]);
+            if let Some(mark) = find(&mut app, &ctx, "0:04") {
+                break mark;
+            }
+            assert!(start.elapsed().as_secs() < 20, "never drawn");
+            std::thread::yield_now();
+        };
+        let at = mark - egui::vec2(0.0, 50.0);
+        let click_at = |app: &mut App, position| {
+            click(app, &ctx, position, egui::PointerButton::Primary);
+            // Not a double click with the next one.
+            for _ in 0..60 {
+                window(app, &ctx, vec![]);
+            }
+            app.playback.position() as f64 / 48_000.0
+        };
+        let before = click_at(&mut app, at);
+        assert!((4.0..4.8).contains(&before), "{before}");
+
+        let turn = |app: &mut App, modifiers, lines| {
+            let view = app.view.as_ref().unwrap().to_global;
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, lines),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers,
+            };
+            let held = egui::Event::ModifiersChanged(modifiers);
+            window(app, &ctx, vec![held, wheel]);
+            for _ in 0..60 {
+                window(app, &ctx, vec![]);
+            }
+            let released = egui::Event::ModifiersChanged(Modifiers::NONE);
+            window(app, &ctx, vec![released]);
+            app.view.as_ref().unwrap().to_global != view
+        };
+        let both = Modifiers::CTRL | Modifiers::COMMAND | Modifiers::SHIFT;
+        assert!(!turn(&mut app, both, 4.0), "the editor does not move");
+        // The time under the mouse stays, and the scale is finer.
+        let zoomed = click_at(&mut app, at);
+        assert!((zoomed - before).abs() < 0.05, "{zoomed} for {before}");
+        let near = click_at(&mut app, at + egui::vec2(32.0, 0.0));
+        assert!((0.1..0.3).contains(&(near - zoomed)), "{near} {zoomed}");
+        // Down goes further in time.
+        assert!(!turn(&mut app, Modifiers::SHIFT, -2.0));
+        let later = click_at(&mut app, at);
+        assert!((0.3..0.6).contains(&(later - zoomed)), "{later} {zoomed}");
+        // Without Shift, the wheel is for the editor.
+        assert!(turn(&mut app, Modifiers::NONE, 1.0));
+        assert!(turn(&mut app, Modifiers::NONE, -1.0));
+        // A double click shows everything again.
+        for _ in 0..2 {
+            click(&mut app, &ctx, at, egui::PointerButton::Primary);
+        }
+        for _ in 0..60 {
+            window(&mut app, &ctx, vec![]);
+        }
+        let all = click_at(&mut app, at);
+        assert!((all - before).abs() < 0.05, "{all} for {before}");
     }
 
     #[test]

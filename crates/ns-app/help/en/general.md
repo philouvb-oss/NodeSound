@@ -41,6 +41,7 @@ An LFO or an Envelope changes a setting over time: the volume of a Gain or an Os
 
 ## Moving around
 - Drag the background to move the view; Ctrl and the mouse wheel to zoom.
+- Shift+Ctrl+mouse wheel and Shift+mouse wheel over a Waveform, a Spectrogram or a Loudness node: zoom and move along the sound.
 - Drag a node to move it. Right-click it for its help, to disable it or to remove it.
 - Type r (lowercase) over the editor, or choose Tidy up nodes in the Edit or right-click menu, to line up all nodes along the signal and see them all. Long chains go on several lines. Ctrl+Z puts them back.
 - The ? button of a node opens its help.

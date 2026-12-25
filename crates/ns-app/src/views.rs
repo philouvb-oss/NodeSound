@@ -3,8 +3,12 @@
 
 use std::{
     collections::HashMap,
-    sync::mpsc::{Receiver, TryRecvError, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
     thread,
+    time::Duration,
 };
 
 use eframe::egui::{
@@ -21,6 +25,7 @@ use rust_i18n::t;
 use crate::{
     playback::{Clips, Sound},
     theme::Colors,
+    timeline::{self, SCALE_HEIGHT, Span, Wheel},
 };
 
 /// An hour: longer sounds are not shown.
@@ -30,15 +35,20 @@ const MAX_LOUDNESS_FRAMES: u64 = 12 * MAX_FRAMES;
 const WIDTH: f32 = 320.0;
 const WAVEFORM_COLUMNS: usize = 640;
 const SPECTROGRAM_SIZE: [usize; 2] = [640, 128];
+/// The least that is shown of a spectrogram and of a loudness, in frames: there
+/// is nothing more to see.
+const SHORTEST_SPECTROGRAM: f64 = DEFAULT_SAMPLE_RATE as f64 / 2.0;
+const SHORTEST_LOUDNESS: f64 = DEFAULT_SAMPLE_RATE as f64 * 5.0;
+/// Rendered before a part, for the echoes and levels it starts with.
+const WARM_UP: u64 = 5 * DEFAULT_SAMPLE_RATE as u64;
+/// Seconds without a move before a part is computed.
+const SETTLE: f64 = 0.15;
 /// Samples measured by the meters: 50 ms.
 const METER_WINDOW: usize = DEFAULT_SAMPLE_RATE as usize / 20;
 
 /// What a background thread computes for one node.
 enum Data {
-    Waveform {
-        peaks: Vec<Vec<(f32, f32)>>,
-        frames: usize,
-    },
+    Waveform(analysis::Peaks),
     Spectrogram {
         image: ColorImage,
         frames: usize,
@@ -64,7 +74,43 @@ enum Shown {
     },
 }
 
+impl Shown {
+    /// The length of the sound and the least that can be shown of it, for the
+    /// views over time.
+    fn timeline(&self) -> Option<(usize, f64)> {
+        match self {
+            Self::Data(Data::Waveform(peaks)) => {
+                let shortest = (peaks.finest() * 160).max(DEFAULT_SAMPLE_RATE as usize / 20);
+                Some((peaks.frames(), shortest as f64))
+            }
+            Self::Data(Data::Loudness { frames, .. }) => Some((*frames, SHORTEST_LOUDNESS)),
+            Self::Spectrogram { frames, .. } => Some((*frames, SHORTEST_SPECTROGRAM)),
+            Self::Data(_) => None,
+        }
+    }
+}
+
+/// The part of a spectrogram that is looked at, with all its details.
+#[derive(Default)]
+struct Detail {
+    /// What is looked at, and since when.
+    wanted: Option<(Span, f64)>,
+    job: Option<(Span, Receiver<ColorImage>)>,
+    shown: Option<(Span, TextureHandle)>,
+}
+
+/// A view that does not show the whole sound.
+#[derive(Clone, Copy)]
+struct Zoom {
+    span: Span,
+    /// Where playback was.
+    last: Option<usize>,
+}
+
 struct Entry {
+    /// What the newest computation is made from.
+    source: Arc<(Graph, Clips)>,
+    detail: Detail,
     kind: NodeKind,
     /// The input of the newest computation.
     sound: Sound,
@@ -76,6 +122,12 @@ struct Entry {
 pub struct Views {
     entries: HashMap<u32, Entry>,
     analyzer: analysis::Analyzer,
+    /// The views that show a part of their sound.
+    zooms: HashMap<u32, Zoom>,
+    /// For the view under the mouse.
+    wheel: Option<Wheel>,
+    /// The mouse was over a view that can be zoomed when last drawn.
+    hovered: bool,
 }
 
 pub fn is_view(kind: &NodeKind) -> bool {
@@ -110,6 +162,31 @@ fn measure(plan: &mut Plan) -> Data {
     }
 }
 
+/// The spectrogram of a part of `audio`.
+fn picture(audio: &AudioBuffer, span: Span) -> ColorImage {
+    let [columns, rows] = SPECTROGRAM_SIZE;
+    let levels = analysis::spectrogram(audio, span.start, span.length, columns, rows);
+    // Images start at the top, frequencies at the bottom.
+    let pixels = (0..rows)
+        .rev()
+        .flat_map(|row| {
+            let levels = &levels;
+            (0..columns).map(move |column| heat(levels[column * rows + row]))
+        })
+        .collect();
+    ColorImage::new(SPECTROGRAM_SIZE, pixels)
+}
+
+/// The spectrogram of a part of what comes out of `node`.
+fn compute_part(graph: &Graph, clips: &Clips, node: u32, span: Span) -> Option<ColorImage> {
+    let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
+    let from = (span.start as u64).saturating_sub(WARM_UP);
+    let to = (span.start + span.length) as u64 + analysis::WINDOW as u64;
+    let audio = plan.render_part(DEFAULT_SAMPLE_RATE, from, to.min(plan.frames()));
+    let start = span.start - from as f64;
+    Some(picture(&audio, Span { start, ..span }))
+}
+
 fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind) -> Option<Data> {
     let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
     if *kind == NodeKind::Loudness {
@@ -120,25 +197,10 @@ fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind) -> Option<D
     };
     let frames = audio.frames();
     Some(match kind {
-        NodeKind::Waveform => Data::Waveform {
-            peaks: analysis::peaks(&audio, WAVEFORM_COLUMNS),
-            frames,
-        },
+        NodeKind::Waveform => Data::Waveform(analysis::Peaks::new(&audio)),
         NodeKind::Spectrogram => {
-            let [columns, rows] = SPECTROGRAM_SIZE;
-            let levels = analysis::spectrogram(&audio, columns, rows);
-            // Images start at the top, frequencies at the bottom.
-            let pixels = (0..rows)
-                .rev()
-                .flat_map(|row| {
-                    let levels = &levels;
-                    (0..columns).map(move |column| heat(levels[column * rows + row]))
-                })
-                .collect();
-            Data::Spectrogram {
-                image: ColorImage::new(SPECTROGRAM_SIZE, pixels),
-                frames,
-            }
+            let image = picture(&audio, Span::whole(frames));
+            Data::Spectrogram { image, frames }
         }
         _ => {
             let peak = audio
@@ -157,6 +219,7 @@ impl Views {
     pub fn update(&mut self, graph: &Graph, clips: &Clips, ctx: &egui::Context) {
         self.entries
             .retain(|id, _| graph.nodes.iter().any(|n| n.id == *id && is_view(&n.kind)));
+        self.zooms.retain(|id, _| self.entries.contains_key(id));
         for node in graph.nodes.iter().filter(|n| is_view(&n.kind)) {
             if let Some(entry) = self.entries.get_mut(&node.id) {
                 poll(entry, node.id, ctx);
@@ -173,22 +236,36 @@ impl Views {
                     && (entry.kind != node.kind || !entry.sound.matches(&upstream, &used))
             });
             if !stale {
+                if let Some(entry) = self.entries.get_mut(&node.id) {
+                    entry.look_closer(node.id, ctx);
+                }
                 continue;
             }
             let (sender, job) = channel();
-            let shown = self.entries.remove(&node.id).and_then(|entry| entry.shown);
+            let (shown, detail) = match self.entries.remove(&node.id) {
+                Some(entry) => (entry.shown, entry.detail),
+                None => (None, Detail::default()),
+            };
+            let sound = Sound::new(&upstream, used.clone());
+            let source = Arc::new((upstream, used));
             self.entries.insert(
                 node.id,
                 Entry {
+                    source: source.clone(),
+                    // The part is that of the picture still shown.
+                    detail: Detail {
+                        job: None,
+                        ..detail
+                    },
                     kind: node.kind.clone(),
-                    sound: Sound::new(&upstream, used.clone()),
+                    sound,
                     job: Some(job),
                     shown,
                 },
             );
             let (id, kind, ctx) = (node.id, node.kind.clone(), ctx.clone());
             thread::spawn(move || {
-                if let Some(data) = compute(&upstream, &used, id, &kind) {
+                if let Some(data) = compute(&source.0, &source.1, id, &kind) {
                     // Failing to send only means the node is gone.
                     let _ = sender.send(data);
                 }
@@ -199,6 +276,75 @@ impl Views {
 
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.zooms.clear();
+    }
+
+    /// Whether the mouse was over a view that can be zoomed, and forgets it.
+    pub fn take_hovered(&mut self) -> bool {
+        std::mem::take(&mut self.hovered)
+    }
+
+    /// Gives the mouse wheel to the view under the mouse.
+    pub fn set_wheel(&mut self, wheel: Option<Wheel>) {
+        self.wheel = wheel;
+    }
+
+    /// Moves what view `id` shows after the mouse and playback.
+    fn look(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        id: u32,
+        (frames, shortest): (usize, f64),
+        now: Option<usize>,
+    ) -> Span {
+        let whole = Span::whole(frames);
+        let zoom = self.zooms.get(&id).copied();
+        let mut span = zoom.map_or(whole, |zoom| zoom.span.within(frames));
+        let mut moved = false;
+        if let (Some(last), Some(now)) = (zoom.and_then(|zoom| zoom.last), now) {
+            let following = span.following(last as f64, now as f64, frames);
+            moved = following != span;
+            span = following;
+        }
+        if response.contains_pointer() {
+            self.hovered = true;
+            if let Some(wheel) = self.wheel.take()
+                && let Some(pointer) = response.hover_pos()
+            {
+                let width = response.rect.x_range();
+                let fraction = span.fraction(width, pointer.x);
+                // Twice as fast as the editor: a sound may be very long.
+                let factor = f64::from(wheel.zoom).powi(2);
+                // The wheel is in points of the screen.
+                let scale = ui
+                    .ctx()
+                    .layer_transform_to_global(ui.layer_id())
+                    .map_or(1.0, |transform| transform.scaling);
+                let scroll = wheel.scroll.x / (scale * width.span());
+                span = span
+                    .zoomed(factor, fraction, shortest, frames)
+                    .scrolled(f64::from(-scroll), frames);
+                moved = true;
+            }
+        }
+        if response.double_clicked() {
+            span = whole;
+            moved = true;
+        }
+        if moved && span.length >= whole.length {
+            self.zooms.remove(&id);
+        } else if moved {
+            self.zooms.insert(id, Zoom { span, last: now });
+        } else if let Some(zoom) = self.zooms.get_mut(&id) {
+            // Its place is kept as it was, should the sound be shorter for now.
+            zoom.last = now;
+        }
+        if let Some(entry) = self.entries.get_mut(&id) {
+            let time = ui.input(|input| input.time);
+            entry.detail.want((span != whole).then_some(span), time);
+        }
+        span
     }
 
     /// Draws the view of node `id`, `time` being the playback position in the
@@ -213,54 +359,48 @@ impl Views {
     ) -> Option<i64> {
         let colors = view_colors(kind, colors);
         let (response, painter) = background(ui, kind, colors);
-        // Where the whole sound is shown over the width, in most views.
+        let now = usize::try_from(time).ok();
+        let shown = self.entries.get(&id).and_then(|e| e.shown.as_ref());
+        // An empty sound has no time to look at.
+        let timeline = shown
+            .and_then(Shown::timeline)
+            .filter(|(frames, _)| *frames > 0);
+        let now = match timeline {
+            Some((frames, _)) => now.filter(|&t| t <= frames),
+            None => now,
+        };
+        let looked = timeline.map(|timeline| {
+            let span = self.look(ui, &response, id, timeline, now);
+            (timeline.0, span)
+        });
+        // Where the sound is shown over the width, in most views.
         let mut rect = response.rect;
+        if looked.is_some() {
+            rect.max.y -= SCALE_HEIGHT;
+        }
         let message = |text| message(&painter, rect, text, colors);
         let entry = self.entries.get(&id);
         let Some(shown) = entry.and_then(|e| e.shown.as_ref()) else {
             message(t!("view.computing"));
             return None;
         };
-        // Without sound so far: its file may just have been loaded.
-        let empty = || {
-            if entry.is_some_and(|e| e.job.is_some()) {
-                t!("view.computing")
-            } else {
-                t!("view.no_sound")
+        match (shown, looked) {
+            (Shown::Data(Data::TooLong), _) => message(t!("view.too_long")),
+            (Shown::Data(Data::Waveform(peaks)), Some((_, span))) => {
+                let peaks = peaks.columns(span.start, span.length, WAVEFORM_COLUMNS);
+                waveform(&painter, rect, &peaks, colors);
             }
-        };
-        let now = usize::try_from(time).ok();
-        // Frames of the views that show the whole sound over their width.
-        let mut timeline = None;
-        match shown {
-            Shown::Data(Data::TooLong) => message(t!("view.too_long")),
-            Shown::Data(Data::Waveform { peaks, frames }) => {
-                if *frames == 0 {
-                    message(empty());
-                } else {
-                    waveform(&painter, rect, peaks, colors);
-                    timeline = Some(*frames);
+            (Shown::Data(Data::Loudness { measured, .. }), Some((_, span))) => {
+                rect = loudness_view(&painter, rect, measured, now, span, colors);
+            }
+            (Shown::Spectrogram { texture, frames }, Some((_, span))) => {
+                spectrogram(&painter, rect, span, Span::whole(*frames), texture);
+                // Over it, what is known in detail.
+                if let Some((part, texture)) = entry.and_then(|e| e.detail.shown.as_ref()) {
+                    spectrogram(&painter, rect, span, *part, texture);
                 }
             }
-            Shown::Data(Data::Loudness { measured, frames }) => {
-                if *frames == 0 {
-                    message(empty());
-                } else {
-                    let now = now.filter(|&t| t <= *frames);
-                    rect = loudness_view(&painter, rect, measured, now, colors);
-                    timeline = Some(*frames);
-                }
-            }
-            Shown::Spectrogram { texture, frames } => {
-                if *frames == 0 {
-                    message(empty());
-                } else {
-                    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-                    painter.image(texture.id(), rect, whole, Color32::WHITE);
-                    timeline = Some(*frames);
-                }
-            }
-            Shown::Data(Data::Sound { audio, peak }) => {
+            (Shown::Data(Data::Sound { audio, peak }), _) => {
                 if matches!(kind, NodeKind::Meter) {
                     // Silent before the start and after the end.
                     let end = now.filter(|&t| t <= audio.frames()).unwrap_or(0);
@@ -279,22 +419,106 @@ impl Views {
                 }
             }
             // Turned into a texture when received.
-            Shown::Data(Data::Spectrogram { .. }) => {}
+            (Shown::Data(Data::Spectrogram { .. }), _) => {}
+            // Without sound so far: its file may just have been loaded.
+            (_, None) => message(if entry.is_some_and(|e| e.job.is_some()) {
+                t!("view.computing")
+            } else {
+                t!("view.no_sound")
+            }),
         }
-        let frames = timeline?;
-        if let Some(now) = now.filter(|&t| t <= frames) {
-            let x = rect.left() + rect.width() * now as f32 / frames as f32;
+        let (frames, span) = looked?;
+        let bottom = Rect::from_x_y_ranges(rect.x_range(), rect.bottom()..=response.rect.bottom());
+        timeline::scale(&painter, bottom, span, frames, colors);
+        if let Some(now) = now.filter(|&t| span.contains(t as f64)) {
+            let x = span.x(rect.x_range(), now as f64);
             painter.line_segment(
                 [pos2(x, rect.top()), pos2(x, rect.bottom())],
                 Stroke::new(1.0, colors.playhead),
             );
         }
         let pointer = response.interact_pointer_pos()?;
-        (response.clicked() || response.dragged()).then(|| {
-            let fraction = ((pointer.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
-            (f64::from(fraction) * frames as f64) as i64
-        })
+        let chosen = (response.clicked() || response.dragged()) && !response.double_clicked();
+        chosen.then(|| span.frame(rect.x_range(), pointer.x) as i64)
     }
+}
+
+impl Detail {
+    /// Asks for a part, or for none when the whole sound is shown.
+    fn want(&mut self, span: Option<Span>, time: f64) {
+        match span {
+            None => *self = Self::default(),
+            Some(span) if self.wanted.is_none_or(|(wanted, _)| wanted != span) => {
+                self.wanted = Some((span, time));
+            }
+            Some(_) => {}
+        }
+    }
+}
+
+impl Entry {
+    /// Computes the part of a spectrogram that is looked at, once it no longer
+    /// moves. The whole one, stretched, is shown meanwhile.
+    fn look_closer(&mut self, id: u32, ctx: &egui::Context) {
+        let detail = &mut self.detail;
+        if let Some((span, job)) = &detail.job {
+            match job.try_recv() {
+                Ok(image) => {
+                    let name = format!("spectrogram part {id}");
+                    let texture = ctx.load_texture(name, image, TextureOptions::LINEAR);
+                    detail.shown = Some((*span, texture));
+                    detail.job = None;
+                }
+                Err(TryRecvError::Disconnected) => detail.job = None,
+                Err(TryRecvError::Empty) => return,
+            }
+        }
+        let known = detail.shown.as_ref().map(|(span, _)| *span);
+        let Some((span, since)) = detail.wanted.filter(|(span, _)| Some(*span) != known) else {
+            return;
+        };
+        if self.job.is_some() || self.kind != NodeKind::Spectrogram {
+            return;
+        }
+        let left = since + SETTLE - ctx.input(|input| input.time);
+        if left > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f64(left));
+            return;
+        }
+        let (sender, job) = channel();
+        detail.job = Some((span, job));
+        let (source, ctx) = (self.source.clone(), ctx.clone());
+        thread::spawn(move || {
+            if let Some(image) = compute_part(&source.0, &source.1, id, span) {
+                // Failing to send only means it is no longer looked at.
+                let _ = sender.send(image);
+            }
+            ctx.request_repaint();
+        });
+    }
+}
+
+/// Draws what `texture` knows, the sound over `known`, of `span`.
+fn spectrogram(
+    painter: &egui::Painter,
+    rect: Rect,
+    span: Span,
+    known: Span,
+    texture: &TextureHandle,
+) {
+    let from = span.start.max(known.start);
+    let to = (span.start + span.length).min(known.start + known.length);
+    if from >= to {
+        return;
+    }
+    let x = |frame| span.x(rect.x_range(), frame);
+    let u = |frame: f64| ((frame - known.start) / known.length) as f32;
+    painter.image(
+        texture.id(),
+        Rect::from_x_y_ranges(x(from)..=x(to), rect.y_range()),
+        Rect::from_min_max(pos2(u(from), 0.0), pos2(u(to), 1.0)),
+        Color32::WHITE,
+    );
 }
 
 /// The empty view of a disabled node.
@@ -315,8 +539,9 @@ fn view_colors(kind: &NodeKind, colors: Colors) -> Colors {
 fn background(ui: &mut Ui, kind: &NodeKind, colors: Colors) -> (egui::Response, egui::Painter) {
     let height = match kind {
         NodeKind::Meter => 52.0,
-        NodeKind::Loudness => 170.0,
-        NodeKind::Waveform => 100.0,
+        NodeKind::Loudness => 170.0 + SCALE_HEIGHT,
+        NodeKind::Waveform => 100.0 + SCALE_HEIGHT,
+        NodeKind::Spectrogram => 140.0 + SCALE_HEIGHT,
         _ => 140.0,
     };
     let (response, painter) = ui.allocate_painter(vec2(WIDTH, height), Sense::click_and_drag());
@@ -343,6 +568,8 @@ fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
             let texture =
                 ctx.load_texture(format!("spectrogram {id}"), image, TextureOptions::LINEAR);
             entry.shown = Some(Shown::Spectrogram { texture, frames });
+            // It was that of another sound.
+            entry.detail.shown = None;
             entry.job = None;
         }
         Ok(data) => {
@@ -459,6 +686,7 @@ fn loudness_view(
     rect: Rect,
     measured: &Loudness,
     now: Option<usize>,
+    span: Span,
     colors: Colors,
 ) -> Rect {
     let number = |level: Option<f32>| {
@@ -548,18 +776,26 @@ fn loudness_view(
             colors.weak_text,
         );
     }
+    // What is shown, and one more on each side for the line to go on.
     let levels = &measured.short_term;
-    let columns = (area.width() as usize).min(levels.len());
+    let first = ((span.start / hop as f64) as usize).saturating_sub(2);
+    let last = ((span.start + span.length) / hop as f64).ceil() as usize + 1;
+    let last = last.min(levels.len());
+    let shown = &levels[first.min(last)..last];
+    let columns = (area.width() as usize).min(shown.len());
     // The loudest of each column, so that nothing is missed.
     let points: Vec<Pos2> = (0..columns)
         .map(|column| {
-            let end = (column + 1) * levels.len() / columns;
-            let part = &levels[column * levels.len() / columns..end];
+            let end = (column + 1) * shown.len() / columns;
+            let part = &shown[column * shown.len() / columns..end];
             let level = part.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-            let x = area.left() + area.width() * end as f32 / levels.len() as f32;
-            pos2(x, y(level))
+            pos2(
+                span.x(area.x_range(), ((first + end) * hop) as f64),
+                y(level),
+            )
         })
         .collect();
+    let painter = &painter.with_clip_rect(painter.clip_rect().intersect(area));
     painter.add(Shape::line(points, Stroke::new(1.5, colors.signal)));
     if let Some(level) = measured.integrated {
         painter.line_segment(
@@ -606,10 +842,7 @@ fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32], colors: Colors)
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        sync::Arc,
-        time::{Duration, Instant},
-    };
+    use std::time::Instant;
 
     use ns_core::{Connection, Node, Port};
 
@@ -671,9 +904,40 @@ mod tests {
         wait(&mut views, &graph, &Clips::new(), &ctx);
         assert!(matches!(
             views.entries[&1].shown,
-            Some(Shown::Data(Data::Waveform { frames: 0, .. }))
+            Some(Shown::Data(Data::Waveform(ref peaks))) if peaks.frames() == 0
         ));
         views.update(&Graph::default(), &Clips::new(), &ctx);
         assert!(views.entries.is_empty());
+    }
+
+    #[test]
+    fn a_part_of_a_spectrogram_is_computed_again() {
+        let ctx = egui::Context::default();
+        let mut views = Views::default();
+        let (graph, clips) = graph(NodeKind::Spectrogram);
+        wait(&mut views, &graph, &clips, &ctx);
+        let span = Span {
+            start: 2400.0,
+            length: 4800.0,
+        };
+        let known = |views: &Views| views.entries[&1].detail.shown.as_ref().map(|(s, _)| *s);
+        let look = |views: &mut Views, span| {
+            // Looked at for long enough.
+            let entry = views.entries.get_mut(&1).unwrap();
+            entry.detail.want(span, -1.0);
+        };
+        look(&mut views, Some(span));
+        let start = Instant::now();
+        while known(&views) != Some(span) {
+            views.update(&graph, &clips, &ctx);
+            assert!(start.elapsed() < Duration::from_secs(10), "never computed");
+            thread::yield_now();
+        }
+        look(&mut views, None);
+        assert_eq!(known(&views), None);
+        // The part of a sound is that of the whole one.
+        let part = compute_part(&graph, &clips, 1, span).unwrap();
+        let whole = picture(&clips[&0], span);
+        assert_eq!(part.pixels, whole.pixels);
     }
 }
