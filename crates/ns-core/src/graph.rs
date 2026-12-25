@@ -264,8 +264,9 @@ pub enum NodeKind {
         hold: f32,
         release: f32,
     },
-    /// The next four pass the sound through and show it.
+    /// The next five pass the sound through and show it.
     Meter,
+    Loudness,
     Waveform,
     Spectrum,
     Spectrogram,
@@ -313,6 +314,7 @@ impl NodeKind {
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter
+            | Self::Loudness
             | Self::Waveform
             | Self::Spectrum
             | Self::Spectrogram

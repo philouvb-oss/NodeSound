@@ -171,6 +171,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::Tempo { tempo: 1.0 },
         NodeKind::Reverse,
         NodeKind::Meter,
+        NodeKind::Loudness,
         NodeKind::Waveform,
         NodeKind::Spectrum,
         NodeKind::Spectrogram,
@@ -235,6 +236,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Tempo { .. } => t!("node.tempo"),
         NodeKind::Reverse => t!("node.reverse"),
         NodeKind::Meter => t!("node.meter"),
+        NodeKind::Loudness => t!("node.loudness"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
         NodeKind::Spectrogram => t!("node.spectrogram"),
@@ -1210,6 +1212,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             // Nothing is computed for it.
             kind if disabled && is_view(kind) => show_disabled(ui, kind, self.colors),
             kind @ (NodeKind::Meter
+            | NodeKind::Loudness
             | NodeKind::Waveform
             | NodeKind::Spectrum
             | NodeKind::Spectrogram) => {

@@ -1,10 +1,10 @@
 //! What the visualisation nodes show, computed from a whole sound.
 
-use std::{f32::consts::TAU, f64::consts::PI, sync::Arc};
+use std::{f32::consts::TAU, sync::Arc};
 
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
 
-use crate::{AudioBuffer, Measure};
+use crate::{AudioBuffer, Measure, loudness::integrated};
 
 /// Samples in one spectrum: about 85 ms at 48 kHz.
 pub const WINDOW: usize = 4096;
@@ -146,93 +146,6 @@ pub fn spectrogram(audio: &AudioBuffer, columns: usize, rows: usize) -> Vec<f32>
     levels
 }
 
-/// Second order filter on one channel, as coefficients b then a.
-fn biquad(samples: &mut [f64], [b0, b1, b2, a1, a2]: [f64; 5]) {
-    let (mut first, mut second) = (0.0, 0.0);
-    for sample in samples {
-        let input = *sample;
-        let output = b0 * input + first;
-        first = b1 * input - a1 * output + second;
-        second = b2 * input - a2 * output;
-        *sample = output;
-    }
-}
-
-/// The two filters that ITU-R BS.1770 hears through: the head raises the
-/// treble, and bass counts for little. The standard gives them at 48 kHz; these
-/// formulas give the same there, and their like at other rates.
-fn weighting(sample_rate: u32) -> [[f64; 5]; 2] {
-    let warp = |hertz: f64| (PI * hertz / f64::from(sample_rate)).tan();
-    let k = warp(1_681.974_450_955_533);
-    let q = 0.707_175_236_955_419_6;
-    let high = 10f64.powf(3.999_843_853_973_347 / 20.0);
-    let middle = high.powf(0.499_666_774_154_541_6);
-    let a0 = 1.0 + k / q + k * k;
-    let shelf = [
-        (high + middle * k / q + k * k) / a0,
-        2.0 * (k * k - high) / a0,
-        (high - middle * k / q + k * k) / a0,
-        2.0 * (k * k - 1.0) / a0,
-        (1.0 - k / q + k * k) / a0,
-    ];
-    let k = warp(38.135_470_876_024_44);
-    let q = 0.500_327_037_323_877_3;
-    let a0 = 1.0 + k / q + k * k;
-    let high_pass = [
-        1.0,
-        -2.0,
-        1.0,
-        2.0 * (k * k - 1.0) / a0,
-        (1.0 - k / q + k * k) / a0,
-    ];
-    [shelf, high_pass]
-}
-
-/// How loud the whole sound seems, in LUFS, after ITU-R BS.1770-4: silences
-/// and quiet passages do not count. None if there is nothing but silence. A
-/// mono sound counts as both sides, as it is played.
-pub fn loudness(audio: &AudioBuffer) -> Option<f32> {
-    /// Below this, a block is silence.
-    const SILENCE: f64 = -70.0;
-    /// Blocks this much under the others do not count, in LU.
-    const QUIET: f64 = -10.0;
-    let level = |energy: f64| -0.691 + 10.0 * energy.log10();
-    let mean = |blocks: &[f64]| blocks.iter().sum::<f64>() / blocks.len() as f64;
-
-    // Blocks last 400 ms, one starting every 100 ms.
-    let hop = (audio.sample_rate as usize / 10).max(1);
-    let frames = audio.frames();
-    let mut energies = vec![0.0; frames / hop];
-    let mut whole = 0.0;
-    let sides = if audio.channels.len() == 1 { 2.0 } else { 1.0 };
-    for channel in &audio.channels {
-        let mut samples: Vec<f64> = channel.iter().map(|&s| f64::from(s)).collect();
-        for coefficients in weighting(audio.sample_rate) {
-            biquad(&mut samples, coefficients);
-        }
-        let energy = |samples: &[f64]| samples.iter().map(|s| s * s).sum::<f64>() * sides;
-        whole += energy(&samples);
-        for (sum, samples) in energies.iter_mut().zip(samples.chunks_exact(hop)) {
-            *sum += energy(samples);
-        }
-    }
-    let mut blocks: Vec<f64> = energies
-        .windows(4)
-        .map(|parts| parts.iter().sum::<f64>() / (4 * hop) as f64)
-        .collect();
-    if blocks.is_empty() {
-        // Shorter than a block.
-        blocks.push(whole / frames.max(1) as f64);
-    }
-    blocks.retain(|&energy| level(energy) > SILENCE);
-    if blocks.is_empty() {
-        return None;
-    }
-    let least = level(mean(&blocks)) + QUIET;
-    blocks.retain(|&energy| level(energy) > least);
-    Some(level(mean(&blocks)) as f32)
-}
-
 /// How a sound is brought to a level.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Normalization {
@@ -260,7 +173,7 @@ pub fn normalization(audio: &AudioBuffer, measure: Measure, peak: f32, lufs: f32
             gain: from_decibels(peak.min(0.0)) / highest,
             limited: false,
         },
-        Measure::Loudness => loudness(audio).map_or(untouched, |loudness| {
+        Measure::Loudness => integrated(audio).map_or(untouched, |loudness| {
             let wanted = from_decibels(lufs - loudness);
             Normalization {
                 gain: wanted.min(1.0 / highest),
@@ -351,25 +264,25 @@ mod tests {
         // By definition, a full tone on one side is -3.01 LUFS: 0 on both.
         for rate in [44_100, 48_000, 96_000] {
             for (level, expected) in [(1.0, 0.0), (0.1, -20.0)] {
-                let found = loudness(&steady(level, 3.0, rate)).unwrap();
+                let found = integrated(&steady(level, 3.0, rate)).unwrap();
                 assert!((found - expected).abs() < 0.05, "{rate}: {found}");
             }
         }
         // One channel is played on both sides.
         let mut mono = steady(0.1, 3.0, 48_000);
         mono.channels.pop();
-        assert!((loudness(&mono).unwrap() + 20.0).abs() < 0.05);
+        assert!((integrated(&mono).unwrap() + 20.0).abs() < 0.05);
         // Shorter than a block.
-        let short = loudness(&steady(0.1, 0.2, 48_000)).unwrap();
+        let short = integrated(&steady(0.1, 0.2, 48_000)).unwrap();
         assert!((short + 20.0).abs() < 0.2, "{short}");
         // Silence around does not count.
         let mut padded = steady(0.1, 10.0, 48_000);
         for channel in &mut padded.channels {
             channel.extend(vec![0.0; 480_000]);
         }
-        assert!((loudness(&padded).unwrap() + 20.0).abs() < 0.1);
+        assert!((integrated(&padded).unwrap() + 20.0).abs() < 0.1);
         for nothing in [steady(0.0, 1.0, 48_000), steady(0.0, 0.0, 48_000)] {
-            assert_eq!(loudness(&nothing), None);
+            assert_eq!(integrated(&nothing), None);
         }
     }
 

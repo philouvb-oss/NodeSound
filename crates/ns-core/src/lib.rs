@@ -5,6 +5,7 @@ pub mod audio;
 pub mod effects;
 pub mod engine;
 pub mod graph;
+pub mod loudness;
 pub mod project;
 pub mod synth;
 pub mod transport;

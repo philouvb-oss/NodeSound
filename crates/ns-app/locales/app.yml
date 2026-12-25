@@ -1124,3 +1124,33 @@ error.collect:
   en: "Could not collect the project"
   fr: "Impossible de rassembler le projet"
   nl: "Kan het project niet verzamelen"
+
+node.loudness:
+  en: "Loudness (LUFS)"
+  fr: "Volume perçu (LUFS)"
+  nl: "Luidheid (LUFS)"
+
+loudness.integrated:
+  en: "Whole sound"
+  fr: "Tout le son"
+  nl: "Hele geluid"
+
+loudness.range:
+  en: "Range (LRA)"
+  fr: "Plage (LRA)"
+  nl: "Bereik (LRA)"
+
+loudness.true_peak:
+  en: "True peak"
+  fr: "Crête vraie"
+  nl: "Ware piek"
+
+loudness.short_term:
+  en: "Short-term (3 s)"
+  fr: "Court terme (3 s)"
+  nl: "Korte termijn (3 s)"
+
+loudness.momentary:
+  en: "Momentary (0.4 s)"
+  fr: "Momentané (0,4 s)"
+  nl: "Momentaan (0,4 s)"
