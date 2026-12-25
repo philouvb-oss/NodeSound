@@ -23,25 +23,84 @@ pub fn frequency_at(fraction: f32) -> f32 {
     LOWEST_HERTZ * (HIGHEST_HERTZ / LOWEST_HERTZ).powf(fraction)
 }
 
-/// Lowest and highest sample of each of `columns` slices, for each channel.
-pub fn peaks(audio: &AudioBuffer, columns: usize) -> Vec<Vec<(f32, f32)>> {
-    let frames = audio.frames();
-    audio
-        .channels
-        .iter()
-        .map(|channel| {
-            (0..columns.min(frames))
-                .map(|column| {
-                    let columns = columns.min(frames);
-                    let slice =
-                        &channel[column * frames / columns..(column + 1) * frames / columns];
-                    slice.iter().fold((0.0f32, 0.0f32), |(low, high), &s| {
-                        (low.min(s), high.max(s))
-                    })
+/// The lowest and highest samples of a sound, kept for slices of several
+/// lengths: any part of it can be drawn without the sound itself.
+pub struct Peaks {
+    frames: usize,
+    /// Samples in the shortest slices.
+    finest: usize,
+    /// For each channel, from the shortest slices to the longest, each
+    /// [`Self::STEP`] times longer than the ones before.
+    channels: Vec<Vec<Vec<(f32, f32)>>>,
+}
+
+impl Peaks {
+    const STEP: usize = 4;
+    /// Most slices kept for a channel, at the finest level.
+    const MOST: usize = 1 << 20;
+
+    pub fn new(audio: &AudioBuffer) -> Self {
+        let frames = audio.frames();
+        let finest = frames.div_ceil(Self::MOST).max(1).next_power_of_two();
+        let around = |(low, high): (f32, f32), (a, b): (f32, f32)| (low.min(a), high.max(b));
+        let channels = audio.channels.iter().map(|channel| {
+            let slice = |slice: &[f32]| slice.iter().map(|&s| (s, s)).fold((0.0, 0.0), around);
+            let mut levels = vec![channel.chunks(finest).map(slice).collect::<Vec<_>>()];
+            while let Some(last) = levels.last()
+                && last.len() > Self::STEP
+            {
+                let wider = last.chunks(Self::STEP);
+                let wider = wider.map(|part| part.iter().copied().fold((0.0, 0.0), around));
+                levels.push(wider.collect());
+            }
+            levels
+        });
+        Self {
+            frames,
+            finest,
+            channels: channels.collect(),
+        }
+    }
+
+    pub fn frames(&self) -> usize {
+        self.frames
+    }
+
+    /// Samples under which nothing more can be seen.
+    pub fn finest(&self) -> usize {
+        self.finest
+    }
+
+    /// Lowest and highest sample of each of `columns` slices of the `span`
+    /// frames after `start`, for each channel.
+    pub fn columns(&self, start: f64, span: f64, columns: usize) -> Vec<Vec<(f32, f32)>> {
+        let width = span / columns.max(1) as f64;
+        // Slices short enough for the ends of a column to be about right.
+        let mut level = 0;
+        let mut length = self.finest;
+        while (length * Self::STEP * Self::STEP) as f64 <= width {
+            length *= Self::STEP;
+            level += 1;
+        }
+        let part = |levels: &Vec<Vec<(f32, f32)>>| {
+            let level = level.min(levels.len() - 1);
+            let length = (self.finest * Self::STEP.pow(level as u32)) as f64;
+            let slices = &levels[level];
+            let column = |column: usize| {
+                let from = (start + column as f64 * width) / length;
+                let to = (start + (column + 1) as f64 * width) / length;
+                // Rounding must not take one more slice.
+                let from = ((from + 1e-6) as usize).min(slices.len());
+                let to = ((to - 1e-6).ceil() as usize).clamp(from, slices.len());
+                let slices = slices[from..to].iter();
+                slices.fold((0.0f32, 0.0f32), |(low, high), &(a, b)| {
+                    (low.min(a), high.max(b))
                 })
-                .collect()
-        })
-        .collect()
+            };
+            (0..columns).map(column).collect()
+        };
+        self.channels.iter().map(part).collect()
+    }
 }
 
 /// Peak and RMS level of each channel over the `length` samples before `end`.
@@ -122,19 +181,25 @@ pub fn band(spectrum: &[f32], sample_rate: u32, low: f32, high: f32) -> f32 {
         .fold(FLOOR_DB, |a, &b| a.max(b))
 }
 
-/// Levels in dB over time and frequency: `columns` slices of the sound, each of
-/// `rows` bands from low to high, stored column after column.
-pub fn spectrogram(audio: &AudioBuffer, columns: usize, rows: usize) -> Vec<f32> {
+/// Levels in dB over time and frequency: `columns` slices of the `span` frames
+/// after `start`, each of `rows` bands from low to high, stored column after
+/// column.
+pub fn spectrogram(
+    audio: &AudioBuffer,
+    start: f64,
+    span: f64,
+    columns: usize,
+    rows: usize,
+) -> Vec<f32> {
     /// Windows looked at in a column, so long sounds are not only sampled.
     const PER_COLUMN: usize = 4;
     let mut analyzer = Analyzer::default();
-    let frames = audio.frames();
     let mut levels = vec![FLOOR_DB; columns * rows];
     for (column, values) in levels.chunks_mut(rows.max(1)).enumerate() {
-        let width = frames as f64 / columns as f64;
+        let width = span / columns as f64;
         let windows = ((width / WINDOW as f64).ceil() as usize).clamp(1, PER_COLUMN);
         for window in 0..windows {
-            let at = (column as f64 + (window as f64 + 0.5) / windows as f64) * width;
+            let at = start + (column as f64 + (window as f64 + 0.5) / windows as f64) * width;
             let spectrum = analyzer.spectrum(audio, at as usize);
             for (row, value) in values.iter_mut().enumerate() {
                 let low = frequency_at(row as f32 / rows as f32);
@@ -234,14 +299,58 @@ mod tests {
             sample_rate: RATE,
             channels: vec![vec![0.1, -0.2, 0.3, -0.4, 1.5]],
         };
-        assert_eq!(peaks(&audio, 2)[0], [(-0.2, 0.1), (-0.4, 1.5)]);
-        // Not more columns than samples.
-        assert_eq!(peaks(&audio, 100)[0].len(), 5);
+        let peaks = Peaks::new(&audio);
+        let drawn = |start, span, columns| peaks.columns(start, span, columns).remove(0);
+        assert_eq!(drawn(0.0, 4.0, 2), [(-0.2, 0.1), (-0.4, 0.3)]);
+        assert_eq!(drawn(0.0, 5.0, 1), [(-0.4, 1.5)]);
+        // A part, with less than a sample in each column.
+        assert_eq!(drawn(3.0, 1.0, 2), [(-0.4, 0.0); 2]);
+        // Nothing after the end, nor in an empty sound.
+        assert_eq!(drawn(4.0, 2.0, 2), [(0.0, 1.5), (0.0, 0.0)]);
+        let empty = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![vec![]],
+        };
+        assert_eq!(Peaks::new(&empty).columns(0.0, 0.0, 1)[0], [(0.0, 0.0)]);
+    }
+
+    #[test]
+    fn peaks_are_right_at_every_zoom() {
+        // Every sample is different, and long enough for coarser slices.
+        let frames = 3 * Peaks::MOST;
+        let sample = |i: usize| (i * 7919 % 10_007) as f32 / 10_007.0 - 0.5;
+        let audio = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![(0..frames).map(sample).collect()],
+        };
+        let peaks = Peaks::new(&audio);
+        assert_eq!(peaks.finest(), 4);
+        for (start, span) in [
+            (0, frames),
+            (1_000_000, 640),
+            (123_456, 64_000),
+            (77, 999_999),
+        ] {
+            let columns = peaks.columns(start as f64, span as f64, 64);
+            for (column, &(low, high)) in columns[0].iter().enumerate() {
+                let width = span as f64 / 64.0;
+                let from = start as f64 + column as f64 * width;
+                let extent = |margin: f64| {
+                    let first = (from - margin).max(0.0) as usize;
+                    let last = ((from + width + margin).ceil() as usize).min(frames);
+                    let part = audio.channels[0][first..last].iter();
+                    part.fold((0.0f32, 0.0f32), |(l, h), &s| (l.min(s), h.max(s)))
+                };
+                let (exact, wider) = (extent(-1.0), extent((width / 4.0).max(4.0)));
+                assert!(low <= exact.0 && high >= exact.1, "misses something");
+                assert!(low >= wider.0 && high <= wider.1, "shows its neighbours");
+            }
+        }
     }
 
     #[test]
     fn a_spectrogram_follows_the_tone() {
-        let levels = spectrogram(&tone(1000.0, 1.0), 10, 30);
+        let levels = spectrogram(&tone(1000.0, 1.0), 0.0, f64::from(RATE), 10, 30);
         let column = &levels[5 * 30..6 * 30];
         let loudest = (0..30)
             .max_by(|&a, &b| column[a].total_cmp(&column[b]))

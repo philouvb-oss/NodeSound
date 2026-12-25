@@ -10,6 +10,8 @@ Measures how loud the sound seems, as platforms and broadcasters do. The sound g
 - True peak: the highest level, between samples too, in dBTP. In red above 0 dB. Stay at -1 dBTP or less to export as MP3, AAC, Ogg or Opus.
 - Short-term and momentary: the loudness of the last 3 seconds and the last 0.4 seconds, at the playback position, then the highest of the whole sound.
 - The curve is the short-term loudness over time, the horizontal line that of the whole sound. Click on it to move playback there.
+- Shift+Ctrl+mouse wheel: zoom under the mouse. Shift+mouse wheel: go forward or back. Double-click: show everything again.
+- When zoomed, the view follows playback; the line under the times tells which part of the sound is shown.
 
 ## Usual values
 - Podcasts: -16 LUFS.

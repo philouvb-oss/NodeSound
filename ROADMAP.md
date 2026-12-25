@@ -47,3 +47,4 @@
 - [x] 44. Adding several files: pasted, chosen or dropped
 - [x] 45. No clicks when moving or changing the graph while listening
 - [x] 46. Repeating a part while listening
+- [x] 47. Zooming on the views over time

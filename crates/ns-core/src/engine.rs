@@ -540,19 +540,24 @@ impl Plan {
         if self.frames > max_frames {
             return None;
         }
-        let frames = self.frames as usize;
+        Some(self.render_part(sample_rate, 0, self.frames))
+    }
+
+    /// The frames from `from` up to `to`, excluded.
+    pub fn render_part(&mut self, sample_rate: u32, from: u64, to: u64) -> AudioBuffer {
+        let frames = to.saturating_sub(from) as usize;
         let mut channels = vec![vec![0.0; frames], vec![0.0; frames]];
         let [left, right] = &mut channels[..] else {
             unreachable!("two channels were just created");
         };
         let blocks = left.chunks_mut(MAX_BLOCK).zip(right.chunks_mut(MAX_BLOCK));
         for (index, (left, right)) in blocks.enumerate() {
-            self.render((index * MAX_BLOCK) as u64, left, right);
+            self.render(from + (index * MAX_BLOCK) as u64, left, right);
         }
-        Some(AudioBuffer {
+        AudioBuffer {
             sample_rate,
             channels,
-        })
+        }
     }
 
     /// Length of the longest output.
@@ -1379,6 +1384,7 @@ pub(crate) mod tests {
         let sound = probe.render_all(RATE, 100).unwrap();
         assert_eq!(sound.channels[0], [2.0, 3.0, 4.0]);
         assert!(probe.render_all(RATE, 2).is_none());
+        assert_eq!(probe.render_part(RATE, 1, 3).channels[0], [3.0, 4.0]);
         assert_eq!(graph.upstream(1).nodes.len(), 2);
         assert_eq!(graph.upstream(1).connections.len(), 1);
     }

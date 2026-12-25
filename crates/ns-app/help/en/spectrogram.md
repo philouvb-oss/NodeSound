@@ -8,6 +8,8 @@ Draws the frequencies of the whole sound over time. The sound passes through unc
 - Time from left to right, low frequencies at the bottom, high at the top.
 - Dark is silent, then blue, green and yellow for louder.
 - The white line is the playback position; click or drag to move there.
+- Shift+Ctrl+mouse wheel: zoom under the mouse. Shift+mouse wheel: go forward or back. Double-click: show everything again.
+- When zoomed, the view follows playback; the line under the times tells which part of the sound is shown.
 
 Sounds longer than one hour are not shown.
 

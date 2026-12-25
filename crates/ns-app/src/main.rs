@@ -18,6 +18,7 @@ mod splitter;
 mod stretch;
 mod theme;
 mod tidy;
+mod timeline;
 mod videos;
 mod viewer;
 mod views;
