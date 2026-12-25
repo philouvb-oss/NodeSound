@@ -36,7 +36,7 @@ use crate::{
     relink::{Moves, Relink},
     splitter::{self, Wire},
     stretch::{Rendering, Stretches},
-    templates::{self, Template},
+    templates::{self, Start, Template},
     theme::Theme,
     tidy::{self, tidy},
     timeline::Wheel,
@@ -567,6 +567,9 @@ impl App {
                 }
             });
             ui.menu_button(t!("menu.help"), |ui| {
+                if ui.button(t!("help.first")).clicked() {
+                    self.help.open(help::FIRST);
+                }
                 let text = ui.ctx().format_shortcut(&HELP);
                 let button = egui::Button::new(t!("help.general")).shortcut_text(text);
                 if ui.add(button).clicked() {
@@ -1488,9 +1491,12 @@ impl App {
             self.view = Some(nodes);
             if self.snarl.nodes().next().is_none()
                 && self.quick_add.is_none()
-                && let Some(template) = templates::list(ui, area)
+                && let Some(choice) = templates::list(ui, area)
             {
-                self.request(Action::Template(template), &ctx);
+                match choice {
+                    Start::Template(template) => self.request(Action::Template(template), &ctx),
+                    Start::Guide => self.help.open(help::FIRST),
+                }
             }
         });
         self.help.show(&ctx);
