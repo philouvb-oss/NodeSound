@@ -48,6 +48,12 @@ Un LFO ou une Enveloppe fait varier un réglage au cours du temps : le volume d'
 ## Écouter
 La barre d'espace lance et met en pause. La barre du bas arrête, affiche le temps et permet de se déplacer dans le son. Un clic sur une Forme d'onde ou un Spectrogramme y déplace aussi la lecture.
 
+## Répéter un passage
+- Tapez i là où le passage commence et o là où il finit, pendant l'écoute ou en pause, puis b ou le bouton 🔁 pour le répéter. Changez les réglages pendant qu'il tourne.
+- Ou faites glisser la souris sur la bande au-dessus de la barre de lecture ; ses deux bords se déplacent. Un double-clic l'oublie.
+- Sans passage choisi, tout le son se répète.
+- Cela ne sert qu'à l'écoute : l'export n'en tient pas compte. Pour répéter un son dans le résultat, utilisez un nœud Boucle.
+
 ## Annuler et projets
 - Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit. Un glissement entier compte pour une modification.
 - Ctrl+N nouveau projet, Ctrl+O ouvrir, Ctrl+S enregistrer.
@@ -73,4 +79,6 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 - Ctrl+D : dupliquer les nœuds
 - Suppr : supprimer les nœuds
 - Espace : lecture ou pause
+- i et o : début et fin du passage à répéter
+- b : répéter le passage ou non
 - F1 : cette aide

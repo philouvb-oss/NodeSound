@@ -48,6 +48,12 @@ An LFO or an Envelope changes a setting over time: the volume of a Gain or an Os
 ## Listening
 The space bar plays and pauses. The bar at the bottom stops, shows the time and lets you move through the sound. Clicking a Waveform or a Spectrogram also moves there.
 
+## Repeating a part
+- Type i where the part starts and o where it ends, while playing or paused, then b or the 🔁 button to repeat it. Change the settings while it goes round.
+- Or drag the mouse along the strip above the position bar; both its ends can be moved. A double-click forgets it.
+- Without a chosen part, the whole sound is repeated.
+- This is only for listening: exports ignore it. To repeat a sound in the result, use a Loop node.
+
 ## Undo and projects
 - Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A whole drag counts as one change.
 - Ctrl+N new project, Ctrl+O open, Ctrl+S save.
@@ -73,4 +79,6 @@ The Theme menu changes the colours of the interface. System follows the light or
 - Ctrl+D: duplicate nodes
 - Delete: remove nodes
 - Space: play or pause
+- i and o: start and end of the part to repeat
+- b: repeat the part or not
 - F1: this help

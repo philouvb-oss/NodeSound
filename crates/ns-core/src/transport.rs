@@ -20,6 +20,8 @@ pub struct Transport {
     playing: bool,
     /// Where to go once faded out.
     jump: Option<u64>,
+    /// The part to repeat, from its first frame up to its last one, excluded.
+    region: Option<(u64, u64)>,
     /// Current fade level, from 0 (silent) to 1.
     level: f32,
     fade: f32,
@@ -41,6 +43,7 @@ impl Transport {
             position: 0,
             playing: false,
             jump: None,
+            region: None,
             level: 0.0,
             fade: 1.0 / (FADE_SECONDS * sample_rate as f32),
             hold: 0,
@@ -97,6 +100,20 @@ impl Transport {
             self.position = position;
             self.jump = None;
         }
+    }
+
+    /// Repeats a part of the sound, or no longer does. Playing past its end does
+    /// not go back, but moving its end before what plays does.
+    pub fn set_region(&mut self, region: Option<(u64, u64)>) {
+        let position = self.position();
+        if let (Some((_, old)), Some((start, end))) = (self.region, region)
+            && self.playing
+            && position < old
+            && position >= end
+        {
+            self.seek(start);
+        }
+        self.region = region;
     }
 
     pub fn playing(&self) -> bool {
@@ -157,6 +174,31 @@ impl Transport {
                 return;
             };
             let mut length = (total - done).min(MAX_BLOCK);
+            // Frames needed to fade out. Rounding must not add one, else a
+            // region would last longer.
+            let way_out = (self.level / self.fade - 0.01).ceil().max(1.0) as usize;
+            if let Some((start, end)) = self.region
+                && self.playing
+                && self.jump.is_none()
+                && start < end
+                && start < plan.frames()
+            {
+                let end = end.min(plan.frames());
+                // It fades out just before the end, and jumps there.
+                let turn = end.saturating_sub(way_out as u64);
+                if (turn..end).contains(&self.position) {
+                    self.jump = Some(start);
+                } else if self.position < turn {
+                    let left = usize::try_from(turn - self.position).unwrap_or(length);
+                    // The fade in needs longer to undo as it goes.
+                    let left = if self.level < 1.0 {
+                        left.div_ceil(2)
+                    } else {
+                        left
+                    };
+                    length = length.min(left);
+                }
+            }
             // The callback before may not have handed a plan back.
             let waiting = self.next.is_some() && self.retired.is_none();
             if waiting && self.settle > 0 {
@@ -166,7 +208,7 @@ impl Transport {
             if leaving {
                 plan.open_entries(false);
                 // Up to the silence, no further.
-                length = length.min((self.level / self.fade).ceil().max(1.0) as usize);
+                length = length.min(way_out);
             }
             let (left, right) = (&mut self.left[..length], &mut self.right[..length]);
             plan.render(self.position, left, right);
@@ -433,6 +475,54 @@ mod tests {
             assert_eq!(transport.level, 1.0);
             assert!(jump(&heard) < SMOOTH);
         }
+    }
+
+    #[test]
+    fn a_region_repeats_exactly_without_clicks() {
+        // Also shorter than a callback, and up to the end of the sound.
+        for (start, end) in [
+            (20_000, 32_345),
+            (20_000, 20_700),
+            (470_000, 480_000),
+            (470_000, 999_999),
+        ] {
+            let (mut transport, mut heard) = playing(&[]);
+            transport.seek(start);
+            transport.set_region(Some((start, end)));
+            listen(&mut transport, &mut heard, 1);
+            let length = end.min(480_000) - start;
+            // The fade out before the first move.
+            let mut expected = transport.position() - start;
+            for _ in 0..60 {
+                listen(&mut transport, &mut heard, 1);
+                expected = (expected + 1024) % length;
+                let now = transport.position() - start;
+                // Fading out, it is already said to be at the start.
+                let turning = now == 0 && expected + 240 >= length;
+                assert!(now == expected || turning, "{now} for {expected}");
+                assert!(transport.playing());
+            }
+            let worst = jump(&heard);
+            assert!(worst < SMOOTH, "{worst} from {start} to {end}");
+        }
+    }
+
+    #[test]
+    fn a_region_only_holds_what_is_before_its_end() {
+        let (mut transport, mut heard) = playing(&[]);
+        // Played already: goes on.
+        transport.set_region(Some((0, 10_000)));
+        listen(&mut transport, &mut heard, 10);
+        assert_eq!(transport.position(), 30 * 1024);
+        // Moved before what plays: goes back.
+        transport.set_region(Some((20_000, 100_000)));
+        transport.set_region(Some((20_000, 25_000)));
+        assert_eq!(transport.position(), 20_000);
+        // Beyond the sound: as if there were none.
+        transport.set_region(Some((600_000, 700_000)));
+        transport.seek(479_000);
+        listen(&mut transport, &mut heard, 4);
+        assert!(!transport.playing());
     }
 
     #[test]

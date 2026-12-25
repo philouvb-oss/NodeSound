@@ -48,6 +48,12 @@ Een LFO of een Omhullende verandert een instelling in de tijd: het volume van ee
 ## Luisteren
 De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en laat u door het geluid bewegen. Klikken op een Golfvorm of Spectrogram verplaatst ook de weergave.
 
+## Een deel herhalen
+- Typ i waar het deel begint en o waar het eindigt, tijdens het afspelen of in pauze, en dan b of de knop 🔁 om het te herhalen. Verander de instellingen terwijl het blijft lopen.
+- Of sleep met de muis over de strook boven de afspeelbalk; beide randen kunnen worden versleept. Een dubbelklik vergeet het deel.
+- Zonder gekozen deel wordt het hele geluid herhaald.
+- Dit is alleen om te luisteren: de export houdt er geen rekening mee. Gebruik een knooppunt Lus om een geluid in het resultaat te herhalen.
+
 ## Ongedaan maken en projecten
 - Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
 - Ctrl+N nieuw project, Ctrl+O openen, Ctrl+S opslaan.
@@ -73,4 +79,6 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 - Ctrl+D: knooppunten dupliceren
 - Delete: knooppunten verwijderen
 - Spatie: afspelen of pauzeren
+- i en o: begin en einde van het te herhalen deel
+- b: het deel wel of niet herhalen
 - F1: deze hulp

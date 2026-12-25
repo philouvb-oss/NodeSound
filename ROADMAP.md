@@ -46,3 +46,4 @@
 - [x] 43. Copying, pasting and duplicating nodes
 - [x] 44. Adding several files: pasted, chosen or dropped
 - [x] 45. No clicks when moving or changing the graph while listening
+- [x] 46. Repeating a part while listening
