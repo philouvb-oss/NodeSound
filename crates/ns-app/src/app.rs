@@ -10,7 +10,9 @@ use eframe::egui::{
     emath::TSTransform, pos2,
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
-use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, from_text, to_text};
+use ns_core::{
+    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, from_text, to_text,
+};
 use ns_media::VideoJob;
 use rust_i18n::t;
 
@@ -34,6 +36,7 @@ use crate::{
     relink::{Moves, Relink},
     splitter::{self, Wire},
     stretch::{Rendering, Stretches},
+    templates::{self, Template},
     theme::Theme,
     tidy::{self, tidy},
     timeline::Wheel,
@@ -47,6 +50,8 @@ use crate::{
 
 const LANGUAGE_KEY: &str = "language";
 const THEME_KEY: &str = "theme";
+/// How many frames it takes to know the sizes of the nodes of a template.
+const PLACING: u8 = 3;
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
@@ -75,6 +80,7 @@ const REDO_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key
 #[derive(Clone)]
 enum Action {
     New,
+    Template(Template),
     Open,
     OpenRecent(PathBuf),
     Quit,
@@ -152,6 +158,8 @@ pub struct App {
     editor: u32,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
+    /// Frames left to place the nodes of a template, which is no change.
+    placing: u8,
     /// Where the view of the editor goes in the next frame.
     look_at: Option<TSTransform>,
     /// What was drawn last.
@@ -221,6 +229,12 @@ impl App {
                 self.path = None;
                 self.saved = Graph::default();
             }
+            Action::Template(template) => {
+                self.replace(from_graph(&template.graph()), Info::default());
+                self.path = None;
+                self.saved = self.graph();
+                self.placing = PLACING;
+            }
             Action::Open => {
                 if let Some(path) = dialog().pick_file() {
                     self.open(path);
@@ -239,6 +253,7 @@ impl App {
         self.quick_add = None;
         self.quick_add_typed = None;
         self.editor = self.editor.wrapping_add(1);
+        self.placing = 0;
         self.selected.clear();
         self.snarl = snarl;
         self.info = info;
@@ -440,6 +455,9 @@ impl App {
                 };
                 if item(ui, "menu.new", &NEW) {
                     self.request(Action::New, &ctx);
+                }
+                if let Some(template) = templates::menu(ui) {
+                    self.request(Action::Template(template), &ctx);
                 }
                 if item(ui, "menu.open", &OPEN) {
                     self.request(Action::Open, &ctx);
@@ -733,6 +751,18 @@ impl App {
             if let Some(rect) = rects.get(&node.id) {
                 node.pos = rect.min.into();
             }
+        }
+        if self.placing > 0 {
+            // The wire of the pictures goes over the whole chain: with it, the
+            // chain could not be folded, and would be too small to read.
+            let sound = |wire: &Connection| {
+                let mut nodes = graph.nodes.iter();
+                nodes.any(|node| {
+                    node.id == wire.to.node && node.kind.input_kind(wire.to.port) != PortKind::Video
+                })
+            };
+            let wires = graph.connections.iter().filter(|wire| sound(wire));
+            graph.connections = wires.copied().collect();
         }
         let mut places = tidy(&graph, &sizes, area.size());
         for (&id, corner) in &mut places {
@@ -1446,8 +1476,22 @@ impl App {
                 ctx.request_repaint();
             }
             self.add_splitter(&ctx, area, &nodes, wire.map(|(wire, _)| wire));
+            if self.placing > 0 && !nodes.rects.is_empty() {
+                self.tidy = true;
+                self.tidy_nodes(&ctx, area, &nodes);
+                self.placing -= 1;
+                self.saved = self.graph();
+                self.history.reset(self.saved.clone());
+                ctx.request_repaint();
+            }
             self.tidy_nodes(&ctx, area, &nodes);
             self.view = Some(nodes);
+            if self.snarl.nodes().next().is_none()
+                && self.quick_add.is_none()
+                && let Some(template) = templates::list(ui, area)
+            {
+                self.request(Action::Template(template), &ctx);
+            }
         });
         self.help.show(&ctx);
         self.info_window
@@ -1670,6 +1714,42 @@ mod tests {
         app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
         window(&mut app, &ctx, vec![text("m")]);
         assert!(!disabled(&app));
+    }
+
+    #[test]
+    fn a_template_opens_tidied_as_a_new_project() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(20.0, 700.0));
+        // Offered in the empty editor.
+        for template in Template::ALL {
+            app.perform(Action::New, &ctx);
+            window(&mut app, &ctx, vec![]);
+            assert!(find(&mut app, &ctx, "Start from a template").is_some());
+            if template == Template::Podcast {
+                click_on(&mut app, &ctx, "Podcast with one voice");
+            } else {
+                app.request(Action::Template(template), &ctx);
+            }
+            for _ in 0..6 {
+                window(&mut app, &ctx, vec![]);
+            }
+            assert_eq!(app.snarl.nodes().count(), template.graph().nodes.len());
+            assert!(!app.modified() && app.path.is_none() && app.pending.is_none());
+            assert!(!app.history.can_undo());
+            // None hides another.
+            let view = app.view.as_ref().unwrap();
+            for (index, (_, a)) in view.rects.iter().enumerate() {
+                for (_, b) in &view.rects[..index] {
+                    assert!(!a.intersects(*b), "{template:?}: {a:?} {b:?}");
+                }
+            }
+            assert!(find(&mut app, &ctx, "Start from a template").is_none());
+        }
+        // Work is not lost for it.
+        app.snarl
+            .insert_node(pos2(0.0, 0.0), NodeKind::Output.into());
+        app.request(Action::Template(Template::Clean), &ctx);
+        assert!(app.pending.is_some());
     }
 
     #[test]

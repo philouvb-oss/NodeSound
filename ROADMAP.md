@@ -57,3 +57,4 @@
 - [x] 54. Several files through one project (v0.11.0)
 - [x] 55. Cover image in the exported files
 - [x] 56. Error log
+- [x] 57. Templates to start from

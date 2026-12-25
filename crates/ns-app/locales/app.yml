@@ -10,6 +10,11 @@ menu.new:
   fr: "Nouveau"
   nl: "Nieuw"
 
+menu.template:
+  en: "New from a template"
+  fr: "Nouveau depuis un modèle"
+  nl: "Nieuw van een sjabloon"
+
 menu.open:
   en: "Open…"
   fr: "Ouvrir…"
@@ -149,6 +154,51 @@ pin.output:
   en: "out"
   fr: "sortie"
   nl: "uit"
+
+template.title:
+  en: "Start from a template"
+  fr: "Partir d’un modèle"
+  nl: "Met een sjabloon beginnen"
+
+template.podcast:
+  en: "Podcast with one voice"
+  fr: "Podcast à une voix"
+  nl: "Podcast met één stem"
+
+template.podcast_hint:
+  en: "Noise removed, even voice, podcast level"
+  fr: "Bruit retiré, voix régulière, niveau podcast"
+  nl: "Ruis weg, gelijkmatige stem, podcastniveau"
+
+template.music:
+  en: "Voice and music"
+  fr: "Voix et musique"
+  nl: "Stem en muziek"
+
+template.music_hint:
+  en: "The same, with music (the lower file) that goes down while somebody speaks"
+  fr: "La même chose, avec une musique (le fichier du bas) qui baisse sous la voix"
+  nl: "Hetzelfde, met muziek (het onderste bestand) die zachter wordt onder de stem"
+
+template.clean:
+  en: "Clean a recording"
+  fr: "Nettoyer une prise"
+  nl: "Een opname schoonmaken"
+
+template.clean_hint:
+  en: "A steady noise removed, seen before and after"
+  fr: "Un bruit constant retiré, avec la vue avant et après"
+  nl: "Een constante ruis weg, met het beeld ervoor en erna"
+
+template.video:
+  en: "Sound of a video"
+  fr: "Son d’une vidéo"
+  nl: "Geluid van een video"
+
+template.video_hint:
+  en: "The voice of a video made clean and even"
+  fr: "La voix d’une vidéo, nettoyée et régulière"
+  nl: "De stem van een video, schoon en gelijkmatig"
 
 editor.empty:
   en: "Right-click or type “a” to add a node"

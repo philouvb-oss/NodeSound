@@ -6,6 +6,14 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Tirez un fil de la broche du fichier à celle de la sortie.
 - Appuyez sur la barre d'espace pour écouter.
 
+## Modèles
+- Fichier > Nouveau depuis un modèle, ou la liste au milieu d'un éditeur vide, ouvre un projet déjà câblé et réglé : choisissez ses fichiers, écoutez, puis ajustez.
+- Podcast à une voix : le bruit est retiré, la voix rendue régulière, et le résultat amené à -16 LUFS. La première Normalisation amène toute prise au même niveau, pour lequel les nœuds suivants sont réglés.
+- Voix et musique : la même chose, avec une musique qui baisse sous la voix. Le fichier relié au Ducking par une Normalisation est la musique. Le résultat dure autant que le plus long des deux : raccourcissez la musique avec une Découpe et un Fondu.
+- Nettoyer une prise : prenez l'empreinte d'un bruit constant (voir Réduction de bruit) et comparez les deux spectrogrammes.
+- Son d'une vidéo : comme pour un podcast, à -14 LUFS, pour le son d'une vidéo.
+- Un réglage ne va pas à votre voix ? Désactivez un nœud (touche m) pour entendre ce qu'il fait.
+
 ## Ajouter des nœuds
 - Faites un clic droit sur une zone vide de l'éditeur et choisissez un nœud.
 - Ou placez la souris sur une zone vide et tapez a (minuscule) : tapez quelques lettres du nom, déplacez-vous avec les flèches, validez avec Entrée. Échap ferme la liste.

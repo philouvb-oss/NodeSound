@@ -20,6 +20,7 @@ mod recovery;
 mod relink;
 mod splitter;
 mod stretch;
+mod templates;
 mod theme;
 mod tidy;
 mod timeline;

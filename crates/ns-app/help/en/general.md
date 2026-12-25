@@ -6,6 +6,14 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Drag from the pin of the file to the pin of the output.
 - Press the space bar to listen.
 
+## Templates
+- File > New from a template, or the list in the middle of an empty editor, opens a project already wired and set: choose its files, listen, then adjust.
+- Podcast with one voice: the noise is removed, the voice made even, and the result brought to -16 LUFS. The first Normalize brings any recording to the same level, for which the next nodes are set.
+- Voice and music: the same, with music that goes down under the voice. The file wired to the Ducking through a Normalize is the music. The result lasts as long as the longest of the two: shorten the music with a Trim and a Fade.
+- Clean a recording: take a print of a steady noise (see Noise reduction) and compare the two spectrograms.
+- Sound of a video: the same as for a podcast, at -14 LUFS, for the sound of a video.
+- A setting that does not suit your voice? Disable a node (key m) to hear what it does.
+
 ## Adding nodes
 - Right-click an empty part of the editor and choose a node.
 - Or put the pointer on an empty part and type a (lowercase): type some letters of the name, move with the arrows, press Enter. Escape closes the list.
