@@ -43,3 +43,4 @@
 - [x] 40. Loudness node: LUFS, range and true peak
 - [x] 41. True peak limiter
 - [x] 42. Level presets: podcast, web and television (v0.9.0)
+- [x] 43. Copying, pasting and duplicating nodes

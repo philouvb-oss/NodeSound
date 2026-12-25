@@ -11,6 +11,12 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Of zet de muis op een leeg deel en typ a (kleine letter): typ enkele letters van de naam, beweeg met de pijltjes en druk op Enter. Escape sluit de lijst.
 - Of gebruik het menu Knooppunt toevoegen.
 
+## Knooppunten kopiëren
+- Shift en een klik selecteren een knooppunt, en nog een klik voegt er een toe; Shift en slepen op de achtergrond selecteren wat ze omringen. Geselecteerde knooppunten bewegen samen. Ctrl en een klik op de achtergrond heffen de selectie op.
+- Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.
+- Zonder selectie werken deze toetsen op het knooppunt onder de muis. Het menu Bewerken en de rechtermuisknop op een knooppunt bieden hetzelfde.
+- Gekopieerde knooppunten kunt u ook in een ander project of venster plakken: stel één stem één keer in en kopieer dan haar keten voor de andere.
+
 ## Een knooppunt uitschakelen
 - Vink Uitgeschakeld aan in het knooppunt, of klik er met de rechtermuisknop op en kies Uitschakelen, of zet de muis erop en typ m (kleine letter). Doe hetzelfde om het weer in te schakelen.
 - Geluid gaat onveranderd door een uitgeschakeld knooppunt: handig om met en zonder effect te vergelijken. Van een knooppunt met meerdere ingangen gaat alleen de eerste verbonden ingang door.
@@ -57,5 +63,8 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 - m: het knooppunt onder de muis uit- of inschakelen
 - l: een Verdeler toevoegen onder de muis, in de draad die daar eventueel ligt
 - r: de knooppunten ordenen
+- Ctrl+C, Ctrl+X, Ctrl+V: knooppunten kopiëren, knippen, plakken
+- Ctrl+D: knooppunten dupliceren
+- Delete: knooppunten verwijderen
 - Spatie: afspelen of pauzeren
 - F1: deze hulp

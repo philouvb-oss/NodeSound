@@ -168,6 +168,30 @@ pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>), ProjectError
     Ok((file.graph, file.project.map(PathBuf::from)))
 }
 
+/// Nodes on their way to another window, as text.
+#[derive(Serialize, Deserialize)]
+struct Copied {
+    /// Also tells this text from any other.
+    nodesound_nodes: u32,
+    graph: Graph,
+}
+
+/// Writes copied nodes as text, for the clipboard.
+pub fn to_text(graph: &Graph) -> Result<String, ProjectError> {
+    let copied = Copied {
+        nodesound_nodes: VERSION,
+        graph: graph.clone(),
+    };
+    Ok(serde_json::to_string(&copied)?)
+}
+
+/// Reads copied nodes. None if `text` is something else, or if the nodes cannot
+/// be used.
+pub fn from_text(text: &str) -> Option<Graph> {
+    let copied: Copied = serde_json::from_str(text).ok()?;
+    (copied.nodesound_nodes == VERSION && copied.graph.validate().is_ok()).then_some(copied.graph)
+}
+
 fn read(path: &Path) -> Result<ProjectFile, ProjectError> {
     let json = fs::read_to_string(path)?;
     let Header { version } = serde_json::from_str(&json)?;

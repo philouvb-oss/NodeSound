@@ -109,6 +109,13 @@ Green wires carry sound, orange wires carry controls. An LFO or an envelope
 drives the volume of a gain or an oscillator, the pitch of an oscillator, the
 frequency of a filter or the panning.
 
+## Copy and paste
+
+Shift+click nodes, or Shift+drag around them, to select them. Ctrl+C, Ctrl+X and
+Ctrl+V copy, cut and paste them with the wires between them, also from one
+project or window to another; Ctrl+D duplicates them and Delete removes them.
+Without a selection, the node under the pointer is taken.
+
 ## Undo
 
 *Edit > Undo* (Ctrl+Z) and *Redo* (Ctrl+Shift+Z or Ctrl+Y) go back and forth

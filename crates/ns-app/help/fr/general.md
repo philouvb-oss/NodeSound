@@ -11,6 +11,12 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Ou placez la souris sur une zone vide et tapez a (minuscule) : tapez quelques lettres du nom, déplacez-vous avec les flèches, validez avec Entrée. Échap ferme la liste.
 - Ou passez par le menu Ajouter un nœud.
 
+## Copier des nœuds
+- Maj et un clic sélectionnent un nœud, et un autre clic en ajoute un ; Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Des nœuds sélectionnés se déplacent ensemble. Ctrl et un clic sur le fond désélectionnent tout.
+- Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.
+- Sans sélection, ces touches agissent sur le nœud sous la souris. Le menu Édition et le clic droit sur un nœud donnent les mêmes choix.
+- Les nœuds copiés se collent aussi dans un autre projet ou une autre fenêtre : réglez une voix une fois, puis recopiez sa chaîne pour les autres.
+
 ## Désactiver un nœud
 - Cochez Désactivé dans le nœud, ou faites un clic droit dessus et choisissez Désactiver, ou placez la souris dessus et tapez m (minuscule). Faites de même pour le réactiver.
 - Le son traverse un nœud désactivé sans changer : pratique pour comparer avec et sans un effet. D'un Mélangeur ou d'une Concaténation, seule la première entrée branchée passe.
@@ -57,5 +63,8 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 - m : désactiver ou réactiver le nœud sous la souris
 - l : ajouter un Répartiteur sous la souris, dans le fil qui s'y trouve s'il y en a un
 - r : ranger les nœuds
+- Ctrl+C, Ctrl+X, Ctrl+V : copier, couper, coller des nœuds
+- Ctrl+D : dupliquer les nœuds
+- Suppr : supprimer les nœuds
 - Espace : lecture ou pause
 - F1 : cette aide

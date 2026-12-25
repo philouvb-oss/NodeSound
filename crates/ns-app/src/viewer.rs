@@ -2,7 +2,9 @@
 
 use std::path::Path;
 
-use eframe::egui::{self, Frame, Pos2, Rect, Style, Ui, emath::TSTransform};
+use eframe::egui::{
+    self, Frame, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Style, Ui, emath::TSTransform,
+};
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, Snarl,
     ui::{AnyPins, PinInfo, SnarlPin, SnarlViewer},
@@ -17,6 +19,7 @@ use ns_media::{Clip, MediaError, VideoInfo};
 use rust_i18n::t;
 
 use crate::{
+    clipboard::Edit,
     convert::EditorNode,
     format::duration,
     help,
@@ -37,6 +40,8 @@ const MAX_OFFSET: f64 = 3_600.0;
 const MAX_LOOPS: u32 = 1_000;
 const MAX_LOOP: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
+/// What a menu needs around the list of nodes.
+const MENU_MARGIN: f32 = 130.0;
 
 /// Every node that can be added, with its initial settings, in menu order.
 pub fn default_kinds() -> Vec<NodeKind> {
@@ -194,23 +199,29 @@ const PRESET_CEILING: f32 = -1.0;
 /// The "add a node" entries, shared by the menu bar and the right-click menu.
 pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
     let mut chosen = None;
-    for kind in default_kinds() {
-        // The first node of each group.
-        if matches!(
-            kind,
-            NodeKind::Lfo { .. }
-                | NodeKind::Gain { .. }
-                | NodeKind::Filter { .. }
-                | NodeKind::Meter
-                | NodeKind::Output
-        ) {
-            ui.separator();
-        }
-        if ui.button(name(&kind)).clicked() {
-            chosen = Some(kind);
-            ui.close();
-        }
-    }
+    // The list may be higher than a small window.
+    let height = (ui.ctx().content_rect().height() - MENU_MARGIN).max(100.0);
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .show(ui, |ui| {
+            for kind in default_kinds() {
+                // The first node of each group.
+                if matches!(
+                    kind,
+                    NodeKind::Lfo { .. }
+                        | NodeKind::Gain { .. }
+                        | NodeKind::Filter { .. }
+                        | NodeKind::Meter
+                        | NodeKind::Output
+                ) {
+                    ui.separator();
+                }
+                if ui.button(name(&kind)).clicked() {
+                    chosen = Some(kind);
+                    ui.close();
+                }
+            }
+        });
     chosen
 }
 
@@ -602,6 +613,31 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "webm", "mov", "avi", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "ogv",
 ];
 
+pub const CUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::X);
+pub const COPY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::C);
+pub const PASTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::V);
+pub const DUPLICATE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+pub const REMOVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Delete);
+
+/// What can be done with nodes. Returns what was chosen.
+pub fn edit_menu(ui: &mut Ui, enabled: bool) -> Option<Edit> {
+    let mut chosen = None;
+    for (edit, text, shortcut) in [
+        (Edit::Cut, t!("menu.cut"), &CUT),
+        (Edit::Copy, t!("menu.copy"), &COPY),
+        (Edit::Duplicate, t!("menu.duplicate"), &DUPLICATE),
+        (Edit::Remove, t!("menu.remove"), &REMOVE),
+    ] {
+        let shortcut = ui.ctx().format_shortcut(shortcut);
+        let button = egui::Button::new(text).shortcut_text(shortcut);
+        if ui.add_enabled(enabled, button).clicked() {
+            chosen = Some(edit);
+            ui.close();
+        }
+    }
+    chosen
+}
+
 pub struct Viewer<'a> {
     pub library: &'a mut Library,
     pub views: &'a mut Views,
@@ -619,6 +655,10 @@ pub struct Viewer<'a> {
     pub help: Option<&'static str>,
     /// The user asked to tidy up the nodes.
     pub tidy: bool,
+    /// What to do with a node, asked in its menu.
+    pub edit: Option<(Edit, NodeId)>,
+    /// Where to paste, asked in the menu of the editor.
+    pub paste: Option<Pos2>,
     /// Where the view goes, if it has to move.
     pub look_at: Option<TSTransform>,
     /// The wire under the pointer, if it carries sound, and whether it was
@@ -1324,12 +1364,14 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
     }
 
     fn show_graph_menu(&mut self, pos: Pos2, ui: &mut Ui, snarl: &mut Snarl<EditorNode>) {
-        ui.label(t!("menu.add"));
-        ui.separator();
-        if let Some(kind) = add_node_menu(ui) {
-            snarl.insert_node(pos, kind.into());
+        let paste = egui::Button::new(t!("menu.paste"));
+        if ui
+            .add(paste.shortcut_text(ui.ctx().format_shortcut(&PASTE)))
+            .clicked()
+        {
+            self.paste = Some(pos);
+            ui.close();
         }
-        ui.separator();
         let tidy = egui::Button::new(t!("menu.tidy")).shortcut_text("r");
         if ui
             .add_enabled(snarl.nodes().next().is_some(), tidy)
@@ -1337,6 +1379,12 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         {
             self.tidy = true;
             ui.close();
+        }
+        ui.separator();
+        ui.label(t!("menu.add"));
+        ui.separator();
+        if let Some(kind) = add_node_menu(ui) {
+            snarl.insert_node(pos, kind.into());
         }
     }
 
@@ -1356,27 +1404,23 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             self.help = Some(help::page(&snarl[node].kind));
             ui.close();
         }
-        if is_splitter(snarl, node) {
-            // Without it, the sound would pass all the same: nothing to disable.
-            if ui.button(t!("menu.remove_node")).clicked() {
-                splitter::remove(snarl, node);
+        // Without a splitter, the sound would pass all the same: nothing to
+        // disable.
+        if !is_splitter(snarl, node) {
+            let disabled = &mut snarl[node].disabled;
+            let toggle = if *disabled {
+                t!("menu.enable_node")
+            } else {
+                t!("menu.disable_node")
+            };
+            if ui.button(toggle).clicked() {
+                *disabled = !*disabled;
                 ui.close();
             }
-            return;
         }
-        let disabled = &mut snarl[node].disabled;
-        let toggle = if *disabled {
-            t!("menu.enable_node")
-        } else {
-            t!("menu.disable_node")
-        };
-        if ui.button(toggle).clicked() {
-            *disabled = !*disabled;
-            ui.close();
-        }
-        if ui.button(t!("menu.remove_node")).clicked() {
-            snarl.remove_node(node);
-            ui.close();
+        ui.separator();
+        if let Some(edit) = edit_menu(ui, true) {
+            self.edit = Some((edit, node));
         }
     }
 }

@@ -11,6 +11,12 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Or put the pointer on an empty part and type a (lowercase): type some letters of the name, move with the arrows, press Enter. Escape closes the list.
 - Or use the Add node menu.
 
+## Copying nodes
+- Shift and a click select a node, and another click adds one; Shift and a drag on the background select what they surround. Selected nodes move together. Ctrl and a click on the background deselect everything.
+- Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.
+- Without a selection, these keys act on the node under the pointer. The Edit menu and a right click on a node offer the same.
+- Copied nodes can also be pasted in another project or window: set up one voice once, then copy its chain for the others.
+
 ## Disabling a node
 - Tick Disabled in the node, or right-click it and choose Disable, or put the pointer on it and type m (lowercase). Do the same to enable it again.
 - Sound goes through a disabled node unchanged: handy to compare with and without an effect. Of a Mixer or a Concatenate, only the first wired input goes through.
@@ -57,5 +63,8 @@ The Theme menu changes the colours of the interface. System follows the light or
 - m: disable or enable the node under the pointer
 - l: add a Splitter under the pointer, in the wire that is there if any
 - r: tidy up the nodes
+- Ctrl+C, Ctrl+X, Ctrl+V: copy, cut, paste nodes
+- Ctrl+D: duplicate nodes
+- Delete: remove nodes
 - Space: play or pause
 - F1: this help
