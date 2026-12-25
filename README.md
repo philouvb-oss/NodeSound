@@ -78,11 +78,11 @@ Solarized light or high contrast.
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
 | Offset | Adds silence before and after, to place a sound in a mix |
-| Loop | Repeats a sound, a number of times or for a duration |
+| Loop | Repeats a sound, a number of times or for a duration, with a crossfade at the join |
 | Pan | Moves the sound to the left or right |
 | Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |
-| Concatenate | Plays up to 16 inputs one after the other |
+| Concatenate | Plays up to 16 inputs one after the other, with crossfades if you like |
 | Splitter | A dot that hands one sound to several nodes, to keep wires tidy |
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
