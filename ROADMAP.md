@@ -58,3 +58,4 @@
 - [x] 55. Cover image in the exported files
 - [x] 56. Error log
 - [x] 57. Templates to start from
+- [x] 58. Guide with pictures: my first episode

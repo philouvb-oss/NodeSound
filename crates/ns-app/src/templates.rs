@@ -5,7 +5,7 @@ use ns_core::{Connection, DenoiseMode, Graph, Measure, Node, NodeKind, Port};
 use rust_i18n::t;
 
 /// Width of the list in an empty editor.
-const WIDTH: f32 = 420.0;
+const WIDTH: f32 = 480.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Template {
@@ -187,8 +187,15 @@ pub fn menu(ui: &mut Ui) -> Option<Template> {
     chosen
 }
 
+/// What is chosen in an empty editor.
+pub enum Start {
+    Template(Template),
+    /// To read how to begin.
+    Guide,
+}
+
 /// The list in the middle of an empty editor, which covers `area`.
-pub fn list(ui: &mut Ui, area: egui::Rect) -> Option<Template> {
+pub fn list(ui: &mut Ui, area: egui::Rect) -> Option<Start> {
     let mut chosen = None;
     let top = area.center().y - (area.height() * 0.3).min(150.0);
     let corner = egui::pos2(area.center().x - WIDTH / 2.0, top);
@@ -203,10 +210,13 @@ pub fn list(ui: &mut Ui, area: egui::Rect) -> Option<Template> {
                 ui.add_space(8.0);
                 for template in Template::ALL {
                     if ui.button(template.label()).clicked() {
-                        chosen = Some(template);
+                        chosen = Some(Start::Template(template));
                     }
                     ui.weak(template.hint());
                     ui.add_space(8.0);
+                }
+                if ui.link(t!("template.guide")).clicked() {
+                    chosen = Some(Start::Guide);
                 }
             });
         });

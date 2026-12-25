@@ -1,6 +1,7 @@
 NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose ; des fils transportent le son d'un nœud à l'autre. Ce qui arrive à un nœud Sortie est ce que vous entendez et exportez.
 
 ## Un premier projet
+- Pour un podcast, suivez Aide > Mon premier épisode : chaque étape a son image.
 - Ajoutez un nœud Fichier audio et choisissez un fichier.
 - Ajoutez un nœud Sortie.
 - Tirez un fil de la broche du fichier à celle de la sortie.

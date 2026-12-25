@@ -70,8 +70,9 @@ If NodeSound stops because of an error, the next start shows a report to copy.
 *Help > Error log…* lists the last ten. They stay in
 `~/.local/share/nodesound/errors`: nothing is sent.
 
-F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
-right-click menu, opens the page about that node.
+*Help > My first episode* shows with pictures how to go from a voice to a file
+ready to publish. F1 or the *Help* menu opens the help. The `?` button of a
+node, or *Help* in its right-click menu, opens the page about that node.
 
 The *Theme* menu changes the colours: system, light, dark, Nord, Dracula,
 Solarized light or high contrast.

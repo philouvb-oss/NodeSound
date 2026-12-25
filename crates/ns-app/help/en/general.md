@@ -1,6 +1,7 @@
 NodeSound edits sound and video with nodes. Each node does one thing; wires carry the sound from node to node. What reaches an Output node is what you hear and export.
 
 ## A first project
+- For a podcast, follow Help > My first episode: each step has a picture.
 - Add an Audio file node and choose a file.
 - Add an Output node.
 - Drag from the pin of the file to the pin of the output.

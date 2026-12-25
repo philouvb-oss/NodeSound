@@ -160,6 +160,11 @@ template.title:
   fr: "Partir d’un modèle"
   nl: "Met een sjabloon beginnen"
 
+template.guide:
+  en: "New here? Follow the guide: My first episode"
+  fr: "Première fois ? Suivez le guide : Mon premier épisode"
+  nl: "Eerste keer? Volg de gids: Mijn eerste aflevering"
+
 template.podcast:
   en: "Podcast with one voice"
   fr: "Podcast à une voix"
@@ -1434,6 +1439,11 @@ help.title:
   en: "Help"
   fr: "Aide"
   nl: "Hulp"
+
+help.first:
+  en: "My first episode"
+  fr: "Mon premier épisode"
+  nl: "Mijn eerste aflevering"
 
 help.general:
   en: "General help"

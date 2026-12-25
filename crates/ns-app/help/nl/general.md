@@ -1,6 +1,7 @@
 NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding; draden brengen het geluid van knooppunt naar knooppunt. Wat bij een uitgang aankomt, hoort en exporteert u.
 
 ## Een eerste project
+- Volg voor een podcast Help > Mijn eerste aflevering: elke stap heeft een afbeelding.
 - Voeg een knooppunt Audiobestand toe en kies een bestand.
 - Voeg een Uitgang toe.
 - Sleep een draad van de pin van het bestand naar die van de uitgang.
