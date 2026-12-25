@@ -17,6 +17,12 @@ chmod +x NodeSound-*.AppImage
 
 It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
 
+To update it, from the version after 0.11.0, open the AppImage with
+[AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate/releases):
+it downloads only what changed. The new version is put beside the old one, which
+is kept. NodeSound itself never connects to the Internet, so it does not tell when
+there is a new version.
+
 ## Build
 
 The FFmpeg (6.1 or later) and ALSA development libraries are needed, and a C++

@@ -111,6 +111,11 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 ## Appearance
 The Theme menu changes the colours of the interface. System follows the light or dark setting of your desktop. The choice is remembered.
 
+## Updating NodeSound
+- NodeSound never connects to the Internet: it does not tell when there is a new version. Look at the releases page of the project on GitHub.
+- Open the NodeSound AppImage with the AppImageUpdate program: it downloads only what changed, and puts the new version beside the old one. Or download the new version yourself.
+- Your projects and settings are not in the AppImage: they stay.
+
 ## Shortcuts
 - a: add a node under the pointer
 - m: disable or enable the node under the pointer
