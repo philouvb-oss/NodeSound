@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "graph": {
+    "nodes": [
+      {
+        "id": 0,
+        "kind": {
+          "type": "file",
+          "path": "/home/someone/voice.wav"
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      {
+        "id": 1,
+        "kind": {
+          "type": "mixer"
+        },
+        "pos": [
+          330.0,
+          0.0
+        ]
+      },
+      {
+        "id": 2,
+        "kind": {
+          "type": "gain",
+          "db": -3.0
+        },
+        "pos": [
+          660.0,
+          0.0
+        ]
+      },
+      {
+        "id": 3,
+        "kind": {
+          "type": "output"
+        },
+        "pos": [
+          990.0,
+          0.0
+        ]
+      }
+    ],
+    "connections": [
+      {
+        "from": {
+          "node": 1,
+          "port": 0
+        },
+        "to": {
+          "node": 2,
+          "port": 0
+        }
+      },
+      {
+        "from": {
+          "node": 2,
+          "port": 0
+        },
+        "to": {
+          "node": 3,
+          "port": 0
+        }
+      }
+    ]
+  }
+}
