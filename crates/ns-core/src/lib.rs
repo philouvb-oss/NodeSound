@@ -6,6 +6,7 @@ pub mod effects;
 pub mod engine;
 pub mod graph;
 pub mod loudness;
+pub mod normalize;
 pub mod project;
 pub mod synth;
 pub mod transport;

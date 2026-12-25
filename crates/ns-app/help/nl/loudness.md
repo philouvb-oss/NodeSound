@@ -16,7 +16,7 @@ Meet hoe luid het geluid lijkt, zoals platforms en omroepen dat doen. Het geluid
 - Muziek en video op het web: -14 LUFS.
 - Europese televisie (EBU R 128): -23 LUFS.
 
-Gebruik een knooppunt Normaliseren op luidheid om er een te bereiken.
+Gebruik de voorinstellingen van een knooppunt Normaliseren om er een te bereiken.
 
 ## Voorbeeld
 Mixer > Luidheid > Uitgang, om een podcast te controleren voor het exporteren.

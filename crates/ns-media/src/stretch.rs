@@ -4,10 +4,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use ffmpeg_next::{ChannelLayout, frame, software::resampling};
-use ns_core::{
-    AudioBuffer, Graph, NodeKind, Plan,
-    analysis::{Normalization, normalization},
-};
+use ns_core::{AudioBuffer, Graph, NodeKind, Plan, analysis::Normalization, normalize::normalize};
 use rubberband::{Options, Stretcher};
 
 use crate::{MAX_SAMPLES, MediaError, PLANAR_F32};
@@ -88,13 +85,9 @@ pub fn render_ahead(
             measure,
             peak,
             lufs,
+            ceiling,
         } => {
-            let found = normalization(&input, measure, peak, lufs);
-            for sample in input.channels.iter_mut().flatten() {
-                // Rounding could exceed 0 dB by a hair.
-                *sample = (*sample * found.gain).clamp(-1.0, 1.0);
-            }
-            applied = Some(found);
+            applied = Some(normalize(&mut input, measure, peak, lufs, ceiling));
             input
         }
         // The engine repeats it: once is enough in memory.
@@ -425,6 +418,7 @@ mod tests {
             measure: Measure::Peak,
             peak,
             lufs: -14.0,
+            ceiling: None,
         }
     }
 

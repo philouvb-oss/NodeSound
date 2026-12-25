@@ -87,7 +87,7 @@ fn weighting(sample_rate: u32) -> [[f64; 5]; 2] {
 }
 
 /// The weighted energy of each tenth of a second.
-struct Energies {
+pub(crate) struct Energies {
     /// Of each side.
     filters: [[Biquad; 2]; 2],
     /// Samples in a hop.
@@ -100,7 +100,7 @@ struct Energies {
 }
 
 impl Energies {
-    fn new(sample_rate: u32) -> Self {
+    pub(crate) fn new(sample_rate: u32) -> Self {
         let side = || weighting(sample_rate).map(Biquad::new);
         Self {
             filters: [side(), side()],
@@ -111,7 +111,7 @@ impl Energies {
         }
     }
 
-    fn push(&mut self, left: &[f32], right: &[f32]) {
+    pub(crate) fn push(&mut self, left: &[f32], right: &[f32]) {
         for (&a, &b) in left.iter().zip(right) {
             for ([shelf, high_pass], sample) in self.filters.iter_mut().zip([a, b]) {
                 let heard = high_pass.next(shelf.next(f64::from(sample)));
@@ -134,7 +134,7 @@ impl Energies {
         })
     }
 
-    fn integrated(&self) -> Option<f64> {
+    pub(crate) fn integrated(&self) -> Option<f64> {
         let mut blocks: Vec<f64> = self.windows(MOMENTARY).skip(MOMENTARY - 1).collect();
         if blocks.is_empty() {
             // Shorter than a block.

@@ -16,7 +16,7 @@ Measures how loud the sound seems, as platforms and broadcasters do. The sound g
 - Music and video on the web: -14 LUFS.
 - European television (EBU R 128): -23 LUFS.
 
-To reach one of them, use a Normalize node set to loudness.
+To reach one of them, use the presets of a Normalize node.
 
 ## Example
 Mixer > Loudness > Output, to check a podcast before exporting it.

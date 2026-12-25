@@ -410,7 +410,7 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    fn new(ceiling: f32, release: f32, true_peak: bool, sample_rate: u32) -> Self {
+    pub(crate) fn new(ceiling: f32, release: f32, true_peak: bool, sample_rate: u32) -> Self {
         let window = lookahead(sample_rate) + 1;
         let held = limiter_lookahead(sample_rate) + 1;
         let release = f64::from(release.clamp(1.0, 5_000.0)) * 0.001 * f64::from(sample_rate);
@@ -455,7 +455,7 @@ impl Limiter {
 
     /// What comes out is what came in a lookahead earlier. Both channels are
     /// turned down together, to keep the stereo image.
-    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    pub(crate) fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let window = self.gains.len() as u64;
         // What is between two samples holds for both: one sample more.
         let held = window + u64::from(self.interpolator.is_some());

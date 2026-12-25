@@ -153,6 +153,8 @@ pub struct Normalization {
     pub gain: f32,
     /// Its peaks did not leave enough room for the loudness asked for.
     pub limited: bool,
+    /// How far a limiter lowers the highest peak, in dB.
+    pub reduction: f32,
 }
 
 /// What brings `audio` to `peak` dB or to `lufs`, without exceeding 0 dB. What
@@ -164,6 +166,7 @@ pub fn normalization(audio: &AudioBuffer, measure: Measure, peak: f32, lufs: f32
     let untouched = Normalization {
         gain: 1.0,
         limited: false,
+        reduction: 0.0,
     };
     if highest <= 0.0 {
         return untouched;
@@ -172,12 +175,14 @@ pub fn normalization(audio: &AudioBuffer, measure: Measure, peak: f32, lufs: f32
         Measure::Peak => Normalization {
             gain: from_decibels(peak.min(0.0)) / highest,
             limited: false,
+            reduction: 0.0,
         },
         Measure::Loudness => integrated(audio).map_or(untouched, |loudness| {
             let wanted = from_decibels(lufs - loudness);
             Normalization {
                 gain: wanted.min(1.0 / highest),
                 limited: wanted > 1.0 / highest,
+                reduction: 0.0,
             }
         }),
     }
