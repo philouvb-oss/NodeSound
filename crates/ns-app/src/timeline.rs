@@ -1,7 +1,10 @@
 //! The part of a sound that a view shows over its width.
 
-use eframe::egui::{Align2, FontId, Painter, Pos2, Rangef, Rect, Stroke, Vec2, pos2};
+use eframe::egui::{
+    Align2, FontId, Painter, Pos2, Rangef, Rect, Response, Sense, Stroke, Ui, Vec2, pos2, vec2,
+};
 use ns_core::DEFAULT_SAMPLE_RATE;
+use rust_i18n::t;
 
 use crate::{format::clock, theme::Colors};
 
@@ -9,6 +12,9 @@ use crate::{format::clock, theme::Colors};
 pub const SCALE_HEIGHT: f32 = 14.0;
 /// Least room for a time on the scale.
 const LABEL_WIDTH: f32 = 50.0;
+
+/// Width of each of the two buttons at the right of the scale.
+const BUTTON_WIDTH: f32 = 20.0;
 
 /// Turns of the mouse wheel meant for a view.
 #[derive(Debug, Clone, Copy)]
@@ -104,6 +110,52 @@ fn step(span: f64, width: f32) -> f64 {
     known.unwrap_or_else(|| (least / 3600.0).ceil() * 3600.0)
 }
 
+/// The buttons that show more or less of the sound, over `view`. Returns how many
+/// times less to show, if one is clicked.
+pub fn buttons(
+    ui: &Ui,
+    view: &Response,
+    span: Span,
+    shortest: f64,
+    frames: usize,
+    colors: Colors,
+) -> Option<f64> {
+    let whole = frames as f64;
+    let mut chosen = None;
+    let corner = view.rect.right_bottom();
+    for (place, text, enabled, factor, hint) in [
+        (2.0, "−", span.length < whole, 0.5, t!("view.zoom_out")),
+        (
+            1.0,
+            "+",
+            span.length > shortest.min(whole),
+            2.0,
+            t!("view.zoom_in"),
+        ),
+    ] {
+        let left_top = corner - vec2(place * BUTTON_WIDTH, SCALE_HEIGHT);
+        // The line under the times stays visible.
+        let rect = Rect::from_min_size(left_top, vec2(BUTTON_WIDTH, SCALE_HEIGHT - 2.0));
+        let button = ui.interact(rect, view.id.with(text), Sense::click());
+        let color = match (enabled, button.hovered()) {
+            (false, _) => colors.grid,
+            (true, false) => colors.text,
+            (true, true) => colors.signal,
+        };
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::monospace(14.0),
+            color,
+        );
+        if button.on_hover_text(hint).clicked() && enabled {
+            chosen = Some(factor);
+        }
+    }
+    chosen
+}
+
 /// Draws the times shown, and which part of the sound it is.
 pub fn scale(painter: &Painter, rect: Rect, span: Span, frames: usize, colors: Colors) {
     let rate = f64::from(DEFAULT_SAMPLE_RATE);
@@ -118,7 +170,7 @@ pub fn scale(painter: &Painter, rect: Rect, span: Span, frames: usize, colors: C
         let time = index as f64 * step;
         let x = span.x(rect.x_range(), time * rate);
         // Written after its mark: the last one may lack room.
-        if x > rect.right() - LABEL_WIDTH * 0.7 {
+        if x > rect.right() - LABEL_WIDTH * 0.7 - 2.0 * BUTTON_WIDTH {
             break;
         }
         let top = pos2(x, rect.top());
