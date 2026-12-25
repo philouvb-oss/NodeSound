@@ -299,7 +299,11 @@ mod tests {
                 to: Port { node: id, port: 0 },
             })
             .collect();
-        Graph { nodes, connections }
+        Graph {
+            nodes,
+            connections,
+            ..Graph::default()
+        }
     }
 
     /// The frequency of a tone, from its upward zero crossings in the middle.

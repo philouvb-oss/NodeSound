@@ -350,6 +350,7 @@ mod tests {
         Graph {
             nodes: nodes.collect(),
             connections: vec![],
+            ..Graph::default()
         }
     }
 

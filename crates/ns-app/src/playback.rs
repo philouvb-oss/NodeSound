@@ -9,7 +9,7 @@ use std::{
 
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Stroke, pos2, style::HandleShape, vec2};
 use ns_audio::{Clock, Player};
-use ns_core::{AudioBuffer, Connection, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
+use ns_core::{AudioBuffer, Chapter, Connection, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use rust_i18n::t;
 
 use crate::format::duration;
@@ -266,6 +266,20 @@ impl Playback {
         }
     }
 
+    /// The position, in seconds.
+    pub fn seconds(&self) -> f64 {
+        self.position() as f64 / f64::from(DEFAULT_SAMPLE_RATE)
+    }
+
+    pub fn seek_seconds(&mut self, seconds: f64) {
+        self.seek((seconds.max(0.0) * f64::from(DEFAULT_SAMPLE_RATE)).round() as u64);
+    }
+
+    /// How long the sound lasts, in seconds.
+    pub fn length(&self) -> f64 {
+        self.frames as f64 / f64::from(DEFAULT_SAMPLE_RATE)
+    }
+
     fn toggle(&mut self) -> Result<(), String> {
         if self.frames == 0 {
             return Ok(());
@@ -353,7 +367,8 @@ impl Playback {
         Ok(())
     }
 
-    pub fn transport_bar(&mut self, ui: &mut egui::Ui) -> Result<(), String> {
+    /// Shows the marks of the `chapters` too.
+    pub fn transport_bar(&mut self, ui: &mut egui::Ui, chapters: &[Chapter]) -> Result<(), String> {
         let playing = self.playing();
         if playing {
             ui.ctx().request_repaint();
@@ -402,7 +417,10 @@ impl Playback {
                     if slider.changed() {
                         self.seek(position);
                     }
-                    self.region_bar(ui, strip, &response, rail(ui, slider.rect));
+                    let rail = rail(ui, slider.rect);
+                    let mark = self.chapter_near(chapters, rail, response.hover_pos());
+                    self.region_bar(ui, strip, &response, rail, mark);
+                    self.chapter_marks(ui, strip, rail, chapters);
                 });
             } else {
                 ui.weak(t!("transport.nothing"));
@@ -419,6 +437,7 @@ impl Playback {
         strip: Rect,
         response: &egui::Response,
         rail: egui::Rangef,
+        chapter: Option<&Chapter>,
     ) {
         let frames = self.frames as f32;
         let x = |frame: u64| rail.min + rail.span() * (frame as f32 / frames);
@@ -445,13 +464,22 @@ impl Playback {
         } else {
             self.anchor = None;
         }
-        if response.double_clicked() {
+        if let Some(chapter) = chapter {
+            if response.clicked() {
+                self.seek_seconds(chapter.time);
+            }
+        } else if response.double_clicked() {
             self.clear_region();
         }
         if response.dragged() || response.hover_pos().is_some_and(|at| on_end(at.x)) {
             ui.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
-        response.clone().on_hover_text(t!("transport.region"));
+        response.clone().on_hover_ui(|ui| {
+            match chapter {
+                Some(chapter) => ui.label(&chapter.title),
+                None => ui.label(t!("transport.region")),
+            };
+        });
 
         let track = Rect::from_x_y_ranges(rail, strip.y_range().shrink(3.0));
         let painter = ui.painter();
@@ -470,6 +498,39 @@ impl Playback {
                 let (top, bottom) = (pos2(end, strip.top()), pos2(end, strip.bottom()));
                 painter.line_segment([top, bottom], Stroke::new(3.0, color));
             }
+        }
+    }
+
+    /// The chapter whose mark is under the pointer, the nearest one if several.
+    fn chapter_near<'a>(
+        &self,
+        chapters: &'a [Chapter],
+        rail: egui::Rangef,
+        pointer: Option<egui::Pos2>,
+    ) -> Option<&'a Chapter> {
+        let pointer = pointer?;
+        let away = |chapter: &Chapter| (self.chapter_at(rail, chapter) - pointer.x).abs();
+        chapters
+            .iter()
+            .filter(|chapter| chapter.time < self.length() && away(chapter) <= GRAB)
+            .min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+
+    /// Where the mark of a chapter is.
+    fn chapter_at(&self, rail: egui::Rangef, chapter: &Chapter) -> f32 {
+        rail.min + rail.span() * (chapter.time / self.length()) as f32
+    }
+
+    /// Shows where the chapters start, as small flags above the position.
+    fn chapter_marks(&self, ui: &egui::Ui, strip: Rect, rail: egui::Rangef, chapters: &[Chapter]) {
+        let color = ui.visuals().warn_fg_color;
+        for chapter in chapters.iter().filter(|c| c.time < self.length()) {
+            let x = self.chapter_at(rail, chapter);
+            let (top, bottom) = (strip.top(), strip.bottom());
+            let painter = ui.painter();
+            painter.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(1.5, color));
+            let flag = vec![pos2(x, top), pos2(x + 6.0, top + 3.0), pos2(x, top + 6.0)];
+            painter.add(egui::Shape::convex_polygon(flag, color, Stroke::NONE));
         }
     }
 
@@ -525,6 +586,7 @@ mod tests {
                         to: Port { node: to, port: 0 },
                     })
                     .to_vec(),
+                ..Graph::default()
             };
             let mut playback = Playback::default();
             playback.update(&graph, Clips::new());
@@ -547,6 +609,7 @@ mod tests {
                 disabled: false,
             }],
             connections: vec![],
+            ..Graph::default()
         };
         playback.update(&graph, Clips::new());
         playback.plan = None;
@@ -617,6 +680,10 @@ mod tests {
     fn the_mouse_draws_a_region_and_moves_its_ends() {
         let ctx = egui::Context::default();
         let mut playback = ten_seconds();
+        let chapters = [3.0, 12.0].map(|time| Chapter {
+            time,
+            title: "One".into(),
+        });
         let show = |playback: &mut Playback, events: Vec<egui::Event>| {
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 60.0))),
@@ -624,7 +691,7 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                playback.transport_bar(ui).unwrap();
+                playback.transport_bar(ui, &chapters).unwrap();
             });
             output.textures_delta.clear();
         };
@@ -646,6 +713,18 @@ mod tests {
         drag(&mut playback, 800.0, 500.0);
         let (start, end) = playback.region().expect("a region");
         assert!(start > 100_000 && end > start + 100_000);
+        // A click on the flag of a chapter goes there, and only there.
+        let scale = 300.0 / (end - start) as f32;
+        let flag = 500.0 + (144_000.0 - start as f32) * scale;
+        for (x, position) in [(flag + 40.0, 0), (flag + 3.0, 144_000)] {
+            show(&mut playback, vec![egui::Event::PointerMoved(pos2(x, 8.0))]);
+            show(&mut playback, vec![button(x, true)]);
+            show(&mut playback, vec![button(x, false)]);
+            show(&mut playback, vec![]);
+            assert_eq!(playback.position(), position);
+        }
+        assert_eq!(playback.region(), Some((start, end)));
+        playback.seek(0);
         // Its start follows, its end stays.
         drag(&mut playback, 501.0, 600.0);
         let (later, same) = playback.region().unwrap();

@@ -1010,6 +1010,7 @@ pub(crate) mod tests {
                     to: Port { node: to, port },
                 })
                 .collect(),
+            ..Graph::default()
         }
     }
 

@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Info;
+
 /// Most inputs a mixer or a concatenation can have.
 pub const MAX_INPUTS: usize = 16;
 
@@ -482,6 +484,9 @@ pub struct Connection {
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub connections: Vec<Connection>,
+    /// About the result, for the exported files.
+    #[serde(default, skip_serializing_if = "Info::is_empty")]
+    pub info: Info,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -560,6 +565,7 @@ impl Graph {
                 .filter(|wire| !disabled.contains_key(&wire.to.node))
                 .filter_map(|wire| origin(wire.from).map(|from| Connection { from, to: wire.to }))
                 .collect(),
+            info: self.info.clone(),
         }
     }
 
@@ -587,6 +593,7 @@ impl Graph {
                 .filter(|w| kept.contains(&w.to.node))
                 .copied()
                 .collect(),
+            ..Graph::default()
         }
     }
 
@@ -702,7 +709,11 @@ mod tests {
                 )
             })
             .collect();
-        Graph { nodes, connections }
+        Graph {
+            nodes,
+            connections,
+            ..Graph::default()
+        }
     }
 
     #[test]
@@ -782,6 +793,7 @@ mod tests {
         let graph = Graph {
             nodes: vec![node(0, NodeKind::Mixer { inputs: 1000 })],
             connections: vec![],
+            ..Graph::default()
         };
         assert_eq!(graph.validate(), Err(GraphError::InputCount(0)));
     }
@@ -805,6 +817,7 @@ mod tests {
                 from: Port { node: 0, port },
                 to: Port { node: 1, port: 0 },
             }],
+            ..Graph::default()
         };
         assert_eq!(wired(0).validate(), Err(GraphError::PortKind));
         let mut shown = wired(0);
@@ -872,6 +885,7 @@ mod tests {
         let mut graph = Graph {
             nodes: vec![node(0, video), node(1, NodeKind::VideoOutput)],
             connections: vec![wire(0, 1, 0)],
+            ..Graph::default()
         };
         assert_eq!(graph.active().video_output(), Some((1, 0)));
         for id in 0..2 {
@@ -906,6 +920,7 @@ mod tests {
         let graph = Graph {
             nodes: vec![node(1, NodeKind::Output), node(1, NodeKind::Output)],
             connections: vec![],
+            ..Graph::default()
         };
         assert_eq!(graph.validate(), Err(GraphError::DuplicateNode(1)));
     }

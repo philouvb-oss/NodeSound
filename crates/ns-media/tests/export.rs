@@ -1,8 +1,8 @@
 //! Writes files and reads them back.
 
-use std::{collections::HashMap, f32::consts::TAU, fs, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, f32::consts::TAU, fs, path::PathBuf, process::Command, sync::Arc};
 
-use ns_core::{AudioBuffer, Connection, Graph, Node, NodeKind, Plan, Port};
+use ns_core::{AudioBuffer, Connection, Graph, Info, Node, NodeKind, Plan, Port};
 use ns_media::{Format, MediaError, Settings, export, load};
 
 const RATE: u32 = 48_000;
@@ -41,6 +41,7 @@ fn plan(amplitude: f32, gain: f32) -> Plan {
             node(2, NodeKind::Output),
         ],
         connections: vec![wire(0, 1), wire(1, 2)],
+        ..Graph::default()
     };
     let clip = Arc::new(AudioBuffer {
         sample_rate: RATE,
@@ -56,8 +57,15 @@ fn directory(name: &str) -> PathBuf {
 }
 
 fn check(path: &std::path::Path, settings: Settings) {
-    let report = export(&mut plan(0.5, 0.0), RATE, settings, path, &mut |_| true)
-        .unwrap_or_else(|error| panic!("{settings:?}: {error}"));
+    let report = export(
+        &mut plan(0.5, 0.0),
+        RATE,
+        settings,
+        &Info::default(),
+        path,
+        &mut |_| true,
+    )
+    .unwrap_or_else(|error| panic!("{settings:?}: {error}"));
     assert_eq!(report.clipped, 0, "{settings:?}");
     let clip = load(path, RATE).unwrap_or_else(|error| panic!("{settings:?}: {error}"));
     let channels = if settings.mono { 1 } else { 2 };
@@ -107,8 +115,15 @@ fn every_format_reads_back() {
                             ..Settings::new(format)
                         };
                         let path = directory.join(format!("tone.{}", format.extension()));
-                        export(&mut plan(0.5, 0.0), RATE, settings, &path, &mut |_| true)
-                            .unwrap_or_else(|error| panic!("{settings:?}: {error}"));
+                        export(
+                            &mut plan(0.5, 0.0),
+                            RATE,
+                            settings,
+                            &Info::default(),
+                            &path,
+                            &mut |_| true,
+                        )
+                        .unwrap_or_else(|error| panic!("{settings:?}: {error}"));
                     }
                 }
             }
@@ -137,6 +152,7 @@ fn counts_clipped_samples() {
         &mut plan(0.5, 24.0),
         RATE,
         Settings::new(Format::Wav),
+        &Info::default(),
         &path,
         &mut |_| true,
     )
@@ -151,9 +167,14 @@ fn a_cancelled_export_leaves_files_alone() {
     let path = directory.join("kept.wav");
     fs::write(&path, "previous content").unwrap();
     let settings = Settings::new(Format::Wav);
-    let result = export(&mut plan(0.5, 0.0), RATE, settings, &path, &mut |done| {
-        done < 0.5
-    });
+    let result = export(
+        &mut plan(0.5, 0.0),
+        RATE,
+        settings,
+        &Info::default(),
+        &path,
+        &mut |done| done < 0.5,
+    );
     assert!(matches!(result, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_to_string(&path).unwrap(), "previous content");
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
@@ -167,8 +188,85 @@ fn rejects_unavailable_settings() {
         ..Settings::new(Format::Opus)
     };
     let path = std::env::temp_dir().join("nodesound-never-written.opus");
-    let result = export(&mut plan(0.5, 0.0), RATE, settings, &path, &mut |_| true);
+    let result = export(
+        &mut plan(0.5, 0.0),
+        RATE,
+        settings,
+        &Info::default(),
+        &path,
+        &mut |_| true,
+    );
     assert!(matches!(result, Err(MediaError::Settings)));
     assert!(Format::from_path("song.xyz".as_ref()).is_err());
     assert_eq!(Format::from_path("A.FLAC".as_ref()).unwrap(), Format::Flac);
+}
+
+#[test]
+fn information_and_chapters_read_back() {
+    let directory = directory("info");
+    let mut info = Info {
+        title: "Un été".into(),
+        artist: "Moi & toi".into(),
+        album: "L’émission".into(),
+        year: "2026".into(),
+        genre: "Podcast".into(),
+        comment: "Première ligne\nseconde = ligne".into(),
+        ..Info::default()
+    };
+    // Not in order, and one that starts after the end.
+    for (time, title) in [(0.6, "Fin"), (0.0, "Début"), (0.25, "Été"), (4.0, "Trop")] {
+        info.add_chapter(time, title.into());
+    }
+    for format in Format::ALL {
+        let path = directory.join(format!("tone.{}", format.extension()));
+        let settings = Settings::new(format);
+        export(
+            &mut plan(0.5, 0.0),
+            RATE,
+            settings,
+            &info,
+            &path,
+            &mut |_| true,
+        )
+        .unwrap();
+        let output = Command::new("ffprobe")
+            .args(["-v", "error", "-show_chapters", "-show_entries"])
+            .args(["format_tags:stream_tags", "-of", "flat"])
+            .arg(&path)
+            .output()
+            .expect("the ffprobe command is needed to run the tests");
+        let found = String::from_utf8_lossy(&output.stdout);
+        for text in ["Un été", "Moi & toi", "L’émission", "2026", "Podcast"] {
+            assert!(
+                found.contains(&format!("=\"{text}\"")),
+                "{format:?}: {found}"
+            );
+        }
+        assert!(found.contains("seconde = ligne"), "{format:?}: {found}");
+        let values = |key: &str| -> Vec<&str> {
+            found
+                .lines()
+                .filter(|line| line.starts_with("chapters."))
+                .filter_map(|line| line.split_once(key))
+                .map(|(_, value)| value.trim_matches('"'))
+                .collect()
+        };
+        if format.keeps_chapters() {
+            let titles = ["Début", "Été", "Fin"];
+            assert_eq!(values(".tags.title="), titles, "{format:?}: {found}");
+            let starts: Vec<f64> = values(".start_time=")
+                .iter()
+                .map(|time| time.parse().unwrap())
+                .collect();
+            for (found, wanted) in starts.iter().zip([0.0, 0.25, 0.6]) {
+                assert!((found - wanted).abs() < 0.002, "{format:?}: {starts:?}");
+            }
+        } else {
+            assert!(values(".start_time=").is_empty(), "{format:?}: {found}");
+        }
+        // Still a sound that can be used.
+        let clip = load(&path, RATE).unwrap();
+        assert!((clip.audio.seconds() - 1.0).abs() < 0.1, "{format:?}");
+    }
+    fs::remove_dir_all(directory).unwrap();
 }

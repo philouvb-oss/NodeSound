@@ -101,6 +101,7 @@ pub fn measure(microphone: &Microphone, sample_rate: u32) -> Result<Option<f64>,
             from: Port { node: 0, port: 0 },
             to: Port { node: 1, port: 0 },
         }],
+        ..Graph::default()
     };
     let sound = AudioBuffer {
         sample_rate,

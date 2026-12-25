@@ -53,3 +53,4 @@
 - [x] 50. Noise reduction for voices
 - [x] 51. Noise reduction from a print of the noise
 - [x] 52. Crossfades in concatenations and loops
+- [x] 53. Title, author and chapters in the exported files

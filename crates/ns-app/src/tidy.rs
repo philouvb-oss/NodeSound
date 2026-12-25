@@ -605,6 +605,7 @@ mod tests {
                     to: Port { node: to, port },
                 })
                 .collect(),
+            ..Graph::default()
         };
         graph.validate().expect("a valid graph");
         graph

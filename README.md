@@ -140,6 +140,13 @@ nodesound render project.nsound -o song.flac
 nodesound render --help
 ```
 
+## Information and chapters
+
+*File > Information and chapters…* gives the result a title, an author, an
+album, a year, a genre and a comment. Type `c` while listening to start a
+chapter there. They are stored in the project and written in the exported files;
+WAV and FLAC files have no chapters.
+
 ## Video export
 
 *File > Export video…* (Ctrl+Shift+E) writes what the video output gives: MP4
