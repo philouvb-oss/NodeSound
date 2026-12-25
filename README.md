@@ -33,6 +33,10 @@ cargo run --release -p ns-app
 cargo run --release -p ns-app -- project.nsound
 ```
 
+An empty editor offers templates, also in *File > New from a template*: a
+podcast with one voice, a voice with music, cleaning a recording, the sound of a
+video. Only the files are missing.
+
 Right-click on the canvas to add a node, or type `a` over an empty part of it
 to search for one by name. Drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.

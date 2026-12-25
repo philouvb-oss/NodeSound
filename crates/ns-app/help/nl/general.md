@@ -6,6 +6,14 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Sleep een draad van de pin van het bestand naar die van de uitgang.
 - Druk op de spatiebalk om te luisteren.
 
+## Sjablonen
+- Bestand > Nieuw van een sjabloon, of de lijst midden in een lege editor, opent een project dat al bekabeld en ingesteld is: kies de bestanden, luister en pas aan.
+- Podcast met één stem: de ruis gaat weg, de stem wordt gelijkmatig en het resultaat komt op -16 LUFS. De eerste Normaliseren brengt elke opname op hetzelfde niveau, waarvoor de volgende knooppunten zijn ingesteld.
+- Stem en muziek: hetzelfde, met muziek die zachter wordt onder de stem. Het bestand dat via een Normaliseren naar de Ducking gaat, is de muziek. Het resultaat duurt zo lang als het langste van de twee: maak de muziek korter met Bijsnijden en een Fade.
+- Een opname schoonmaken: neem een afdruk van een constante ruis (zie Ruisonderdrukking) en vergelijk de twee spectrogrammen.
+- Geluid van een video: zoals voor een podcast, op -14 LUFS, voor het geluid van een video.
+- Past een instelling niet bij uw stem? Schakel een knooppunt uit (toets m) om te horen wat het doet.
+
 ## Knooppunten toevoegen
 - Klik met de rechtermuisknop op een leeg deel van de editor en kies een knooppunt.
 - Of zet de muis op een leeg deel en typ a (kleine letter): typ enkele letters van de naam, beweeg met de pijltjes en druk op Enter. Escape sluit de lijst.
