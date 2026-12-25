@@ -26,18 +26,18 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Een project (.nsound) dat alleen wordt geplakt, wordt geopend.
 - Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
 
-## Je stem opnemen
-- Klik op 🎤 in de balk onderaan. Kies de microfoon; één stem neem je op in mono.
+## Uw stem opnemen
+- Klik op 🎤 in de balk onderaan. Kies de microfoon; één stem neemt u op in mono.
 - Spreek: het niveau moet de twee streepjes bereiken zonder in het rood te komen.
 - Klik op Opnemen en daarna op Stoppen: de opname wordt een knooppunt Audiobestand midden in de editor.
 - Opnames zijn WAV-bestanden, in de map Opnames naast het project, of in Muziek/NodeSound als het project nog niet is opgeslagen. Het knooppunt verwijderen verwijdert het bestand niet.
-- Het bestand wordt tijdens het spreken geschreven: na een crash vind je het in die map.
-- Een opname duurt hoogstens drie uur in mono, anderhalf uur in stereo.
+- Het bestand wordt tijdens het spreken geschreven: na een crash vindt u het in die map.
+- Een opname duurt hoogstens zes uur in mono, drie in stereo.
 
 ## Over het project heen opnemen
 - Vink in het opnamevenster Naar het project luisteren tijdens het opnemen aan, en draag een koptelefoon. De opname begint bij de afspeelpositie; een te herhalen deel wordt tijdens de opname niet herhaald.
 - De opname komt met een knooppunt Verschuiving dat haar op haar plaats zet. Verbind het, samen met de rest, met een Mixer.
-- Geluid doet er even over om de koptelefoon te bereiken en van de microfoon terug te komen. NodeSound verwijdert wat het systeem meldt, maar veel USB- of draadloze headsets voegen een verborgen vertraging toe. Meet die één keer: volume op de helft, een oorschelp tegen de microfoon, dan Meten. Ze wordt onthouden voor deze microfoon; meet opnieuw als je van koptelefoon verandert.
+- Geluid doet er even over om de koptelefoon te bereiken en van de microfoon terug te komen. NodeSound verwijdert wat het systeem meldt, maar veel USB- of draadloze headsets voegen een verborgen vertraging toe. Meet die één keer: volume op de helft, een oorschelp tegen de microfoon, dan Meten. Ze wordt onthouden voor deze microfoon; meet opnieuw als u van koptelefoon verandert.
 - Komt een stem nog te laat, verhoog dan de te verwijderen vertraging; komt ze te vroeg, verlaag die dan.
 
 ## Knooppunten kopiëren
@@ -76,7 +76,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Typ i waar het deel begint en o waar het eindigt, tijdens het afspelen of in pauze, en dan b of de knop 🔁 om het te herhalen. Verander de instellingen terwijl het blijft lopen.
 - Of sleep met de muis over de strook boven de afspeelbalk; beide randen kunnen worden versleept. Een dubbelklik vergeet het deel.
 - Zonder gekozen deel wordt het hele geluid herhaald.
-- Dit is alleen om te luisteren: de export houdt er geen rekening mee. Gebruik een knooppunt Lus om een geluid in het resultaat te herhalen.
+- Dit is alleen om te luisteren: de export houdt er geen rekening mee. Gebruik een knooppunt Herhalen om een geluid in het resultaat te herhalen.
 
 ## Ongedaan maken en projecten
 - Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
@@ -99,6 +99,12 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
+
+## Lange projecten
+
+- Een bestand kan drie uur duren in stereo, zes in mono.
+- Het hele geluid blijft in het geheugen. Reken op ongeveer 3 GB vrij geheugen per uur met het sjabloon Podcast met één stem, 5 GB met Stem en muziek. Blijft er niet genoeg over, dan meldt een bericht het: sluit andere programma's, of werk in meerdere delen.
+- Een WAV-bestand van meer dan 4 GB wordt als RF64 geschreven, dat oude programma's niet lezen; een AIFF-bestand kan niet groter zijn dan 4 GB. FLAC bewaart dezelfde kwaliteit en neemt minder plaats in.
 
 ## Meerdere bestanden verwerken
 - Stel uw project in op één bestand en kies dan Bestand > Meerdere bestanden verwerken: elk gekozen bestand gaat om de beurt door het project en wordt onder zijn eigen naam geëxporteerd.

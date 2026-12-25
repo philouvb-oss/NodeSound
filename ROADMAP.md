@@ -60,3 +60,4 @@
 - [x] 57. Templates to start from
 - [x] 58. Guide with pictures: my first episode
 - [x] 59. AppImage that update tools can update
+- [x] 60. Review of long sounds, large projects, damaged files, full disks and old projects

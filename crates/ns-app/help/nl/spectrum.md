@@ -1,4 +1,4 @@
-Toont de frequenties op de weergavepositie. Het geluid gaat er onveranderd doorheen.
+Toont de frequenties op de afspeelpositie. Het geluid gaat er onveranderd doorheen.
 
 ## In- en uitgangen
 - in: het geluid.
