@@ -91,6 +91,10 @@ impl Player {
                     }
                 }
                 transport.process(output, CHANNELS.into());
+                if let Some(old) = transport.take_retired() {
+                    // A plan sent for each one handed back: cannot be full.
+                    let _ = retire.push(old);
+                }
                 shared
                     .position
                     .store(transport.position(), Ordering::Relaxed);

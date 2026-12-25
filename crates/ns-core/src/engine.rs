@@ -59,6 +59,88 @@ enum Operation {
     Sum,
 }
 
+/// The level of a fade at `time`.
+fn fade_level(fade_in: u64, fade_out: u64, length: u64, time: u64) -> f32 {
+    let mut level = 1.0;
+    if time < fade_in {
+        level *= time as f32 / fade_in as f32;
+    }
+    // Silent on the very last frame.
+    let left = length.saturating_sub(time + 1);
+    if left < fade_out {
+        level *= left as f32 / fade_out as f32;
+    }
+    level
+}
+
+impl Operation {
+    /// Whether this one can go on from `old`, for the same node, without a jump
+    /// in the sound at `time`.
+    fn continues(&self, old: &Self, time: i64) -> bool {
+        // Both sound at this time, or neither.
+        let agree = |new: u64, old: u64| {
+            let sounds = |length| u64::try_from(time).is_ok_and(|time| time < length);
+            sounds(new) == sounds(old)
+        };
+        match (self, old) {
+            (
+                Self::Source {
+                    clip,
+                    from,
+                    length,
+                    period,
+                },
+                Self::Source {
+                    clip: old_clip,
+                    from: old_from,
+                    length: old_length,
+                    period: old_period,
+                },
+            ) => {
+                let same_clip = match (clip, old_clip) {
+                    (Some(new), Some(old)) => Arc::ptr_eq(new, old),
+                    (None, None) => true,
+                    _ => false,
+                };
+                let shorter = u64::try_from(time).is_ok_and(|t| t < *period.min(old_period));
+                same_clip
+                    && from == old_from
+                    && (period == old_period || shorter)
+                    && agree(*length, *old_length)
+            }
+            (
+                Self::Fade {
+                    fade_in,
+                    fade_out,
+                    length,
+                },
+                Self::Fade {
+                    fade_in: old_in,
+                    fade_out: old_out,
+                    length: old_length,
+                },
+            ) => u64::try_from(time).map_or(true, |time| {
+                let new = fade_level(*fade_in, *fade_out, *length, time);
+                let old = fade_level(*old_in, *old_out, *old_length, time);
+                (new - old).abs() < 0.001
+            }),
+            (Self::Trim { length }, Self::Trim { length: old }) => agree(*length, *old),
+            (Self::Generator(new), Self::Generator(old)) => {
+                new.continues(old) && agree(new.length(), old.length())
+            }
+            (
+                Self::Effect { effect, length },
+                Self::Effect {
+                    effect: old,
+                    length: old_length,
+                },
+            ) => effect.continues(old) && agree(*length, *old_length),
+            (Self::Level { .. }, Self::Level { .. }) | (Self::Sum, Self::Sum) => true,
+            _ => false,
+        }
+    }
+}
+
 /// How a control changes the levels of a gain or a pan.
 #[derive(Clone, Copy)]
 enum Modulation {
@@ -486,6 +568,38 @@ impl Plan {
             .map(|step| step.node)
     }
 
+    /// Whether this plan can replace `old` at `position` without a jump in the
+    /// sound: only settings changed, or what is not playing now.
+    pub fn continues(&self, old: &Plan, position: u64) -> bool {
+        self.outputs == old.outputs
+            && self.steps.len() == old.steps.len()
+            && position < self.frames
+            && self.steps.iter().zip(&old.steps).all(|(new, old)| {
+                new.node == old.node
+                    && new.offset == old.offset
+                    && new.inputs == old.inputs
+                    && new.controls == old.controls
+                    && new
+                        .operation
+                        .continues(&old.operation, position as i64 + new.offset)
+            })
+    }
+
+    /// How many frames the limiters and gates need to have heard what comes.
+    pub fn lead(&self) -> usize {
+        self.lead
+    }
+
+    /// Lets the sound into the echoes or not, little by little: closed before
+    /// a jump, open again after.
+    pub fn open_entries(&mut self, open: bool) {
+        for step in &mut self.steps {
+            if let Operation::Effect { effect, .. } = &mut step.operation {
+                effect.open_entry(open);
+            }
+        }
+    }
+
     /// Continues the level changes and the effects of the plan this one
     /// replaces, taking their memory. Does not allocate.
     pub fn take_over(&mut self, previous: &mut Plan) {
@@ -499,6 +613,10 @@ impl Plan {
                 .position(|old| same(old) && old.offset == step.offset)
                 .or_else(|| previous.steps.iter().position(same));
             let Some(old) = index.map(|i| &mut previous.steps[i]) else {
+                // It enters in the middle of the sound.
+                if let Operation::Effect { effect, .. } = &mut step.operation {
+                    effect.restart_entry();
+                }
                 continue;
             };
             match (&mut step.operation, &mut old.operation) {
@@ -509,6 +627,8 @@ impl Plan {
                 (Operation::Effect { effect, .. }, Operation::Effect { effect: old, .. }) => {
                     effect.take_memory(old);
                 }
+                // The number was that of another node.
+                (Operation::Effect { effect, .. }, _) => effect.restart_entry(),
                 _ => {}
             }
         }
@@ -522,7 +642,12 @@ impl Plan {
         if self.next != Some(position) {
             for step in &mut self.steps {
                 match &mut step.operation {
-                    Operation::Effect { effect, .. } => effect.reset(),
+                    Operation::Effect { effect, .. } => {
+                        effect.reset();
+                        if position > 0 {
+                            effect.restart_entry();
+                        }
+                    }
                     Operation::Generator(generator) => generator.reset(),
                     _ => {}
                 }
@@ -650,15 +775,7 @@ impl Plan {
                         let Ok(time) = u64::try_from(time) else {
                             continue;
                         };
-                        let mut level = 1.0;
-                        if time < *fade_in {
-                            level *= time as f32 / *fade_in as f32;
-                        }
-                        // Silent on the very last frame.
-                        let left = length.saturating_sub(time + 1);
-                        if left < *fade_out {
-                            level *= left as f32 / *fade_out as f32;
-                        }
+                        let level = fade_level(*fade_in, *fade_out, *length, time);
                         *a *= level;
                         *b *= level;
                     }
