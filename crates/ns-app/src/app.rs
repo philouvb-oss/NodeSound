@@ -19,6 +19,7 @@ use crate::{
     clipboard::{self, Edit},
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
+    crash::{self, ErrorLog},
     export::Export,
     files,
     help::{self, Help},
@@ -128,6 +129,7 @@ pub struct App {
     theme: Theme,
     recent: Recent,
     recovery: Recovery,
+    errors: ErrorLog,
     relink: Relink,
     collect: Collect,
     record: Record,
@@ -176,6 +178,7 @@ impl App {
             recovery: Recovery::new(
                 eframe::storage_dir(crate::APP_ID).map(|folder| folder.join("recovery")),
             ),
+            errors: ErrorLog::new(crash::folder()),
             ..Self::default()
         };
         if let Some(path) = project {
@@ -551,6 +554,9 @@ impl App {
                 if ui.add(button).clicked() {
                     self.help.open(help::GENERAL);
                 }
+                if ui.button(t!("menu.errors")).clicked() {
+                    self.errors.open();
+                }
             });
         });
     }
@@ -582,6 +588,10 @@ impl App {
         }
         if let Some((graph, path)) = self.recovery.show(ctx) {
             self.recover(&graph, path);
+        }
+        // The work first.
+        if !self.recovery.is_open() {
+            self.errors.show(ctx);
         }
         match self.collect.show(ctx) {
             Some(Ok(collected)) => self.use_collected(collected),

@@ -16,7 +16,7 @@ use ns_media::{
 };
 use rust_i18n::t;
 
-use crate::format::duration;
+use crate::{crash, format::duration};
 
 /// A running export.
 struct Job {
@@ -67,6 +67,11 @@ impl Job {
     /// The message to show, or none after a cancellation.
     fn outcome(&mut self) -> Option<String> {
         let result = self.thread.take()?.join();
+        if let Ok(Err(error)) = &result
+            && !matches!(error, MediaError::Cancelled)
+        {
+            crash::note("An export failed", error);
+        }
         match result {
             Ok(Ok(report)) => {
                 let mut message = format!("{}\n{}", t!("export.done"), self.path.display());
@@ -81,7 +86,7 @@ impl Job {
                 Some(format!("{}\n{reason}\n{error}", t!("export.failed")))
             }
             Ok(Err(error)) => Some(format!("{}\n{error}", t!("export.failed"))),
-            Err(_) => Some(t!("export.failed").into_owned()),
+            Err(_) => Some(format!("{}\n{}", t!("export.failed"), t!("errors.see"))),
         }
     }
 }

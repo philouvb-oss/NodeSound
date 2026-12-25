@@ -186,6 +186,13 @@ fn load_heard(
     Ok(clips)
 }
 
+/// The version of libavutil, which tells that of FFmpeg.
+pub fn ffmpeg_version() -> String {
+    let version = ffmpeg::util::version();
+    let (major, minor) = (version >> 16, version >> 8 & 0xff);
+    format!("{major}.{minor}.{}", version & 0xff)
+}
+
 /// Opens a local file.
 fn open(path: &Path) -> Result<format::context::Input, MediaError> {
     ffmpeg::init()?;

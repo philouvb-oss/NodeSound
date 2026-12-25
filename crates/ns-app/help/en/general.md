@@ -73,6 +73,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A whole drag counts as one change.
 - Ctrl+N new project, Ctrl+O open, Ctrl+S save.
 - Changes not saved yet are copied aside every few seconds. If NodeSound or the computer stops suddenly, the next start offers to recover them.
+- If NodeSound stops because of an error, the next start shows a report of it. Help > Error log shows the last ten at any time, also for exports that failed. Nothing is sent: copy a report to hand it over. Your name is taken out of the paths, not the names of your files.
 - File > Open recent lists the last ten projects opened or saved. A greyed one has been moved or deleted, or its disk is not connected.
 - A project (.nsound) keeps the paths of your files, not the files. Move or copy them together with the project, in the same folders, and it finds them again.
 - If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
