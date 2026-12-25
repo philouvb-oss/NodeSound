@@ -15,5 +15,5 @@ pub use graph::{
     Connection, FilterMode, Graph, GraphError, LoopLength, MAX_INPUTS, Measure, Node, NodeKind,
     NoiseColor, Port, PortKind, Waveshape, creates_cycle,
 };
-pub use project::{ProjectError, load, save};
+pub use project::{ProjectError, load, load_backup, save, save_backup};
 pub use transport::Transport;

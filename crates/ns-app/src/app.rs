@@ -22,6 +22,7 @@ use crate::{
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
     recent::Recent,
+    recovery::Recovery,
     splitter::{self, Wire},
     stretch::{Rendering, Stretches},
     theme::Theme,
@@ -102,6 +103,7 @@ pub struct App {
     stretches: Stretches,
     theme: Theme,
     recent: Recent,
+    recovery: Recovery,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
     /// Where the view of the editor goes in the next frame.
@@ -127,6 +129,9 @@ impl App {
         let mut app = Self {
             theme,
             recent: cc.storage.map(Recent::load).unwrap_or_default(),
+            recovery: Recovery::new(
+                eframe::storage_dir(crate::APP_ID).map(|folder| folder.join("recovery")),
+            ),
             ..Self::default()
         };
         if let Some(path) = project {
@@ -151,15 +156,7 @@ impl App {
     fn perform(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::New => {
-                self.quick_add = None;
-                self.quick_add_typed = None;
-                self.snarl = Snarl::new();
-                self.history.reset(Graph::default());
-                self.library.clear();
-                self.views.clear();
-                self.videos.clear();
-                self.stretches.clear();
-                self.playback.stop();
+                self.replace(Snarl::new());
                 self.path = None;
                 self.saved = Graph::default();
             }
@@ -176,20 +173,36 @@ impl App {
         }
     }
 
+    /// Edits another graph, without what belonged to the last one.
+    fn replace(&mut self, snarl: Snarl<EditorNode>) {
+        self.quick_add = None;
+        self.quick_add_typed = None;
+        self.history.reset(to_graph(&snarl));
+        self.snarl = snarl;
+        self.library.clear();
+        self.views.clear();
+        self.videos.clear();
+        self.stretches.clear();
+        self.playback.stop();
+    }
+
+    /// Goes on with work left by a crash, unsaved, in its project if it has one.
+    fn recover(&mut self, graph: &Graph, path: Option<PathBuf>) {
+        self.replace(restore(graph));
+        self.saved = path
+            .as_deref()
+            .and_then(|path| ns_core::load(path).ok())
+            .map(|graph| to_graph(&from_graph(&graph)))
+            .unwrap_or_default();
+        self.path = path;
+    }
+
     fn open(&mut self, path: PathBuf) {
         match ns_core::load(&path) {
             Ok(graph) => {
-                self.quick_add = None;
-                self.quick_add_typed = None;
-                self.snarl = from_graph(&graph);
-                self.library.clear();
-                self.views.clear();
-                self.videos.clear();
-                self.stretches.clear();
-                self.playback.stop();
+                self.replace(from_graph(&graph));
                 // The editor may number nodes differently from the file.
                 self.saved = to_graph(&self.snarl);
-                self.history.reset(self.saved.clone());
                 self.recent.add(&path);
                 self.path = Some(path);
             }
@@ -383,6 +396,9 @@ impl App {
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if let Some((graph, path)) = self.recovery.show(ctx) {
+            self.recover(&graph, path);
+        }
         if let Some(action) = self.pending.clone() {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label(t!("dialog.unsaved"));
@@ -595,7 +611,10 @@ impl App {
     }
 
     fn modal_open(&self) -> bool {
-        self.pending.is_some() || self.error.is_some() || self.export.is_open()
+        self.pending.is_some()
+            || self.error.is_some()
+            || self.export.is_open()
+            || self.recovery.is_open()
     }
 
     /// Exports what is heard, once all its files are loaded.
@@ -778,6 +797,13 @@ impl eframe::App for App {
         storage.set_string(THEME_KEY, self.theme.code().to_owned());
         self.recent.save(storage);
     }
+
+    fn on_exit(&mut self) {
+        // Closed without asking, as when the desktop goes away: the copy stays.
+        if self.quitting || !self.modified() {
+            self.recovery.clear();
+        }
+    }
 }
 
 impl App {
@@ -856,6 +882,13 @@ impl App {
         self.help.show(&ctx);
         self.show_quick_add(&ctx);
         self.record(&ctx);
+        let graph = to_graph(&self.snarl);
+        if let Some(error) = self
+            .recovery
+            .update(&graph, &self.saved, self.path.as_deref(), &ctx)
+        {
+            self.error = Some(error);
+        }
         self.release_unused_files();
         self.update_sound(&ctx);
         self.dialogs(&ctx);
@@ -1560,6 +1593,78 @@ mod tests {
         assert!(!app.modified());
         assert_eq!(ns_core::load(&a).unwrap(), changed);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn work_left_by_a_crash_is_recovered() {
+        let folder = projects("crash", &["a.nsound"]);
+        let a = folder.join("a.nsound");
+        let copies = crate::recovery::tests::folder("app");
+        let start = || App {
+            recovery: Recovery::new(Some(copies.clone())),
+            ..App::default()
+        };
+        let left = || std::fs::read_dir(&copies).unwrap().count();
+        let ctx = egui::Context::default();
+        let mut app = start();
+        app.open(a.clone());
+        window(&mut app, &ctx, vec![]);
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        window(&mut app, &ctx, vec![]);
+        let changed = to_graph(&app.snarl);
+        drop(app);
+
+        // Later: it is offered again.
+        let mut app = start();
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("recovery.later"));
+        assert!(!app.modal_open());
+        assert_eq!(app.snarl.nodes().count(), 0);
+        drop(app);
+
+        let mut app = start();
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("recovery.recover"));
+        assert!(!app.modal_open());
+        assert!(to_graph(&app.snarl) == changed && app.modified());
+        assert_eq!(app.path.as_ref(), Some(&a));
+        // Another crash loses nothing.
+        assert_eq!(left(), 2);
+        drop(app);
+
+        let mut app = start();
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("recovery.recover"));
+        assert!(app.save(false));
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(left(), 0);
+        assert_eq!(ns_core::load(&a).unwrap(), changed);
+
+        // Closed in the middle of changes: kept, unless given up.
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        app.recovery = Recovery::new(Some(copies.clone()));
+        window(&mut app, &ctx, vec![]);
+        eframe::App::on_exit(&mut app);
+        assert_eq!(left(), 2);
+        app.quitting = true;
+        eframe::App::on_exit(&mut app);
+        assert_eq!(left(), 0);
+
+        let mut app = start();
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        window(&mut app, &ctx, vec![]);
+        drop(app);
+        let mut app = start();
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("recovery.delete"));
+        assert!(!app.modal_open());
+        assert_eq!(left(), 0);
+        for folder in [folder, copies] {
+            std::fs::remove_dir_all(folder).unwrap();
+        }
     }
 
     #[test]
