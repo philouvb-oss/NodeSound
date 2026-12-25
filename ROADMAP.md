@@ -42,4 +42,4 @@
 - [x] 39. De-esser node
 - [x] 40. Loudness node: LUFS, range and true peak
 - [x] 41. True peak limiter
-- [x] 42. Level presets: podcast, web and television
+- [x] 42. Level presets: podcast, web and television (v0.9.0)
