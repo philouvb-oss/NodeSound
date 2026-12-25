@@ -111,6 +111,11 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 ## Apparence
 Le menu Thème change les couleurs de l'interface. Système suit le réglage clair ou sombre de votre bureau. Le choix est retenu.
 
+## Mettre NodeSound à jour
+- NodeSound ne se connecte jamais à Internet : il ne signale pas les nouvelles versions. Regardez la page des versions du projet sur GitHub.
+- Ouvrez l'AppImage de NodeSound avec le programme AppImageUpdate : il ne télécharge que ce qui a changé, et place la nouvelle version à côté de l'ancienne. Ou téléchargez vous-même la nouvelle version.
+- Vos projets et vos réglages ne sont pas dans l'AppImage : ils restent.
+
 ## Raccourcis
 - a : ajouter un nœud sous la souris
 - m : désactiver ou réactiver le nœud sous la souris

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds dist/NodeSound-<version>-x86_64.AppImage with FFmpeg inside, and
-# dist/bundled-packages.txt listing what was taken from the system.
+# Builds dist/NodeSound-<version>-x86_64.AppImage with FFmpeg inside, its .zsync
+# file for updates, and dist/bundled-packages.txt listing what was taken from the
+# system.
 # Meant for Ubuntu 24.04: the result needs a glibc at least as recent as the
 # build system's. Run from anywhere in the repository.
 set -euo pipefail
@@ -20,6 +21,13 @@ fetch() { # url sha256 file
 }
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+metainfo=packaging/io.github.philouvb_oss.NodeSound.metainfo.xml
+grep -q "<release version=\"$version\"" "$metainfo" ||
+    { echo "$metainfo has no line for version $version" >&2; exit 1; }
+# Where update tools look for the next version. It is written in the AppImage:
+# the names of the published files must keep matching it.
+update="gh-releases-zsync|philouvb-oss|NodeSound|latest|NodeSound-*-x86_64.AppImage.zsync"
+appimage="NodeSound-$version-x86_64.AppImage"
 tools=target/appimage-tools
 appdir=target/AppDir
 mkdir -p "$tools" dist
@@ -33,11 +41,13 @@ cargo build --release --locked -p ns-app
 extra=$(ldconfig -p | awk '/libxkbcommon-x11\.so\.0 .*x86-64/ { print $NF; exit }')
 
 install -Dm644 LICENSE "$appdir/usr/share/doc/nodesound/LICENSE"
+install -Dm644 "$metainfo" "$appdir/usr/share/metainfo/$(basename "$metainfo")"
 # Runs without FUSE, as in CI containers. Not stripped: the reports of the error
 # log need the names of the functions. Ubuntu strips its own libraries.
 APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 \
     LDAI_RUNTIME_FILE="$PWD/$tools/runtime" \
-    LDAI_OUTPUT="dist/NodeSound-$version-x86_64.AppImage" \
+    LDAI_OUTPUT="dist/$appimage" \
+    LDAI_UPDATE_INFORMATION="$update" \
     "$tools/linuxdeploy" \
     --appdir "$appdir" \
     --executable target/release/nodesound \
@@ -45,6 +55,9 @@ APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 \
     --desktop-file packaging/nodesound.desktop \
     --icon-file packaging/nodesound.svg \
     --output appimage
+# Written in the current folder.
+mv "$appimage.zsync" dist/
+test "$(dist/"$appimage" --appimage-updateinformation)" = "$update"
 
 # The exact versions, to find the matching sources (GPL).
 for library in "$appdir"/usr/lib/*.so*; do

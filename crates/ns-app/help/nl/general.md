@@ -111,6 +111,11 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 ## Uiterlijk
 Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of donkere instelling van uw bureaublad. De keuze wordt onthouden.
 
+## NodeSound bijwerken
+- NodeSound maakt nooit verbinding met internet: het meldt geen nieuwe versies. Kijk op de pagina met versies van het project op GitHub.
+- Open de AppImage van NodeSound met het programma AppImageUpdate: het downloadt alleen wat veranderd is, en zet de nieuwe versie naast de oude. Of download de nieuwe versie zelf.
+- Uw projecten en instellingen zitten niet in de AppImage: ze blijven.
+
 ## Sneltoetsen
 - a: een knooppunt toevoegen onder de muis
 - m: het knooppunt onder de muis uit- of inschakelen

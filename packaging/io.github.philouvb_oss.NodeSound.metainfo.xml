@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tells software centres and AppImage managers what NodeSound is. Each version
+     needs its line in <releases>: build-appimage.sh checks it. -->
+<component type="desktop-application">
+  <id>io.github.philouvb_oss.NodeSound</id>
+  <name>NodeSound</name>
+  <summary>Edit voices, podcasts and the sound of videos with nodes</summary>
+  <summary xml:lang="fr">Montez voix, podcasts et sons de vidéos avec des nœuds</summary>
+  <summary xml:lang="nl">Bewerk stemmen, podcasts en videogeluid met knooppunten</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.philouvb_oss">
+    <name>philouvb-oss</name>
+  </developer>
+  <description>
+    <p>NodeSound is an audio editor in which each effect is a box, wired to the next one. The files are never changed: every setting can be corrected at any time.</p>
+    <p xml:lang="fr">NodeSound est un éditeur audio où chaque effet est une boîte, reliée à la suivante. Les fichiers ne sont jamais modifiés : chaque réglage peut être corrigé à tout moment.</p>
+    <p xml:lang="nl">NodeSound is een audio-editor waarin elk effect een vak is, verbonden met het volgende. De bestanden worden nooit gewijzigd: elke instelling kan op elk moment worden aangepast.</p>
+    <ul>
+      <li>Recording from a microphone, noise reduction, gate, compressor and de-esser</li>
+      <li xml:lang="fr">Enregistrement au micro, réduction de bruit, gate, compresseur et dé-esseur</li>
+      <li xml:lang="nl">Opnemen met een microfoon, ruisonderdrukking, gate, compressor en de-esser</li>
+      <li>Music that goes down under the voice, and loudness for podcasts, the web and TV</li>
+      <li xml:lang="fr">Musique qui baisse sous la voix, et volume perçu pour podcast, web et télévision</li>
+      <li xml:lang="nl">Muziek die zachter wordt onder de stem, en luidheid voor podcast, web en tv</li>
+      <li>Export with title, chapters and cover image, to sound files and videos</li>
+      <li xml:lang="fr">Export avec titre, chapitres et image de couverture, en fichiers son et vidéos</li>
+      <li xml:lang="nl">Export met titel, hoofdstukken en omslag, naar geluidsbestanden en video's</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">nodesound.desktop</launchable>
+  <provides>
+    <binary>nodesound</binary>
+  </provides>
+  <url type="homepage">https://github.com/philouvb-oss/NodeSound</url>
+  <url type="bugtracker">https://github.com/philouvb-oss/NodeSound/issues</url>
+  <url type="vcs-browser">https://github.com/philouvb-oss/NodeSound</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A voice with music that goes down under it</caption>
+      <caption xml:lang="fr">Une voix avec une musique qui baisse dessous</caption>
+      <caption xml:lang="nl">Een stem met muziek die eronder zachter wordt</caption>
+      <image>https://raw.githubusercontent.com/philouvb-oss/NodeSound/main/packaging/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.11.0" date="2026-12-25"/>
+    <release version="0.10.0" date="2026-12-25"/>
+    <release version="0.9.0" date="2026-12-25"/>
+    <release version="0.8.0" date="2026-12-25"/>
+  </releases>
+</component>

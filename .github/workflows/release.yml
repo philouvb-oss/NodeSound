@@ -26,11 +26,21 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg libasound2-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libxkbcommon-x11-0
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev libxkbcommon-x11-0 appstream
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
+      - name: Check the description for software centres
+        run: appstreamcli validate --no-net packaging/io.github.philouvb_oss.NodeSound.metainfo.xml
       - run: packaging/build-appimage.sh
+      - name: Check that the AppImage can be updated
+        run: |
+          cd dist
+          file=$(ls NodeSound-*.AppImage)
+          # The name looked for by update tools, and the file it leads to.
+          case "$file.zsync" in NodeSound-*-x86_64.AppImage.zsync) ;; *) exit 1 ;; esac
+          grep -a -m1 "^URL: $file$" "$file.zsync"
+          grep -a -m1 "^SHA-1: $(sha1sum "$file" | cut -d' ' -f1)$" "$file.zsync"
       - name: Check that error reports can name functions
         run: test "$(nm target/AppDir/usr/bin/nodesound | grep -c ns_media)" -gt 0
       - name: Create a test sound and a test video
@@ -122,4 +132,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --notes "Download the AppImage, make it executable and run it. It needs x86_64 Linux with glibc 2.39 or later. It contains FFmpeg and other libraries from Ubuntu 24.04: bundled-packages.txt gives their versions, and their sources are available from https://launchpad.net/ubuntu." \
-            dist/*.AppImage dist/bundled-packages.txt
+            dist/*.AppImage dist/*.AppImage.zsync dist/bundled-packages.txt
