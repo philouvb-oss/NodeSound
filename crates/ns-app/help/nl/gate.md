@@ -15,7 +15,7 @@ Hij luistert 5 ms vooruit: met een aanzettijd van 5 ms of minder blijft het begi
 
 Verhoog de drempel tot het geruis tussen de zinnen zachter wordt, en verlaag hem weer wat als het einde van woorden wegvalt. Bij een stem klinkt ongeveer 20 dB verzwakking natuurlijker dan stilte.
 
-Het geruis onder de stem blijft: hij werkt alleen als niemand spreekt. Zet hem vóór een Compressor, die het geruis zou versterken.
+Het geruis onder de stem blijft: hij werkt alleen als niemand spreekt. Een Ruisonderdrukking ervoor zorgt daarvoor. Zet hem vóór een Compressor, die het geruis zou versterken.
 
 ## Voorbeeld
 Audiobestand van een stem > Noise gate (drempel -45 dB, verzwakking 20 dB) > Compressor > Uitgang.

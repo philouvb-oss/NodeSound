@@ -125,6 +125,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
             mid_frequency: 1_000.0,
             high: 0.0,
         },
+        NodeKind::Denoise { strength: 0.9 },
         NodeKind::Gate {
             threshold: -45.0,
             reduction: 20.0,
@@ -254,6 +255,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Normalize { .. } => t!("node.normalize"),
+        NodeKind::Denoise { .. } => t!("node.denoise"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
@@ -1073,6 +1075,18 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
                 row(ui, "eq.high", gain_slider(high));
             }),
+            NodeKind::Denoise { strength } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        ui.label(t!("denoise.strength"));
+                        ui.add(percent_slider(strength, 1.0));
+                    });
+                    if !disabled {
+                        rendering_state(ui, self.stretches.state(id));
+                    }
+                });
+            }
             NodeKind::Normalize {
                 measure,
                 peak,

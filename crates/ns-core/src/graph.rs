@@ -209,6 +209,10 @@ pub enum NodeKind {
         #[serde(default)]
         ceiling: Option<f32>,
     },
+    /// Removes the noise around a voice. `strength` goes from 0 to 1.
+    Denoise {
+        strength: f32,
+    },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
         time: f32,
@@ -319,6 +323,7 @@ impl NodeKind {
             | Self::Compressor { .. }
             | Self::Limiter { .. }
             | Self::Normalize { .. }
+            | Self::Denoise { .. }
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter
@@ -355,6 +360,7 @@ impl NodeKind {
                 | Self::Reverse
                 | Self::Loop { .. }
                 | Self::Normalize { .. }
+                | Self::Denoise { .. }
         )
     }
 

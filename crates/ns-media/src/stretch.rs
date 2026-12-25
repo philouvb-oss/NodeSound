@@ -7,7 +7,7 @@ use ffmpeg_next::{ChannelLayout, frame, software::resampling};
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan, analysis::Normalization, normalize::normalize};
 use rubberband::{Options, Stretcher};
 
-use crate::{MAX_SAMPLES, MediaError, PLANAR_F32};
+use crate::{MAX_SAMPLES, MediaError, PLANAR_F32, denoise};
 
 /// An hour: longer sounds are not transformed.
 const MAX_SECONDS: u64 = 3600;
@@ -90,6 +90,7 @@ pub fn render_ahead(
             applied = Some(normalize(&mut input, measure, peak, lufs, ceiling));
             input
         }
+        NodeKind::Denoise { strength } => denoise::voice(input, strength)?,
         // The engine repeats it: once is enough in memory.
         NodeKind::Loop { .. } => input,
         _ => input,
@@ -102,7 +103,7 @@ pub fn render_ahead(
 
 /// Plays `audio` `speed` times as fast, pitch included: its samples are read
 /// as if recorded at another rate, then converted back.
-fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, MediaError> {
+pub(crate) fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, MediaError> {
     let frames = audio.frames();
     if frames == 0 || speed == 1.0 {
         return Ok(audio);
@@ -438,7 +439,14 @@ mod tests {
 
     #[test]
     fn an_unwired_node_gives_nothing() {
-        for kind in [pitch(3.0), NodeKind::Reverse, twice(), normalize(0.0)] {
+        let denoise = NodeKind::Denoise { strength: 1.0 };
+        for kind in [
+            pitch(3.0),
+            NodeKind::Reverse,
+            twice(),
+            normalize(0.0),
+            denoise,
+        ] {
             let mut graph = chain(&[kind]);
             graph.connections.clear();
             assert_eq!(result(&graph).frames(), 0);

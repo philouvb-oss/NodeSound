@@ -15,7 +15,7 @@ Il écoute 5 ms à l'avance : avec une attaque de 5 ms ou moins, le début des m
 
 Pour le régler, montez le seuil jusqu'à ce que le bruit baisse entre les phrases, puis redescendez un peu si la fin des mots est coupée. Sur une voix, environ 20 dB de réduction sonnent plus naturel que le silence.
 
-Le bruit sous la voix reste : il n'agit que lorsque personne ne parle. Placez-le avant un Compresseur, qui remonterait le bruit.
+Le bruit sous la voix reste : il n'agit que lorsque personne ne parle. Une Réduction de bruit placée avant s'en charge. Placez-le avant un Compresseur, qui remonterait le bruit.
 
 ## Exemple
 Fichier audio d'une voix > Noise gate (seuil -45 dB, réduction 20 dB) > Compresseur > Sortie.
