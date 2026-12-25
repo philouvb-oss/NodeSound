@@ -109,6 +109,11 @@ Green wires carry sound, orange wires carry controls. An LFO or an envelope
 drives the volume of a gain or an oscillator, the pitch of an oscillator, the
 frequency of a filter or the panning.
 
+## Add files
+
+Copy files in a file manager and press Ctrl+V over the editor, or use *File >
+Add files…*: each becomes a node. On X11, they can also be dropped on the window.
+
 ## Copy and paste
 
 Shift+click nodes, or Shift+drag around them, to select them. Ctrl+C, Ctrl+X and

@@ -11,6 +11,8 @@ name = "nodesound"
 path = "src/main.rs"
 
 [dependencies]
+# Already used by eframe, which does not give the copied files.
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
 clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.37", features = ["persistence"] }
 egui-snarl = "0.13"

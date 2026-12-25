@@ -2458,6 +2458,7 @@ dependencies = [
 name = "ns-app"
 version = "0.9.0"
 dependencies = [
+ "arboard",
  "clap",
  "eframe",
  "egui-snarl",

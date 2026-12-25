@@ -18,6 +18,7 @@ use crate::{
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
     export::Export,
+    files,
     help::{self, Help},
     history::History,
     library::{Library, State},
@@ -31,7 +32,10 @@ use crate::{
     theme::Theme,
     tidy::{self, tidy},
     videos::Videos,
-    viewer::{DUPLICATE, PASTE, REMOVE, Viewer, add_node_menu, edit_menu, editor_style},
+    viewer::{
+        DUPLICATE, MEDIA_EXTENSIONS, PASTE, REMOVE, VIDEO_EXTENSIONS, Viewer, add_node_menu,
+        edit_menu, editor_style,
+    },
     views::Views,
 };
 
@@ -40,6 +44,8 @@ const THEME_KEY: &str = "theme";
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
+/// Files listed in a message.
+const MAX_NAMES: usize = 10;
 /// How many passes the clipboard may take to come.
 const PASTE_WAIT: u64 = 10;
 /// The least zoom of the editor.
@@ -120,6 +126,10 @@ pub struct App {
     /// The clipboard has been asked for, at which pass: where its nodes go, or
     /// None for the middle of the view.
     paste: Option<(u64, Option<Pos2>)>,
+    /// The paste key is down, and gave something or was typed alone.
+    paste_known: bool,
+    /// Files to add once the editor is drawn, in the middle of the view.
+    new_files: Vec<PathBuf>,
     /// Changes with the project: the editor remembers the selected nodes by
     /// their numbers, which are those of other nodes in another project.
     editor: u32,
@@ -418,6 +428,14 @@ impl App {
                 {
                     self.collect_in(folder, &ctx);
                 }
+                if ui.button(t!("menu.add_files")).clicked() {
+                    let sounds_and_videos = [MEDIA_EXTENSIONS, VIDEO_EXTENSIONS].concat();
+                    let chosen = rfd::FileDialog::new()
+                        .add_filter(t!("dialog.media_files"), &sounds_and_videos)
+                        .add_filter(t!("dialog.all_files"), &["*"])
+                        .pick_files();
+                    self.new_files = chosen.unwrap_or_default();
+                }
                 ui.separator();
                 if item(ui, "menu.export", &EXPORT) {
                     self.start_export(&ctx);
@@ -662,8 +680,79 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Asks for what is in the clipboard. It comes in a later frame.
+    /// Adds a node per file, from `position` in the graph. A project alone is
+    /// opened instead.
+    fn add_files(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>, position: Pos2) {
+        if let [path] = &paths[..]
+            && path.is_file()
+            && path.extension().is_some_and(|found| found == EXTENSION)
+        {
+            self.request(Action::OpenRecent(paths.remove(0)), ctx);
+            return;
+        }
+        let refused = files::add(&mut self.snarl, paths, position.round());
+        if !refused.is_empty() {
+            let mut lines = vec![t!("error.add_files").into_owned()];
+            let shown = refused.iter().take(MAX_NAMES);
+            lines.extend(shown.map(|path| path.display().to_string()));
+            if refused.len() > MAX_NAMES {
+                lines.push("…".to_owned());
+            }
+            self.error = Some(lines.join("\n"));
+        }
+        ctx.request_repaint();
+    }
+
+    /// Adds the files chosen in the menu, or dropped on the window.
+    fn receive_files(&mut self, ctx: &egui::Context, area: Rect, viewer_nodes: &Nodes) {
+        let to_graph = viewer_nodes.to_global.inverse();
+        let chosen = std::mem::take(&mut self.new_files);
+        if !chosen.is_empty() {
+            self.add_files(ctx, chosen, to_graph * area.center());
+        }
+        let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        let dropped: Vec<_> = dropped.iter().map(|file| file.path().to_owned()).collect();
+        if !dropped.is_empty() && !self.modal_open() {
+            let pointer = ctx.input(|input| input.pointer.latest_pos());
+            let place = pointer.filter(|&pointer| area.contains(pointer));
+            self.add_files(ctx, dropped, to_graph * place.unwrap_or(area.center()));
+        }
+    }
+
+    /// Whether the paste key was used without giving any event, as when the
+    /// clipboard has files: only its release tells.
+    fn pasted_nothing(&mut self, ctx: &egui::Context) -> bool {
+        ctx.input(|input| {
+            let mut nothing = false;
+            for event in &input.events {
+                match event {
+                    egui::Event::Paste(_) | egui::Event::PasteImage(_) => self.paste_known = true,
+                    egui::Event::Key {
+                        key: Key::V,
+                        pressed,
+                        ..
+                    } => {
+                        nothing |= !pressed && !self.paste_known;
+                        self.paste_known = *pressed;
+                    }
+                    _ => {}
+                }
+            }
+            nothing
+        })
+    }
+
+    /// Asks for what is in the clipboard. It comes in a later frame, except
+    /// files.
     fn ask_paste(&mut self, ctx: &egui::Context, position: Option<Pos2>) {
+        let copied = files::copied();
+        if !copied.is_empty() {
+            match position {
+                Some(position) => self.add_files(ctx, copied, position),
+                None => self.new_files = copied,
+            }
+            return;
+        }
         self.paste = Some((ctx.cumulative_pass_nr(), position));
         ctx.send_viewport_cmd(ViewportCommand::RequestPaste);
         ctx.request_repaint();
@@ -680,6 +769,7 @@ impl App {
         menu: Option<(Edit, NodeId)>,
     ) {
         let from_menu = self.edit.take();
+        let pasted_nothing = self.pasted_nothing(ctx);
         if let Some((edit, node)) = menu {
             // The selection only counts if the menu is that of one of its nodes.
             let nodes = if self.selected.contains(&node) {
@@ -703,13 +793,29 @@ impl App {
         let pointer = self
             .typing_over(ctx, area)
             .map(|pointer| viewer_nodes.to_global.inverse() * pointer);
+        let middle = viewer_nodes.to_global.inverse() * area.center();
+        if pasted_nothing {
+            let copied = files::copied();
+            if !copied.is_empty() {
+                self.add_files(ctx, copied, pointer.unwrap_or(middle));
+            }
+            return;
+        }
         if let Some(text) = take_pasted(ctx) {
-            let middle = viewer_nodes.to_global.inverse() * area.center();
             let asked = self.paste.take().map(|(_, position)| position);
             let position = asked.unwrap_or(pointer).unwrap_or(middle);
             if let Some(graph) = from_text(&text) {
                 clipboard::insert(&mut self.snarl, &graph, position.round());
                 ctx.request_repaint();
+                return;
+            }
+            // Some file managers also give the files as text.
+            let mut paths = files::copied();
+            if paths.is_empty() {
+                paths = files::named(&text);
+            }
+            if !paths.is_empty() {
+                self.add_files(ctx, paths, position);
             }
             return;
         }
@@ -1115,6 +1221,7 @@ impl App {
                 self.ask_paste(&ctx, paste);
             }
             self.edit_nodes(&ctx, area, &nodes, edit);
+            self.receive_files(&ctx, area, &nodes);
             self.open_quick_add(&ctx, area, &nodes);
             self.toggle_node(&ctx, area, &nodes);
             if let (Some((wire, true)), Some(position)) = (wire, pointer) {
@@ -1774,6 +1881,102 @@ mod tests {
 
     fn duplicate_key() -> egui::Event {
         with(Modifiers::COMMAND, press(Key::D))
+    }
+
+    /// A new folder with these files, empty.
+    fn media(name: &str, files: &[&str]) -> (PathBuf, Vec<PathBuf>) {
+        let folder = projects(name, &[]);
+        let files = files.iter().map(|file| {
+            let path = folder.join(file);
+            std::fs::write(&path, "").unwrap();
+            path
+        });
+        let files = files.collect();
+        (folder, files)
+    }
+
+    #[test]
+    fn copied_files_become_nodes_under_the_pointer() {
+        let names = ["voix d\u{e9}but.WAV", "film.mp4", "notes.txt"];
+        let (folder, paths) = media("paste", &names);
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(300.0, 200.0));
+        let place = app.view.as_ref().unwrap().to_global.inverse() * pos2(300.0, 200.0);
+        // Typing a "v" is not pasting.
+        files::COPIED.set(paths.clone());
+        window(&mut app, &ctx, vec![press(Key::V), text("v")]);
+        window(&mut app, &ctx, vec![release(Key::V)]);
+        assert!(kinds(&app).is_empty());
+        // No other event than this one for files.
+        window(&mut app, &ctx, vec![release(Key::V)]);
+        let graph = to_graph(&app.snarl);
+        assert_eq!(graph.nodes.len(), 2);
+        assert!(
+            matches!(&graph.nodes[0].kind, NodeKind::File { path } if *path == paths[0].to_str().unwrap())
+        );
+        assert!(
+            matches!(&graph.nodes[1].kind, NodeKind::Video { path, .. } if *path == paths[1].to_str().unwrap())
+        );
+        assert_eq!(graph.nodes[0].pos, [place.x.round(), place.y.round()]);
+        assert!(app.error.take().expect("a message").contains("notes.txt"));
+        window(&mut app, &ctx, vec![]);
+        app.undo();
+        assert!(kinds(&app).is_empty());
+        // From the menu.
+        click_on(&mut app, &ctx, &t!("menu.edit"));
+        click_on(&mut app, &ctx, &t!("menu.paste"));
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(kinds(&app).len(), 2);
+        app.error = None;
+        window(&mut app, &ctx, vec![]);
+        // As text, after a paste that gives an event: only once.
+        files::COPIED.set(vec![]);
+        let named = paths[0].to_str().unwrap().to_owned();
+        window(&mut app, &ctx, vec![egui::Event::Paste(named)]);
+        window(&mut app, &ctx, vec![release(Key::V)]);
+        assert_eq!(kinds(&app).len(), 3);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[derive(Debug)]
+    struct Dropped(PathBuf);
+
+    impl egui::DroppedFile for Dropped {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            Err(String::new())
+        }
+    }
+
+    #[test]
+    fn dropped_files_are_added_and_a_project_opens() {
+        let (folder, paths) = media("drop", &["a.flac"]);
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(300.0, 200.0));
+        let drop = |app: &mut App, path: PathBuf| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+                dropped_files: vec![std::sync::Arc::new(Dropped(path))],
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.show(ui));
+            output.textures_delta.clear();
+        };
+        drop(&mut app, paths[0].clone());
+        assert!(matches!(kinds(&app)[..], [NodeKind::File { .. }]));
+        let project = folder.join("p.nsound");
+        ns_core::save(&project, &Graph::default()).unwrap();
+        // Asks first what to do with the work.
+        drop(&mut app, project.clone());
+        assert!(app.pending.is_some());
+        app.pending = None;
+        app.replace(Snarl::new());
+        drop(&mut app, project.clone());
+        assert_eq!(app.path, Some(project));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

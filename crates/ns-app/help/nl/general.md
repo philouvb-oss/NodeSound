@@ -11,6 +11,12 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Of zet de muis op een leeg deel en typ a (kleine letter): typ enkele letters van de naam, beweeg met de pijltjes en druk op Enter. Escape sluit de lijst.
 - Of gebruik het menu Knooppunt toevoegen.
 
+## Bestanden toevoegen
+- Kopieer bestanden in uw bestandsbeheer en druk op Ctrl+V boven de editor: elk wordt een knooppunt Audiobestand of Video, onder elkaar.
+- Of kies Bestand > Bestanden toevoegen, dat er meerdere tegelijk neemt.
+- Een project (.nsound) dat alleen wordt geplakt, wordt geopend.
+- Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
+
 ## Knooppunten kopiëren
 - Shift en een klik selecteren een knooppunt, en nog een klik voegt er een toe; Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Ctrl en een klik op de achtergrond heffen de selectie op.
 - Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.
