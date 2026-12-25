@@ -1,17 +1,24 @@
 //! The window that records from a microphone.
 
 use std::{
+    collections::HashMap,
     env,
     fs::{self, File},
     path::{Path, PathBuf},
+    thread::{self, JoinHandle},
 };
 
-use eframe::egui::{self, Rect, RichText, Sense, Ui, vec2};
-use ns_audio::{Microphone, Recorder, Take, microphones};
+use eframe::{
+    Storage,
+    egui::{self, Rect, RichText, Sense, Ui, vec2},
+};
+use ns_audio::{AudioError, Microphone, Over, Recorder, Take, measure, microphones};
 use ns_core::{DEFAULT_SAMPLE_RATE, analysis::decibels};
 use rust_i18n::t;
 
-use crate::{collect::numbered, format::duration, theme::Colors};
+use crate::{collect::numbered, format::duration, playback::Playback, theme::Colors};
+
+const KEY: &str = "record";
 
 /// Levels shown, in dB: from this one to 0.
 const LOWEST: f32 = -60.0;
@@ -19,11 +26,15 @@ const LOWEST: f32 = -60.0;
 const FALL: f32 = 40.0;
 /// Seconds for which a sound that was too loud is told.
 const WARNING: f64 = 2.0;
+/// Corrections of the delay that can be chosen, in ms.
+const CORRECTIONS: std::ops::RangeInclusive<f64> = -50.0..=500.0;
 
 /// A take that ended.
 pub struct Taken {
     /// None if nothing was recorded.
     pub path: Option<PathBuf>,
+    /// Where it starts in the project, in seconds, if recorded over it.
+    pub at: Option<f64>,
     /// What went wrong.
     pub message: Option<String>,
 }
@@ -37,27 +48,45 @@ struct Window {
     /// Level shown, in dB.
     level: f32,
     too_loud: Option<f64>,
+    /// The delay being measured, for a microphone.
+    measuring: Option<(String, JoinHandle<Measured>)>,
+    /// What the last measure gave, to tell.
+    measured: Option<String>,
+}
+
+type Measured = Result<Option<f64>, AudioError>;
+
+/// What is remembered from one take to the next.
+#[derive(Default)]
+struct Choices {
+    /// A microphone, by its id.
+    microphone: Option<String>,
+    stereo: bool,
+    /// The project is heard during the take.
+    over: bool,
+    /// By microphone, how much later it is than the system tells, in ms.
+    corrections: HashMap<String, f64>,
 }
 
 #[derive(Default)]
 pub struct Record {
     window: Option<Window>,
-    /// Remembered from one take to the next: a microphone, by its id.
-    chosen: Option<String>,
-    stereo: bool,
+    choices: Choices,
 }
 
 impl Window {
-    fn connect(&mut self, chosen: Option<&str>, stereo: bool) {
+    fn connect(&mut self, choices: &Choices) {
         // One microphone at a time: the last one is closed first.
         self.recorder = Err(String::new());
         self.level = LOWEST;
         self.too_loud = None;
-        self.recorder = match pick(&self.microphones, chosen) {
-            Some(microphone) => {
-                Recorder::new(microphone, if stereo { 2 } else { 1 }, DEFAULT_SAMPLE_RATE)
-                    .map_err(|error| format!("{}\n{error}", t!("record.no_access")))
-            }
+        self.recorder = match pick(&self.microphones, choices.microphone.as_deref()) {
+            Some(microphone) => Recorder::new(
+                microphone,
+                if choices.stereo { 2 } else { 1 },
+                DEFAULT_SAMPLE_RATE,
+            )
+            .map_err(|error| format!("{}\n{error}", t!("record.no_access"))),
             None => Err(t!("record.none").into_owned()),
         };
     }
@@ -74,6 +103,39 @@ impl Window {
         if peak >= 0.999 {
             self.too_loud = Some(time);
         }
+    }
+
+    /// Closes the microphone, and measures its delay in a thread.
+    fn measure_delay(&mut self, choices: &Choices) {
+        if let Some(microphone) = pick(&self.microphones, choices.microphone.as_deref()) {
+            let microphone = microphone.clone();
+            self.recorder = Err(t!("record.measuring").into_owned());
+            self.measured = None;
+            let id = microphone.id.clone();
+            let work = move || measure(&microphone, DEFAULT_SAMPLE_RATE);
+            self.measuring = Some((id, thread::spawn(work)));
+        }
+    }
+
+    /// Keeps the delay once it is measured, and opens the microphone again.
+    fn end_measure(&mut self, choices: &mut Choices) {
+        let Some((id, work)) = self.measuring.take() else {
+            return;
+        };
+        if !work.is_finished() {
+            self.measuring = Some((id, work));
+            return;
+        }
+        self.measured = Some(match work.join() {
+            Ok(Ok(Some(delay))) => {
+                let delay = (delay * 1e4).round() / 10.0;
+                choices.corrections.insert(id, delay);
+                t!("record.measured", delay = delay).into_owned()
+            }
+            Ok(Err(error)) => format!("{}\n{error}", t!("record.no_access")),
+            _ => t!("record.not_heard").into_owned(),
+        });
+        self.connect(choices);
     }
 
     /// Ends the running take, if any.
@@ -115,6 +177,7 @@ fn taken(path: PathBuf, take: Take, failed: bool) -> Taken {
     };
     Taken {
         path,
+        at: take.at,
         message: (!lines.is_empty()).then(|| lines.join("\n\n")),
     }
 }
@@ -179,6 +242,30 @@ fn new_file(folder: &Path) -> Result<(PathBuf, File), String> {
 }
 
 impl Record {
+    pub fn load(storage: &dyn Storage) -> Self {
+        let known = eframe::get_value(storage, KEY).unwrap_or_default();
+        let (microphone, stereo, over, corrections) = known;
+        Self {
+            window: None,
+            choices: Choices {
+                microphone,
+                stereo,
+                over,
+                corrections,
+            },
+        }
+    }
+
+    pub fn save(&self, storage: &mut dyn Storage) {
+        let Choices {
+            microphone,
+            stereo,
+            over,
+            corrections,
+        } = &self.choices;
+        eframe::set_value(storage, KEY, &(microphone, stereo, over, corrections));
+    }
+
     pub fn is_open(&self) -> bool {
         self.window.is_some()
     }
@@ -194,8 +281,10 @@ impl Record {
             taking: None,
             level: LOWEST,
             too_loud: None,
+            measuring: None,
+            measured: None,
         };
-        window.connect(self.chosen.as_deref(), self.stereo);
+        window.connect(&self.choices);
         if let (Err(message), Some(error)) = (&mut window.recorder, error) {
             *message = format!("{message}\n{error}");
         }
@@ -215,11 +304,14 @@ impl Record {
         ctx: &egui::Context,
         project: Option<&Path>,
         colors: Colors,
+        playback: &mut Playback,
     ) -> Option<Taken> {
+        let choices = &mut self.choices;
         let window = self.window.as_mut()?;
+        window.end_measure(choices);
         let (time, elapsed) = ctx.input(|input| (input.time, input.stable_dt));
         window.measure(time, elapsed);
-        if window.recorder.is_ok() {
+        if window.recorder.is_ok() || window.measuring.is_some() {
             // The level moves all the time.
             ctx.request_repaint();
         }
@@ -234,14 +326,29 @@ impl Record {
         }
 
         let folder = folder(project);
-        let (mut start, mut stop, mut close, mut reconnect) = (false, false, false, false);
+        let (mut start, mut stop, mut close) = (false, false, false);
+        let (mut reconnect, mut measure) = (false, false);
+        let over = choices.over && playback.ready();
         let response = egui::Modal::new(egui::Id::unique("record")).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.heading(t!("record.title"));
             let recording = window.taking.is_some();
-            ui.add_enabled_ui(!recording, |ui| {
-                reconnect = input_form(ui, &window.microphones, &mut self.chosen, &mut self.stereo);
+            let busy = recording || window.measuring.is_some();
+            ui.add_enabled_ui(!busy, |ui| {
+                reconnect = input_form(ui, &window.microphones, choices);
+                ui.add_enabled_ui(playback.ready(), |ui| {
+                    ui.checkbox(&mut choices.over, t!("record.over"))
+                        .on_disabled_hover_text(t!("transport.nothing"));
+                });
+                if over {
+                    measure = delay_form(ui, &window.microphones, choices);
+                }
             });
+            if let Some(measured) = &window.measured
+                && over
+            {
+                ui.label(measured);
+            }
             ui.add_space(4.0);
             match &window.recorder {
                 Ok(recorder) => {
@@ -280,29 +387,53 @@ impl Record {
                     let ready = window.recorder.is_ok() && folder.is_some();
                     let button = egui::Button::new(t!("record.start"));
                     start = ui.add_enabled(ready, button).clicked();
-                    close = ui.button(t!("dialog.cancel")).clicked();
+                    let button = egui::Button::new(t!("dialog.cancel"));
+                    // The beeps last a few seconds.
+                    close = ui.add_enabled(!busy, button).clicked();
                 }
             });
         });
         // A click beside the window must not end a take.
-        close |= response.should_close() && window.taking.is_none();
+        close |= response.should_close() && window.taking.is_none() && window.measuring.is_none();
 
         if reconnect {
-            window.connect(self.chosen.as_deref(), self.stereo);
+            window.measured = None;
+            window.connect(choices);
+        }
+        if measure {
+            window.measure_delay(choices);
         }
         if stop {
             return self.interrupt();
         }
         if start && let (Ok(recorder), Some(folder)) = (&window.recorder, folder) {
-            match new_file(&folder) {
-                Ok((path, file)) => {
-                    recorder.start(file, longest(if self.stereo { 2 } else { 1 }));
+            let correction = pick(&window.microphones, choices.microphone.as_deref())
+                .and_then(|microphone| choices.corrections.get(&microphone.id));
+            let correction = correction.map_or(0.0, |ms| ms / 1000.0);
+            let ready = if over {
+                playback.start_take().map(|(clock, from)| {
+                    Some(Over {
+                        clock,
+                        from,
+                        correction,
+                    })
+                })
+            } else {
+                Ok(None)
+            };
+            match ready.and_then(|over| Ok((over, new_file(&folder)?))) {
+                Ok((sound, (path, file))) => {
+                    recorder.start(file, longest(if choices.stereo { 2 } else { 1 }), sound);
                     window.taking = Some(path);
+                    if over {
+                        playback.play_take();
+                    }
                 }
                 Err(message) => {
                     self.window = None;
                     return Some(Taken {
                         path: None,
+                        at: None,
                         message: Some(message),
                     });
                 }
@@ -316,12 +447,12 @@ impl Record {
 }
 
 /// Which microphone and how many sides. Returns whether something changed.
-fn input_form(
-    ui: &mut Ui,
-    microphones: &[Microphone],
-    chosen: &mut Option<String>,
-    stereo: &mut bool,
-) -> bool {
+fn input_form(ui: &mut Ui, microphones: &[Microphone], choices: &mut Choices) -> bool {
+    let Choices {
+        microphone: chosen,
+        stereo,
+        ..
+    } = choices;
     let before = (chosen.clone(), *stereo);
     egui::Grid::new("record_settings")
         .num_columns(2)
@@ -350,6 +481,31 @@ fn input_form(
             ui.end_row();
         });
     before != (chosen.clone(), *stereo)
+}
+
+/// The advice to listen to the project, and the delay of the microphone. Returns
+/// whether it is to be measured.
+fn delay_form(ui: &mut Ui, microphones: &[Microphone], choices: &mut Choices) -> bool {
+    let mut measure = false;
+    ui.weak(t!("record.headphones"));
+    if let Some(microphone) = pick(microphones, choices.microphone.as_deref()) {
+        let known = choices.corrections.get(&microphone.id).copied();
+        let mut delay = known.unwrap_or_default();
+        ui.horizontal(|ui| {
+            ui.label(t!("record.delay"));
+            let value = egui::DragValue::new(&mut delay)
+                .range(CORRECTIONS)
+                .speed(0.5)
+                .max_decimals(1)
+                .suffix(" ms");
+            if ui.add(value).changed() {
+                choices.corrections.insert(microphone.id.clone(), delay);
+            }
+            measure = ui.button(t!("record.measure")).clicked();
+        });
+        ui.weak(t!("record.measure_how"));
+    }
+    measure
 }
 
 /// From silence to the loudest, red near the end.
@@ -410,8 +566,7 @@ mod tests {
         let short = Take {
             frames: 10,
             lost: 3,
-            full: false,
-            error: None,
+            ..Take::default()
         };
         let kept = taken(first.clone(), short, true);
         assert_eq!(kept.path, Some(first));

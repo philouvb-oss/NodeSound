@@ -21,14 +21,21 @@ use cpal::{
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::{AudioError, wav::Wav};
+use crate::{AudioError, Clock, clock::nanoseconds, wav::Wav};
 
 const BUFFER: u32 = 1024;
 /// Seconds of sound held while the disk is busy.
 const HELD: usize = 8;
 const WAKE: Duration = Duration::from_millis(10);
 
+/// A take over a sound starts this long after it, so that it never starts before
+/// the sound does. In nanoseconds.
+const MARGIN: i64 = 20_000_000;
+/// Comparisons of the two clocks kept, about a minute.
+const COMPARED: usize = 6_000;
+
 /// A sound input of the computer.
+#[derive(Clone)]
 pub struct Microphone {
     /// The same from one time to the next.
     pub id: String,
@@ -61,6 +68,8 @@ pub fn microphones() -> Result<Vec<Microphone>, AudioError> {
 struct Status {
     /// Highest sample since the last look, as the bits of an `f32`.
     peak: AtomicU32,
+    /// When the first frame received was captured.
+    clock: Clock,
     /// Samples that found the queue full.
     lost: AtomicU64,
     /// Frames of the take that are in its file.
@@ -86,9 +95,22 @@ impl Status {
     }
 }
 
+/// What plays during a take.
+pub struct Over {
+    pub clock: Arc<Clock>,
+    /// The take starts there, in seconds, once it is heard.
+    pub from: f64,
+    /// Seconds by which the take is late, that the clocks do not tell.
+    pub correction: f64,
+}
+
 /// How a take ended.
 #[derive(Debug, Default)]
 pub struct Take {
+    /// Where it starts in what played, in seconds.
+    pub at: Option<f64>,
+    /// What was heard, without a file.
+    pub samples: Vec<f32>,
     pub frames: u64,
     /// Samples missing in it, when the computer was too busy.
     pub lost: u64,
@@ -99,14 +121,96 @@ pub struct Take {
 }
 
 enum Order {
-    /// Writes to a file, up to a number of frames.
-    Start(File, u64),
+    /// Writes to a file, up to a number of frames. Without a file, keeps the
+    /// samples.
+    Start(Option<File>, u64, Option<Over>),
     Stop(mpsc::Sender<Take>),
+}
+
+enum Target {
+    File(Wav),
+    /// Interleaved samples, with the number of channels.
+    Memory(Vec<f32>, usize),
+}
+
+impl Target {
+    fn frames(&self) -> u64 {
+        match self {
+            Self::File(wav) => wav.frames(),
+            Self::Memory(samples, channels) => (samples.len() / channels) as u64,
+        }
+    }
+
+    fn write(&mut self, samples: impl Iterator<Item = f32>) -> io::Result<()> {
+        match self {
+            Self::File(wav) => return wav.write(samples),
+            Self::Memory(kept, _) => kept.extend(samples),
+        }
+        Ok(())
+    }
+}
+
+/// Places a take in what plays.
+struct Sync {
+    over: Over,
+    sample_rate: u32,
+    /// How long the sound was heard before the microphone gave its first frame,
+    /// each time it was looked at.
+    seen: Vec<i64>,
+    /// First frame of the take, among those of the microphone.
+    first: Option<u64>,
+}
+
+impl Sync {
+    fn new(over: Over, sample_rate: u32) -> Self {
+        Self {
+            over,
+            sample_rate,
+            seen: Vec::new(),
+            first: None,
+        }
+    }
+
+    /// Frames to skip among those that follow `frame`. None if the sound is not
+    /// heard yet.
+    fn skip(&mut self, frame: u64, status: &Status) -> Option<u64> {
+        let now = self.over.clock.get().zip(status.clock.get());
+        let ahead = now.map(|(heard, captured)| captured - heard);
+        if let Some(ahead) = ahead
+            && self.seen.len() < COMPARED
+        {
+            self.seen.push(ahead);
+        }
+        if self.first.is_some() {
+            return Some(0);
+        }
+        let start = nanoseconds(1, 1) as f64 * (self.over.from + self.over.correction);
+        let time = nanoseconds(frame as i64, self.sample_rate) + ahead?;
+        let wait = (start as i64 + MARGIN - time).max(0).unsigned_abs();
+        let wait = u128::from(wait) * u128::from(self.sample_rate);
+        let skip = u64::try_from(wait.div_ceil(1_000_000_000)).ok()?;
+        self.first = Some(frame + skip);
+        Some(skip)
+    }
+
+    /// Where the take starts in what played, in seconds.
+    fn at(mut self) -> Option<f64> {
+        // The first delays told by the system are less exact.
+        let settled = self.seen.len() / 4;
+        let seen = &mut self.seen[settled..];
+        seen.sort_unstable();
+        let ahead = *seen.get(seen.len() / 2)?;
+        let time = nanoseconds(self.first? as i64, self.sample_rate) + ahead;
+        Some((time as f64 / 1e9 - self.over.correction).max(0.0))
+    }
 }
 
 struct Writing {
     /// None once it failed.
-    wav: Option<Wav>,
+    target: Option<Target>,
+    sync: Option<Sync>,
+    /// Frames that come before the take.
+    skip: u64,
     limit: u64,
     lost_before: u64,
     take: Take,
@@ -114,15 +218,33 @@ struct Writing {
 
 impl Writing {
     fn fail(&mut self, error: io::Error, status: &Status) {
-        self.wav = None;
+        self.target = None;
         self.take.error = Some(error);
         status.ended.store(true, Relaxed);
     }
 
-    fn write(&mut self, samples: impl Iterator<Item = f32>, channels: usize, status: &Status) {
-        let Some(wav) = &mut self.wav else {
+    /// Writes `count` samples, the first of which is in this `frame` of the microphone.
+    fn write(
+        &mut self,
+        samples: impl Iterator<Item = f32>,
+        count: usize,
+        frame: u64,
+        channels: usize,
+        status: &Status,
+    ) {
+        let Some(wav) = &mut self.target else {
             return;
         };
+        let ready = (count / channels) as u64;
+        if let Some(sync) = &mut self.sync {
+            match sync.skip(frame, status) {
+                Some(skip) => self.skip += skip,
+                None => return,
+            }
+        }
+        let skipped = self.skip.min(ready);
+        self.skip -= skipped;
+        let samples = samples.skip(skipped as usize * channels);
         let left = self.limit - wav.frames();
         let left = usize::try_from(left).unwrap_or(usize::MAX);
         let result = wav.write(samples.take(left.saturating_mul(channels)));
@@ -138,11 +260,12 @@ impl Writing {
     }
 
     fn finish(mut self, status: &Status) -> Take {
-        if let Some(wav) = self.wav.take()
-            && let Err(error) = wav.finish()
-        {
-            self.take.error = Some(error);
+        match self.target.take() {
+            Some(Target::File(wav)) => self.take.error = wav.finish().err(),
+            Some(Target::Memory(samples, _)) => self.take.samples = samples,
+            None => {}
         }
+        self.take.at = self.sync.take().and_then(Sync::at);
         self.take.lost = status.lost.load(Relaxed) - self.lost_before;
         self.take
     }
@@ -157,29 +280,42 @@ fn work(
     sample_rate: u32,
 ) {
     let mut writing: Option<Writing> = None;
+    // Frames received so far.
+    let mut taken = 0;
     loop {
         let order = orders.recv_timeout(WAKE);
         // What came before the order.
         let ready = queue.slots() - queue.slots() % usize::from(channels);
         if let Ok(chunk) = queue.read_chunk(ready) {
-            match &mut writing {
-                Some(writing) => writing.write(chunk.into_iter(), channels.into(), status),
-                None => chunk.commit_all(),
+            if let Some(writing) = &mut writing {
+                // Those lost were received too.
+                let lost = status.lost.load(Relaxed) / u64::from(channels);
+                let (one, other) = chunk.as_slices();
+                let samples = one.iter().chain(other).copied();
+                writing.write(samples, ready, taken + lost, channels.into(), status);
             }
+            // Even those that were not used.
+            chunk.commit_all();
+            taken += (ready / usize::from(channels)) as u64;
         }
         match order {
-            Ok(Order::Start(file, limit)) => {
+            Ok(Order::Start(file, limit, over)) => {
                 status.frames.store(0, Relaxed);
                 status.ended.store(false, Relaxed);
                 let mut started = Writing {
-                    wav: None,
+                    target: None,
+                    sync: over.map(|over| Sync::new(over, sample_rate)),
+                    skip: 0,
                     limit,
                     lost_before: status.lost.load(Relaxed),
                     take: Take::default(),
                 };
-                match Wav::new(file, channels, sample_rate) {
-                    Ok(wav) => started.wav = Some(wav),
-                    Err(error) => started.fail(error, status),
+                match file.map(|file| Wav::new(file, channels, sample_rate)) {
+                    Some(Ok(wav)) => started.target = Some(Target::File(wav)),
+                    Some(Err(error)) => started.fail(error, status),
+                    None => {
+                        started.target = Some(Target::Memory(Vec::new(), channels.into()));
+                    }
                 }
                 writing = Some(started);
             }
@@ -222,9 +358,16 @@ impl Recorder {
             buffer_size: BufferSize::Fixed(BUFFER),
         };
         let (shared, errors) = (recorder.status.clone(), recorder.status.clone());
+        let mut received = 0;
         let stream = microphone.device.build_input_stream(
             config,
-            move |samples: &[f32], _| shared.receive(samples, &mut queue),
+            move |samples: &[f32], info| {
+                let time = info.timestamp();
+                let delay = time.callback.duration_since(time.capture);
+                shared.clock.captured(received, sample_rate, delay);
+                received += (samples.len() / usize::from(channels)) as i64;
+                shared.receive(samples, &mut queue);
+            },
             move |error| {
                 // The other kinds leave the stream running.
                 if matches!(
@@ -266,10 +409,16 @@ impl Recorder {
         }
     }
 
-    /// Records into `file`, which is empty, `limit` frames at most.
-    pub fn start(&self, file: File, limit: u64) {
+    /// Records into `file`, which is empty, `limit` frames at most. The take may
+    /// be placed in what plays: it starts once this is heard.
+    pub fn start(&self, file: File, limit: u64, over: Option<Over>) {
         self.status.ended.store(false, Relaxed);
-        self.order(Order::Start(file, limit));
+        self.order(Order::Start(Some(file), limit, over));
+    }
+
+    /// Keeps what is heard until [`Self::stop`], without a file.
+    pub(crate) fn listen(&self, over: Over) {
+        self.order(Order::Start(None, u64::MAX, Some(over)));
     }
 
     /// Ends the take, once its file is complete.
@@ -353,7 +502,7 @@ mod tests {
         wait(|| queue.slots() == queue.buffer().capacity());
         assert_eq!(recorder.peak(), 0.9);
         assert_eq!(recorder.peak(), 0.0);
-        recorder.start(target, u64::MAX);
+        recorder.start(target, u64::MAX, None);
         let sound: Vec<f32> = (0..9_000).map(|i| (i as f32 / 9_000.0) - 0.5).collect();
         // The order is taken first.
         thread::sleep(5 * WAKE);
@@ -375,7 +524,7 @@ mod tests {
     fn a_take_can_be_read_before_its_end() {
         let (recorder, mut queue) = Recorder::without_device(1, RATE);
         let (path, target) = file("crash");
-        recorder.start(target, u64::MAX);
+        recorder.start(target, u64::MAX, None);
         thread::sleep(5 * WAKE);
         for _ in 0..3 {
             recorder.status.receive(&[0.25; RATE as usize], &mut queue);
@@ -395,7 +544,7 @@ mod tests {
     fn a_take_ends_at_its_limit_and_lost_samples_are_counted() {
         let (recorder, mut queue) = Recorder::without_device(1, RATE);
         let (path, target) = file("limit");
-        recorder.start(target, 1_000);
+        recorder.start(target, 1_000, None);
         thread::sleep(5 * WAKE);
         recorder.status.receive(&[0.1; 1_500], &mut queue);
         wait(|| recorder.ended());
@@ -410,12 +559,80 @@ mod tests {
     }
 
     #[test]
+    fn a_take_over_a_sound_knows_where_it_starts() {
+        let (recorder, mut queue) = Recorder::without_device(2, RATE);
+        let second = 1_000_000_000;
+        // Received before the take.
+        recorder.status.receive(&[0.0; 200], &mut queue);
+        wait(|| queue.slots() == queue.buffer().capacity());
+        let clock = Arc::new(Clock::default());
+        recorder.status.clock.set(5 * second);
+        recorder.listen(Over {
+            clock: clock.clone(),
+            from: 2.0,
+            correction: 0.05,
+        });
+        thread::sleep(5 * WAKE);
+        // Each frame holds its number. Not kept: nothing plays yet.
+        let frames = |range: std::ops::Range<u32>| -> Vec<f32> {
+            range.flat_map(|frame| [frame as f32; 2]).collect()
+        };
+        recorder.status.receive(&frames(100..5_000), &mut queue);
+        wait(|| queue.slots() == queue.buffer().capacity());
+        // What plays started 3 s before the microphone: 2.05 s of it are past,
+        // the take can start at once.
+        clock.set(2 * second);
+        recorder.status.receive(&frames(5_000..6_000), &mut queue);
+        let take = recorder.stop();
+        assert!(
+            take.samples == frames(5_000..6_000),
+            "{} {:?}",
+            take.samples.len(),
+            take.samples.first()
+        );
+        let at = 5_000.0 / f64::from(RATE) + 3.0 - 0.05;
+        assert!((take.at.unwrap() - at).abs() < 1e-6);
+
+        // Now 1.9 s before: the take waits for the right frame.
+        clock.clear();
+        recorder.listen(Over {
+            clock: clock.clone(),
+            from: 2.0,
+            correction: 0.05,
+        });
+        thread::sleep(5 * WAKE);
+        clock.set(5 * second - 19 * second / 10);
+        recorder.status.receive(&frames(6_000..9_000), &mut queue);
+        recorder.status.receive(&frames(9_000..12_000), &mut queue);
+        let take = recorder.stop();
+        // 2.05 s and the margin, less 1.9 s.
+        assert!(
+            take.samples == frames(8_160..12_000),
+            "{} {:?}",
+            take.samples.len(),
+            take.samples.first()
+        );
+        assert!((take.at.unwrap() - 2.02).abs() < 1e-6);
+
+        // Nothing was heard.
+        clock.clear();
+        recorder.listen(Over {
+            clock,
+            from: 0.0,
+            correction: 0.0,
+        });
+        recorder.status.receive(&frames(0..100), &mut queue);
+        let take = recorder.stop();
+        assert!(take.at.is_none() && take.samples.is_empty());
+    }
+
+    #[test]
     fn a_file_that_cannot_be_written_ends_the_take() {
         let (recorder, _queue) = Recorder::without_device(1, RATE);
         let (path, target) = file("full");
         drop(target);
         // Opened for reading only.
-        recorder.start(File::open(&path).unwrap(), 1_000);
+        recorder.start(File::open(&path).unwrap(), 1_000, None);
         wait(|| recorder.ended());
         assert!(recorder.stop().error.is_some());
         fs::remove_file(path).unwrap();

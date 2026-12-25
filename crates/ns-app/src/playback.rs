@@ -8,7 +8,7 @@ use std::{
 };
 
 use eframe::egui::{self, Key, Modifiers, Rect, Sense, Stroke, pos2, style::HandleShape, vec2};
-use ns_audio::Player;
+use ns_audio::{Clock, Player};
 use ns_core::{AudioBuffer, Connection, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use rust_i18n::t;
 
@@ -79,6 +79,8 @@ pub struct Playback {
     sent: Option<(u64, u64)>,
     /// The button that records was clicked.
     record: bool,
+    /// Where the take being recorded over the sound started.
+    take: Option<u64>,
     /// While the part is drawn or changed by the mouse, its other end.
     anchor: Option<u64>,
 }
@@ -148,7 +150,9 @@ impl Playback {
                 // Build it again on the next frame.
                 self.sound = None;
             }
-            let region = self.region().filter(|_| self.looping);
+            // A take goes on past the part to repeat.
+            let looping = self.looping && self.take.is_none();
+            let region = self.region().filter(|_| looping);
             if let Some(player) = &mut self.player
                 && self.sent != region
                 && player.set_region(region)
@@ -284,6 +288,44 @@ impl Playback {
     pub fn pause(&mut self) {
         if let Some(player) = &mut self.player {
             player.pause();
+        }
+    }
+
+    /// Whether there is a sound to listen to.
+    pub fn ready(&self) -> bool {
+        self.frames > 0
+    }
+
+    /// Gets ready to play from the current position for a take. Returns the clock
+    /// of the player and this position, in seconds.
+    pub fn start_take(&mut self) -> Result<(Arc<Clock>, f64), String> {
+        let position = self.position();
+        // Playing from the end starts over.
+        let start = if position < self.frames { position } else { 0 };
+        self.open()?;
+        self.seek(start);
+        self.take = Some(start);
+        self.send();
+        let Some(player) = &self.player else {
+            return Err(t!("error.device").into_owned());
+        };
+        Ok((
+            player.clock(),
+            start as f64 / f64::from(DEFAULT_SAMPLE_RATE),
+        ))
+    }
+
+    pub fn play_take(&mut self) {
+        if let Some(player) = &mut self.player {
+            player.play();
+        }
+    }
+
+    /// Goes back where the take started, if one was recorded over the sound.
+    pub fn end_take(&mut self) {
+        if let Some(start) = self.take.take() {
+            self.pause();
+            self.seek(start);
         }
     }
 

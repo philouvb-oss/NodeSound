@@ -136,6 +136,9 @@ pub struct App {
     paste_known: bool,
     /// Files to add once the editor is drawn, in the middle of the view.
     new_files: Vec<PathBuf>,
+    /// A take to add, with where it starts in the sound of the project, in
+    /// seconds.
+    new_take: Option<(PathBuf, f64)>,
     /// Changes with the project: the editor remembers the selected nodes by
     /// their numbers, which are those of other nodes in another project.
     editor: u32,
@@ -163,6 +166,7 @@ impl App {
         let mut app = Self {
             theme,
             recent: cc.storage.map(Recent::load).unwrap_or_default(),
+            record: cc.storage.map(Record::load).unwrap_or_default(),
             recovery: Recovery::new(
                 eframe::storage_dir(crate::APP_ID).map(|folder| folder.join("recovery")),
             ),
@@ -518,7 +522,11 @@ impl App {
 
     /// Adds what was recorded, in the middle of the view.
     fn use_take(&mut self, taken: Taken) {
-        self.new_files.extend(taken.path);
+        self.playback.end_take();
+        match (taken.path, taken.at) {
+            (Some(path), Some(at)) => self.new_take = Some((path, at)),
+            (path, _) => self.new_files.extend(path),
+        }
         if taken.message.is_some() {
             self.error = taken.message;
         }
@@ -530,7 +538,10 @@ impl App {
             self.record.open();
         }
         let colors = self.theme.colors(ctx);
-        if let Some(taken) = self.record.show(ctx, self.path.as_deref(), colors) {
+        if let Some(taken) = self
+            .record
+            .show(ctx, self.path.as_deref(), colors, &mut self.playback)
+        {
             self.use_take(taken);
             ctx.request_repaint();
         }
@@ -732,6 +743,10 @@ impl App {
         let chosen = std::mem::take(&mut self.new_files);
         if !chosen.is_empty() {
             self.add_files(ctx, chosen, to_graph * area.center());
+        }
+        if let Some((path, at)) = self.new_take.take() {
+            files::add_take(&mut self.snarl, &path, at, to_graph * area.center());
+            ctx.request_repaint();
         }
         let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         let dropped: Vec<_> = dropped.iter().map(|file| file.path().to_owned()).collect();
@@ -1255,6 +1270,7 @@ impl eframe::App for App {
         storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
         storage.set_string(THEME_KEY, self.theme.code().to_owned());
         self.recent.save(storage);
+        self.record.save(storage);
     }
 
     fn on_exit(&mut self) {
@@ -1919,15 +1935,34 @@ mod tests {
         let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
         let path = std::env::temp_dir().join(format!("nodesound-take-{}.wav", std::process::id()));
         std::fs::write(&path, "").unwrap();
+        let kind = NodeKind::File {
+            path: path.to_str().unwrap().to_owned(),
+        };
+        // Recorded over the project: at its place, in one step to undo.
         app.use_take(Taken {
             path: Some(path.clone()),
+            at: Some(2.5),
             message: None,
         });
         window(&mut app, &ctx, vec![]);
         window(&mut app, &ctx, vec![]);
-        let kind = NodeKind::File {
-            path: path.to_str().unwrap().to_owned(),
+        let graph = to_graph(&app.snarl);
+        let offset = NodeKind::Offset {
+            before: 2.5,
+            after: 0.0,
         };
+        assert!(graph.nodes.iter().map(|n| &n.kind).eq([&kind, &offset]));
+        assert_eq!(graph.connections.len(), 1);
+        app.undo();
+        assert_eq!(app.snarl.nodes().count(), 0);
+
+        app.use_take(Taken {
+            path: Some(path.clone()),
+            at: None,
+            message: None,
+        });
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
         assert!(app.snarl.nodes().map(|node| &node.kind).eq([&kind]));
         app.undo();
         assert_eq!(app.snarl.nodes().count(), 0);

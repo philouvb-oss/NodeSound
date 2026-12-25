@@ -25,6 +25,12 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Het bestand wordt tijdens het spreken geschreven: na een crash vind je het in die map.
 - Een opname duurt hoogstens drie uur in mono, anderhalf uur in stereo.
 
+## Over het project heen opnemen
+- Vink in het opnamevenster Naar het project luisteren tijdens het opnemen aan, en draag een koptelefoon. De opname begint bij de afspeelpositie; een te herhalen deel wordt tijdens de opname niet herhaald.
+- De opname komt met een knooppunt Verschuiving dat haar op haar plaats zet. Verbind het, samen met de rest, met een Mixer.
+- Geluid doet er even over om de koptelefoon te bereiken en van de microfoon terug te komen. NodeSound verwijdert wat het systeem meldt, maar veel USB- of draadloze headsets voegen een verborgen vertraging toe. Meet die één keer: volume op de helft, een oorschelp tegen de microfoon, dan Meten. Ze wordt onthouden voor deze microfoon; meet opnieuw als je van koptelefoon verandert.
+- Komt een stem nog te laat, verhoog dan de te verwijderen vertraging; komt ze te vroeg, verlaag die dan.
+
 ## Knooppunten kopiëren
 - Een klik op een knooppunt, naast de instellingen, selecteert het; Shift en een klik voegen er nog een toe. Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Een klik op de achtergrond heft de selectie op.
 - Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.

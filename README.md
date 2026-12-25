@@ -37,7 +37,8 @@ Right-click on the canvas to add a node, or type `a` over an empty part of it
 to search for one by name. Drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.
 What reaches an output node is heard: the space bar plays and pauses. Type `i`
-and `o` where a part starts and ends, then `b` to repeat it. The 🎤 button records from a microphone.
+and `o` where a part starts and ends, then `b` to repeat it. The 🎤 button records from a
+microphone, over the project if you like.
 
 Type `m` over a node, tick its *Disabled* box or use its right-click menu to
 leave it out: sound goes through it unchanged. Do the same to enable it again.

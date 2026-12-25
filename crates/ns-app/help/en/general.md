@@ -25,6 +25,12 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - The file is written as you speak: after a crash, you will find it in that folder.
 - A take lasts three hours at most in mono, an hour and a half in stereo.
 
+## Recording over the project
+- In the recording window, check Listen to the project while recording, and wear headphones. Recording starts from the playback position; a part to repeat is not repeated during the take.
+- The take comes with an Offset node that puts it in its place. Wire it, with the rest, to a Mixer.
+- Sound takes a while to reach the headphones and to come back from the microphone. NodeSound removes what the system tells, but many USB or wireless headsets add a hidden delay. Measure it once: volume at half, an earphone against the microphone, then Measure. It is kept for this microphone; measure again if you change headphones.
+- If a voice is still late, raise the delay to remove; if it is early, lower it.
+
 ## Copying nodes
 - A click on a node, away from its settings, selects it; Shift and a click add another one. Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. A click on the background deselects everything.
 - Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.
