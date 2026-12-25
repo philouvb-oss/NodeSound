@@ -174,6 +174,12 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
             settings.format.extension()
         );
     }
+    if !graph.info.cover.is_empty() && !settings.format.keeps_cover() {
+        eprintln!(
+            "warning: {} files do not keep the cover image",
+            settings.format.extension()
+        );
+    }
     Ok(report)
 }
 

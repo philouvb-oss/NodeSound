@@ -10,7 +10,7 @@ use std::{
 
 use ns_core::{AudioBuffer, Graph, Info, NodeKind, Plan, numbered};
 
-use crate::{MediaError, Report, Settings, SourceError, export, load_heard};
+use crate::{Cover, MediaError, Report, Settings, SourceError, export, load_heard};
 
 /// Files to pass through a project.
 pub struct Batch {
@@ -79,6 +79,8 @@ pub fn run_batch(
                 path: file.display().to_string(),
                 error,
             };
+            // Before the long work.
+            Cover::wanted(batch.settings.format, &graph.info).map_err(failed)?;
             let text = file.to_str().ok_or_else(|| failed(MediaError::Path))?;
             for node in &mut graph.nodes {
                 if changing.contains(&node.id)

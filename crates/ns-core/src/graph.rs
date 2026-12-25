@@ -510,6 +510,21 @@ pub enum GraphError {
 }
 
 impl Graph {
+    /// The files of the project: those its nodes read, then its cover.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        let nodes = self.nodes.iter().filter_map(|node| node.kind.path());
+        nodes
+            .chain([self.info.cover.as_str()])
+            .filter(|path| !path.is_empty())
+    }
+
+    pub fn paths_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let nodes = self.nodes.iter_mut().filter_map(|n| n.kind.path_mut());
+        nodes
+            .chain([&mut self.info.cover])
+            .filter(|path| !path.is_empty())
+    }
+
     /// The video output in use: the first one that pictures are wired to.
     /// Returns it with the node the pictures come from.
     pub fn video_output(&self) -> Option<(u32, u32)> {

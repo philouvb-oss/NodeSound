@@ -76,6 +76,10 @@ impl Job {
                 Some(message)
             }
             Ok(Err(MediaError::Cancelled)) => None,
+            Ok(Err(MediaError::Cover { path, error })) => {
+                let reason = t!("export.cover", path = path);
+                Some(format!("{}\n{reason}\n{error}", t!("export.failed")))
+            }
             Ok(Err(error)) => Some(format!("{}\n{error}", t!("export.failed"))),
             Err(_) => Some(t!("export.failed").into_owned()),
         }
@@ -138,9 +142,8 @@ impl Export {
         let id = egui::Id::unique("export");
         self.window = match window {
             Window::Settings(plan, info) => {
-                let chapters = !info.chapters.is_empty();
                 let response =
-                    egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings, chapters));
+                    egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings, &info));
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
@@ -179,8 +182,9 @@ impl Export {
                 let copy_formats = job.copy_formats();
                 // What was chosen for another video may not do for this one.
                 keep_format_possible(settings, &copy_formats);
+                let cover = job.has_cover();
                 let response = egui::Modal::new(id).show(ctx, |ui| {
-                    video_form(ui, settings, &copy_formats, key.flatten())
+                    video_form(ui, settings, &copy_formats, key.flatten(), cover)
                 });
                 match response.inner {
                     Some(true) => {
@@ -230,16 +234,16 @@ impl Export {
     }
 }
 
-/// Returns true to export, false to cancel. `chapters` tells whether there are
-/// some to write.
-fn settings_form(ui: &mut egui::Ui, settings: &mut Settings, chapters: bool) -> Option<bool> {
+/// Returns true to export, false to cancel.
+fn settings_form(ui: &mut egui::Ui, settings: &mut Settings, info: &Info) -> Option<bool> {
     ui.heading(t!("export.title"));
     settings_grid(ui, settings);
-    if chapters && !settings.format.keeps_chapters() {
-        ui.label(t!(
-            "export.no_chapters",
-            format = settings.format.extension()
-        ));
+    let extension = settings.format.extension();
+    if !info.chapters.is_empty() && !settings.format.keeps_chapters() {
+        ui.label(t!("export.no_chapters", format = extension));
+    }
+    if !info.cover.is_empty() && !settings.format.keeps_cover() {
+        ui.label(t!("export.no_cover", format = extension));
     }
     buttons(ui, true)
 }
@@ -307,6 +311,7 @@ fn video_form(
     settings: &mut VideoSettings,
     copy_formats: &[VideoFormat],
     key_picture: Option<f64>,
+    cover: bool,
 ) -> Option<bool> {
     ui.heading(t!("export.video_title"));
     egui::Grid::new("video_export_settings")
@@ -344,6 +349,9 @@ fn video_form(
         && let Some(time) = key_picture
     {
         ui.label(t!("export.copy_start", time = duration(time)));
+    }
+    if cover {
+        ui.label(t!("export.no_cover_video"));
     }
     keep_format_possible(settings, copy_formats);
     buttons(ui, true)

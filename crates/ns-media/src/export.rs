@@ -10,7 +10,7 @@ use ffmpeg_next::{
 };
 use ns_core::{Info, Plan, engine::MAX_BLOCK};
 
-use crate::MediaError;
+use crate::{Cover, MediaError};
 
 /// The file types that can be written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,6 +78,11 @@ impl Format {
     /// Whether the chapters of the project can be written.
     pub fn keeps_chapters(self) -> bool {
         !matches!(self, Self::Wav | Self::Flac)
+    }
+
+    /// Whether the cover image of the project can be written.
+    pub fn keeps_cover(self) -> bool {
+        self != Self::Wav
     }
 
     pub fn sample_rates(self) -> &'static [u32] {
@@ -165,8 +170,8 @@ pub struct Report {
     pub clipped: u64,
 }
 
-/// Renders the whole plan into `path`, with what `info` says of it. `progress` receives the fraction done
-/// and returns false to cancel. An existing file is only replaced on success.
+/// Renders the whole plan into `path`, with what `info` says of it. `progress`
+/// receives the fraction done and returns false to cancel. An existing file is only replaced on success.
 pub fn export(
     plan: &mut Plan,
     plan_rate: u32,
@@ -179,8 +184,14 @@ pub fn export(
     if plan.frames() == 0 {
         return Err(MediaError::Silent);
     }
+    // Read first, not to find out at the end that it cannot be.
+    let cover = Cover::wanted(settings.format, info)?;
     replace_on_success(path, |partial| {
-        write(plan, plan_rate, settings, info, partial, progress)
+        let report = write(plan, plan_rate, settings, info, partial, progress)?;
+        if let Some(cover) = cover {
+            cover.write(settings.format, partial)?;
+        }
+        Ok(report)
     })
 }
 

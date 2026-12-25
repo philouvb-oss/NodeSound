@@ -59,8 +59,8 @@ fn names(graph: &Graph) -> Vec<(String, String)> {
     let mut names: Vec<(String, String)> = Vec::new();
     let mut taken = HashSet::new();
     let mut known: HashMap<PathBuf, String> = HashMap::new();
-    for path in graph.nodes.iter().filter_map(|node| node.kind.path()) {
-        if path.is_empty() || names.iter().any(|(other, _)| other == path) {
+    for path in graph.paths() {
+        if names.iter().any(|(other, _)| other == path) {
             continue;
         }
         let file = fs::canonicalize(path).unwrap_or_else(|_| path.into());
@@ -161,9 +161,9 @@ fn fill(
     Ok(Collected { project, moves })
 }
 
-/// Has the nodes of a graph read the copies.
+/// Has a graph use the copies.
 pub fn relocate(graph: &mut Graph, moves: &Moves) {
-    for path in graph.nodes.iter_mut().filter_map(|n| n.kind.path_mut()) {
+    for path in graph.paths_mut() {
         if let Some(copy) = moves.get(path) {
             path.clone_from(copy);
         }
@@ -342,6 +342,20 @@ mod tests {
             .collect();
         names.sort_unstable();
         names
+    }
+
+    #[test]
+    fn the_cover_is_collected_too() {
+        let folder = folder("cover", &["a.wav", "art/cover.jpg"]);
+        let mut graph = graph(&folder, &["a.wav"]);
+        graph.info.cover = folder.join("art/cover.jpg").to_str().unwrap().into();
+        let out = folder.join("out");
+        let collected = collect(&graph, "show", &out, &Progress::default()).unwrap();
+        let copy = out.join("show/media/cover.jpg");
+        assert_eq!(fs::read_to_string(&copy).unwrap(), "art/cover.jpg");
+        let loaded = ns_core::load(&collected.project).unwrap();
+        assert_eq!(Path::new(&loaded.info.cover), copy);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

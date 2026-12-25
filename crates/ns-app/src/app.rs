@@ -307,28 +307,26 @@ impl App {
         self.history.record(self.graph());
         self.history
             .change_all(|graph| collect::relocate(graph, moves));
-        for node in self.snarl.nodes_mut() {
-            if let Some(path) = node.kind.path_mut()
-                && let Some(copy) = moves.get(path)
-            {
-                path.clone_from(copy);
-            }
-        }
+        self.relocate(moves);
         self.saved = self.graph();
         self.recent.add(&collected.project);
         self.path = Some(collected.project);
     }
 
-    /// Has the nodes read the files where they are now. One step to undo.
-    fn move_files(&mut self, moves: &Moves) {
-        self.history.record(self.graph());
-        for node in self.snarl.nodes_mut() {
-            if let Some(path) = node.kind.path_mut()
-                && let Some(found) = moves.get(path)
-            {
-                path.clone_from(found);
+    /// Changes the paths of the files that moved.
+    fn relocate(&mut self, moves: &Moves) {
+        let nodes = self.snarl.nodes_mut().filter_map(|n| n.kind.path_mut());
+        for path in nodes.chain([&mut self.info.cover]) {
+            if let Some(moved) = moves.get(path) {
+                path.clone_from(moved);
             }
         }
+    }
+
+    /// Uses the files where they are now. One step to undo.
+    fn move_files(&mut self, moves: &Moves) {
+        self.history.record(self.graph());
+        self.relocate(moves);
         self.history.record(self.graph());
     }
 
@@ -1662,6 +1660,31 @@ mod tests {
         app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
         window(&mut app, &ctx, vec![text("m")]);
         assert!(!disabled(&app));
+    }
+
+    #[test]
+    fn the_cover_is_found_again_and_removed() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        app.info.cover = "/gone/cover.png".into();
+        app.record(&ctx);
+        app.info_window.open();
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        assert!(find(&mut app, &ctx, "cover.png").is_some());
+        // Asked for with the other missing files.
+        assert!(!app.complete());
+        app.move_files(&Moves::from([(
+            "/gone/cover.png".to_owned(),
+            "/here/cover.png".to_owned(),
+        )]));
+        assert_eq!(app.info.cover, "/here/cover.png");
+        app.undo();
+        assert_eq!(app.info.cover, "/gone/cover.png");
+        app.relink = Relink::default();
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, "Remove the image");
+        assert!(app.info.cover.is_empty());
     }
 
     #[test]
