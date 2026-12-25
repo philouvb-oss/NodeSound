@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,9 @@ const VERSION: u32 = 1;
 struct ProjectFile {
     version: u32,
     graph: Graph,
+    /// In a copy of unsaved work, the file of its project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
 }
 
 /// Only the version, so that newer files are reported as such.
@@ -37,10 +40,29 @@ pub enum ProjectError {
 }
 
 pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
+    write(path, graph, None, true)
+}
+
+/// Writes a copy of unsaved work to `path`. It remembers the file of the
+/// `project`, if it has one and its path is text.
+pub fn save_backup(path: &Path, graph: &Graph, project: Option<&Path>) -> Result<(), ProjectError> {
+    // Often written by the interface, which is not to wait for the disk.
+    write(path, graph, project, false)
+}
+
+/// `flush` makes sure that the file is on the disk before it takes the place of
+/// the old one, in case of a power cut.
+fn write(
+    path: &Path,
+    graph: &Graph,
+    project: Option<&Path>,
+    flush: bool,
+) -> Result<(), ProjectError> {
     graph.validate()?;
     let file = ProjectFile {
         version: VERSION,
         graph: graph.clone(),
+        project: project.and_then(Path::to_str).map(str::to_owned),
     };
     let json = serde_json::to_string_pretty(&file)?;
     // Write next to the target, then rename, so a failure keeps the old file.
@@ -48,13 +70,24 @@ pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
     temporary.push(".tmp");
     let mut file = fs::File::create(&temporary)?;
     file.write_all(json.as_bytes())?;
-    // On the disk before it takes the place of the old one, in case of a power cut.
-    file.sync_all()?;
+    if flush {
+        file.sync_all()?;
+    }
     fs::rename(&temporary, path)?;
     Ok(())
 }
 
 pub fn load(path: &Path) -> Result<Graph, ProjectError> {
+    Ok(read(path)?.graph)
+}
+
+/// Reads a copy of unsaved work, and the file of its project.
+pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>), ProjectError> {
+    let file = read(path)?;
+    Ok((file.graph, file.project.map(PathBuf::from)))
+}
+
+fn read(path: &Path) -> Result<ProjectFile, ProjectError> {
     let json = fs::read_to_string(path)?;
     let Header { version } = serde_json::from_str(&json)?;
     if version != VERSION {
@@ -62,7 +95,7 @@ pub fn load(path: &Path) -> Result<Graph, ProjectError> {
     }
     let file: ProjectFile = serde_json::from_str(&json)?;
     file.graph.validate()?;
-    Ok(file.graph)
+    Ok(file)
 }
 
 #[cfg(test)]

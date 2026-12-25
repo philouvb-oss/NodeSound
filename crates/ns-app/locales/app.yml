@@ -969,3 +969,53 @@ node.tempo:
   en: "Tempo"
   fr: "Tempo"
   nl: "Tempo"
+
+recovery.found:
+  en: "NodeSound did not close properly. This work was not saved:"
+  fr: "NodeSound ne s’est pas fermé normalement. Ce travail n’était pas enregistré :"
+  nl: "NodeSound is niet goed afgesloten. Dit werk was niet opgeslagen:"
+
+recovery.recover:
+  en: "Recover"
+  fr: "Récupérer"
+  nl: "Herstellen"
+
+recovery.delete:
+  en: "Delete"
+  fr: "Supprimer"
+  nl: "Verwijderen"
+
+recovery.later:
+  en: "Later"
+  fr: "Plus tard"
+  nl: "Later"
+
+recovery.later_hint:
+  en: "Asks again the next time NodeSound starts"
+  fr: "Redemande au prochain démarrage de NodeSound"
+  nl: "Vraagt het opnieuw bij de volgende start van NodeSound"
+
+recovery.now:
+  en: "just now"
+  fr: "à l’instant"
+  nl: "zojuist"
+
+recovery.minutes:
+  en: "%{n} min ago"
+  fr: "il y a %{n} min"
+  nl: "%{n} min geleden"
+
+recovery.hours:
+  en: "%{n} h ago"
+  fr: "il y a %{n} h"
+  nl: "%{n} u geleden"
+
+recovery.days:
+  en: "%{n} d ago"
+  fr: "il y a %{n} j"
+  nl: "%{n} d geleden"
+
+error.recovery:
+  en: "Unsaved changes could not be backed up: save your project often"
+  fr: "Impossible de sauvegarder les modifications en cours : enregistrez souvent votre projet"
+  nl: "Er kan geen reservekopie van de wijzigingen worden gemaakt: sla uw project vaak op"

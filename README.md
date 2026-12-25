@@ -50,6 +50,9 @@ along the signal and show them all.
 
 *File > Open recent* lists the last ten projects opened or saved.
 
+Unsaved changes are copied aside every few seconds, in
+`~/.local/share/nodesound/recovery`, and offered again after a crash.
+
 F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
 right-click menu, opens the page about that node.
 
