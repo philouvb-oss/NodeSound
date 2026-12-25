@@ -91,10 +91,10 @@ impl Biquad {
                 let (plus, minus) = (a + 1.0, sign * (a - 1.0));
                 [
                     a * (plus - minus * cos + root),
-                    sign * 2.0 * a * (sign * (a - 1.0) - plus * cos),
+                    2.0 * a * (sign * (a - 1.0) - plus * cos),
                     a * (plus - minus * cos - root),
                     plus + minus * cos + root,
-                    sign * -2.0 * (sign * (a - 1.0) + plus * cos),
+                    -2.0 * (sign * (a - 1.0) + plus * cos),
                     plus + minus * cos - root,
                 ]
             }
@@ -979,6 +979,16 @@ mod tests {
         }
         assert!(response(&equalizer(-12.0, 0.0, 0.0), 30.0) < -11.0);
         assert!(response(&equalizer(-12.0, 0.0, 0.0), 8_000.0).abs() < 0.2);
+        // Each shelf leaves the other side alone, and is half way at its edge.
+        for db in [-12.0, 12.0] {
+            let treble = equalizer(0.0, 0.0, db);
+            for hertz in [50.0, 300.0, 1_000.0] {
+                assert!(response(&treble, hertz).abs() < 0.2, "{hertz} Hz");
+            }
+            assert!((response(&treble, 4_000.0) - db / 2.0).abs() < 0.2);
+            assert!((response(&treble, 12_000.0) - db).abs() < 0.2);
+            assert!((response(&equalizer(db, 0.0, 0.0), 200.0) - db / 2.0).abs() < 0.2);
+        }
     }
 
     #[test]
