@@ -11,7 +11,7 @@ Draws the whole sound over time. The sound passes through unchanged.
 - − and + buttons: zoom out or in around the playback position. Shift+Ctrl+mouse wheel: zoom under the mouse. Shift+mouse wheel, or Shift and two fingers on a touchpad: go forward or back. Double-click: show everything again.
 - When zoomed, the view follows playback; the line under the times tells which part of the sound is shown.
 
-Sounds longer than one hour are not shown.
+Sounds longer than three hours in stereo, or six in mono, are not shown.
 
 ## Example
 Audio file > Waveform > Trim, to see where to cut.

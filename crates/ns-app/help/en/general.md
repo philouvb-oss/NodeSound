@@ -32,7 +32,7 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Click Record, then Stop: the take becomes an Audio file node in the middle of the editor.
 - Takes are WAV files, in the Recordings folder beside the project, or in Music/NodeSound if the project is not saved yet. Removing the node does not remove the file.
 - The file is written as you speak: after a crash, you will find it in that folder.
-- A take lasts three hours at most in mono, an hour and a half in stereo.
+- A take lasts six hours at most in mono, three in stereo.
 
 ## Recording over the project
 - In the recording window, check Listen to the project while recording, and wear headphones. Recording starts from the playback position; a part to repeat is not repeated during the take.
@@ -99,6 +99,12 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
+
+## Long projects
+
+- A file can last three hours in stereo, six in mono.
+- The whole sound is kept in memory. Count about 3 GB of free memory per hour with the Podcast with one voice template, 5 GB with Voice and music. If not enough is left, a message says so: close other programs, or work in several parts.
+- A WAV file over 4 GB is written as RF64, which old programs do not read; an AIFF file cannot exceed 4 GB. FLAC keeps the same quality and takes less room.
 
 ## Processing several files
 - Set your project up on one file, then choose File > Process several files: each chosen file goes through the project in turn and is exported under its own name.

@@ -17,4 +17,4 @@ Verbind de stem ook met een Mixer, samen met de muziek die uit dit knooppunt kom
 Wordt de muziek zachter als niemand spreekt, verhoog dan de drempel, of zet eerst een Noise gate op de stem.
 
 ## Voorbeeld
-Audiobestand van een stem > steminvoer van Ducking en Mixer. Audiobestand met muziek > muziekinvoer van Ducking > Mixer > Uitgang.
+Audiobestand van een stem > ingang stem van Ducking en Mixer. Audiobestand met muziek > ingang muziek van Ducking > Mixer > Uitgang.

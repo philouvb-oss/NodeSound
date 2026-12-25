@@ -1149,7 +1149,9 @@ impl App {
             })
             .map(|id| self.stretches.state(id))
             .collect();
-        if states.contains(&Rendering::Failed) {
+        if states.contains(&Rendering::NoMemory) {
+            Some(t!("error.memory").into_owned())
+        } else if states.contains(&Rendering::Failed) {
             Some(t!("stretch.failed").into_owned())
         } else if states.contains(&Rendering::Pending) {
             Some(t!("export.computing").into_owned())

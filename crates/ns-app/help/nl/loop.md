@@ -11,7 +11,7 @@ Herhaalt een geluid.
 
 De herhalingen volgen elkaar zonder pauze. Zet voor een ritme de Kruisovergang op 0 als het stuk precies op de maat is geknipt: zelfs een korte verschuift elke herhaling een beetje. Probeer voor een sfeergeluid, zoals regen of een menigte, 1 seconde of meer. In projecten van vóór versie 0.11 staat ze op 0.
 
-Het te herhalen geluid wordt vooraf berekend: wacht na een wijziging vóór dit knooppunt zolang "Berekenen…" te zien is. Weergaven vóór dit knooppunt tonen geen weergavepositie.
+Het te herhalen geluid wordt vooraf berekend: wacht na een wijziging vóór dit knooppunt zolang "Berekenen…" te zien is. Weergaven vóór dit knooppunt tonen geen afspeelpositie.
 
 ## Voorbeelden
 - Drums > Bijsnijden > Herhalen (8 keer) > Uitgang: een heel deel uit één maat.

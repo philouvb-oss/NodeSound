@@ -32,7 +32,7 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Cliquez sur Enregistrer, puis sur Arrêter : la prise devient un nœud Fichier audio au milieu de l'éditeur.
 - Les prises sont des fichiers WAV, dans le dossier Enregistrements à côté du projet, ou dans Musique/NodeSound si le projet n'est pas encore enregistré. Supprimer le nœud ne supprime pas le fichier.
 - Le fichier s'écrit au fur et à mesure : après un arrêt brutal, vous le retrouverez dans ce dossier.
-- Une prise dure au plus trois heures en mono, une heure et demie en stéréo.
+- Une prise dure au plus six heures en mono, trois en stéréo.
 
 ## Enregistrer par-dessus le projet
 - Dans la fenêtre d'enregistrement, cochez Écouter le projet pendant l'enregistrement, et portez un casque. L'enregistrement part de la position de lecture ; un passage répété ne l'est pas pendant la prise.
@@ -99,6 +99,12 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
+
+## Longs projets
+
+- Un fichier peut durer trois heures en stéréo, six en mono.
+- Le son entier est gardé en mémoire. Comptez environ 3 Go de mémoire libre par heure avec le modèle Podcast à une voix, 5 Go avec Voix et musique. S'il n'en reste pas assez, un message le dit : fermez d'autres programmes, ou travaillez en plusieurs parties.
+- Un fichier WAV de plus de 4 Go est écrit au format RF64, que d'anciens programmes ne lisent pas ; un fichier AIFF ne peut pas dépasser 4 Go. Le FLAC garde la même qualité et prend moins de place.
 
 ## Traiter plusieurs fichiers
 - Réglez votre projet sur un fichier, puis choisissez Fichier > Traiter plusieurs fichiers : chaque fichier choisi passe à son tour par le projet et s'exporte sous son propre nom.

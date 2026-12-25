@@ -85,6 +85,14 @@ impl Job {
                 let reason = t!("export.cover", path = path);
                 Some(format!("{}\n{reason}\n{error}", t!("export.failed")))
             }
+            Ok(Err(MediaError::Huge)) => {
+                Some(format!("{}\n{}", t!("export.failed"), t!("export.huge")))
+            }
+            Ok(Err(error)) if error.disk_full() => Some(format!(
+                "{}\n{}",
+                t!("export.failed"),
+                t!("error.disk_full")
+            )),
             Ok(Err(error)) => Some(format!("{}\n{error}", t!("export.failed"))),
             Err(_) => Some(format!("{}\n{}", t!("export.failed"), t!("errors.see"))),
         }

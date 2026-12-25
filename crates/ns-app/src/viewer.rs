@@ -320,10 +320,11 @@ fn loading(ui: &mut Ui) {
 }
 
 fn unreadable(ui: &mut Ui, error: &MediaError) {
-    let text = if error.is_missing() {
-        t!("file.missing")
-    } else {
-        t!("file.unreadable")
+    let text = match error {
+        _ if error.is_missing() => t!("file.missing"),
+        MediaError::Memory => t!("error.memory"),
+        MediaError::TooLong => t!("file.too_long"),
+        _ => t!("file.unreadable"),
     };
     ui.colored_label(ui.visuals().error_fg_color, text)
         .on_hover_text(error.to_string());
@@ -356,6 +357,9 @@ fn rendering_state(ui: &mut Ui, state: Rendering) {
         }
         Rendering::Failed => {
             ui.colored_label(ui.visuals().error_fg_color, t!("stretch.failed"));
+        }
+        Rendering::NoMemory => {
+            ui.colored_label(ui.visuals().error_fg_color, t!("error.memory"));
         }
     }
 }

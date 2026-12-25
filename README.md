@@ -155,6 +155,10 @@ nodesound render project.nsound -o song.flac
 nodesound render --help
 ```
 
+Sound is kept whole in memory: count about 3 GB of free memory per hour with
+the one-voice podcast template, 5 GB with voice and music. A file lasts at most
+three hours in stereo, six in mono. WAV files over 4 GB are written as RF64.
+
 ## Several files at once
 
 *File > Process several files…* passes each chosen file through the project, in

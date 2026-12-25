@@ -20,6 +20,7 @@ use ns_core::{
     engine::MAX_BLOCK,
     loudness::{self, HOPS_PER_SECOND, Loudness},
 };
+use ns_media::MediaError;
 use rust_i18n::t;
 
 use crate::{
@@ -28,10 +29,8 @@ use crate::{
     timeline::{self, SCALE_HEIGHT, Span, Wheel},
 };
 
-/// An hour: longer sounds are not shown.
-const MAX_FRAMES: u64 = 3600 * DEFAULT_SAMPLE_RATE as u64;
 /// The loudness is measured without holding the sound: twelve hours.
-const MAX_LOUDNESS_FRAMES: u64 = 12 * MAX_FRAMES;
+const MAX_LOUDNESS_FRAMES: u64 = 12 * 3600 * DEFAULT_SAMPLE_RATE as u64;
 const WIDTH: f32 = 320.0;
 const WAVEFORM_COLUMNS: usize = 640;
 const SPECTROGRAM_SIZE: [usize; 2] = [640, 128];
@@ -64,6 +63,7 @@ enum Data {
         peak: f32,
     },
     TooLong,
+    NoMemory,
 }
 
 enum Shown {
@@ -192,8 +192,10 @@ fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind) -> Option<D
     if *kind == NodeKind::Loudness {
         return Some(measure(&mut plan));
     }
-    let Some(audio) = plan.render_all(DEFAULT_SAMPLE_RATE, MAX_FRAMES) else {
-        return Some(Data::TooLong);
+    let audio = match ns_media::whole(&mut plan, DEFAULT_SAMPLE_RATE) {
+        Ok(audio) => audio,
+        Err(MediaError::Memory) => return Some(Data::NoMemory),
+        Err(_) => return Some(Data::TooLong),
     };
     let frames = audio.frames();
     Some(match kind {
@@ -394,8 +396,10 @@ impl Views {
         };
         match (shown, looked) {
             (Shown::Data(Data::TooLong), _) => message(t!("view.too_long")),
+            (Shown::Data(Data::NoMemory), _) => message(t!("error.memory")),
             (Shown::Data(Data::Waveform(peaks)), Some((_, span))) => {
                 let peaks = peaks.columns(span.start, span.length, WAVEFORM_COLUMNS);
+                let peaks = both_sides(peaks);
                 waveform(&painter, rect, &peaks, colors);
             }
             (Shown::Data(Data::Loudness { measured, .. }), Some((_, span))) => {
@@ -415,7 +419,7 @@ impl Views {
                     meters(
                         &painter,
                         rect,
-                        &analysis::levels(audio, end, METER_WINDOW),
+                        &both_sides(analysis::levels(audio, end, METER_WINDOW)),
                         *peak,
                         colors,
                     );
@@ -606,6 +610,14 @@ fn heat(decibels: f32) -> Color32 {
         (a + (b - a) * mix) as u8
     };
     Color32::from_rgb(channel(0), channel(1), channel(2))
+}
+
+/// A sound with both sides alike is computed with only one.
+fn both_sides<T: Clone>(mut sides: Vec<T>) -> Vec<T> {
+    if let [only] = &sides[..] {
+        sides.push(only.clone());
+    }
+    sides
 }
 
 /// One lane per channel, with what exceeds full scale in red.
