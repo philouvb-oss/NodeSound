@@ -255,6 +255,16 @@ transport.stop:
   fr: "Arrêt"
   nl: "Stoppen"
 
+transport.loop:
+  en: "Repeat the chosen part (b)"
+  fr: "Répéter la partie choisie (b)"
+  nl: "Het gekozen deel herhalen (b)"
+
+transport.region:
+  en: "Drag to choose the part to repeat, or its ends to change it. Double-click to forget it."
+  fr: "Glissez pour choisir la partie à répéter, ou déplacez ses bords. Double-cliquez pour l’oublier."
+  nl: "Sleep om het te herhalen deel te kiezen, of versleep de randen. Dubbelklik om het te vergeten."
+
 transport.nothing:
   en: "Wire an audio file to an output node"
   fr: "Reliez un fichier audio à un nœud Sortie"

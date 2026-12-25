@@ -215,6 +215,7 @@ impl App {
         self.videos.clear();
         self.stretches.clear();
         self.playback.stop();
+        self.playback.clear_region();
     }
 
     /// Goes on with work left by a crash, unsaved, in its project if it has one.
@@ -871,6 +872,23 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// Chooses the part to repeat when "i" or "o" is typed, and repeats it or
+    /// not with "b".
+    fn region_keys(&mut self, ctx: &egui::Context) {
+        if !self.typing(ctx) {
+            return;
+        }
+        if take_typed(ctx, "i") {
+            self.playback.start_region();
+        }
+        if take_typed(ctx, "o") {
+            self.playback.end_region();
+        }
+        if take_typed(ctx, "b") && !repeats(ctx, Key::B) {
+            self.playback.toggle_loop();
+        }
+    }
+
     /// Whether a key typed now is meant for the editor.
     fn typing(&self, ctx: &egui::Context) -> bool {
         !(self.quick_add.is_some()
@@ -1301,6 +1319,7 @@ impl App {
             }
             self.edit_nodes(&ctx, area, &nodes, edit);
             self.receive_files(&ctx, area, &nodes);
+            self.region_keys(&ctx);
             self.open_quick_add(&ctx, area, &nodes);
             self.toggle_node(&ctx, area, &nodes);
             if let (Some((wire, true)), Some(position)) = (wire, pointer) {
