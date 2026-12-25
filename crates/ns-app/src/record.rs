@@ -13,10 +13,10 @@ use eframe::{
     egui::{self, Rect, RichText, Sense, Ui, vec2},
 };
 use ns_audio::{AudioError, Microphone, Over, Recorder, Take, measure, microphones};
-use ns_core::{DEFAULT_SAMPLE_RATE, analysis::decibels};
+use ns_core::{DEFAULT_SAMPLE_RATE, analysis::decibels, numbered};
 use rust_i18n::t;
 
-use crate::{collect::numbered, format::duration, playback::Playback, theme::Colors};
+use crate::{format::duration, playback::Playback, theme::Colors};
 
 const KEY: &str = "record";
 

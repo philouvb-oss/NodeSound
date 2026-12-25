@@ -1,4 +1,5 @@
 mod app;
+mod batch;
 mod cli;
 mod clipboard;
 mod collect;
@@ -38,6 +39,7 @@ fn main() -> ExitCode {
     let arguments = cli::Arguments::parse();
     let result = match arguments.command {
         Some(cli::Command::Render(render)) => cli::render(&render),
+        Some(cli::Command::Batch(batch)) => cli::batch(&batch),
         None => edit(arguments.project).map_err(Into::into),
     };
     match result {

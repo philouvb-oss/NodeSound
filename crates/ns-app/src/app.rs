@@ -15,6 +15,7 @@ use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
+    batch::BatchWindow,
     clipboard::{self, Edit},
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
@@ -105,6 +106,7 @@ pub struct App {
     library: Library,
     playback: Playback,
     export: Export,
+    batch: BatchWindow,
     views: Views,
     /// The wheel being turned is for a view.
     wheeling: bool,
@@ -479,6 +481,14 @@ impl App {
                 }
                 if item(ui, "menu.export_video", &EXPORT_VIDEO) {
                     self.start_video_export(&ctx);
+                }
+                if ui
+                    .button(t!("menu.batch"))
+                    .on_hover_text(t!("menu.batch_hint"))
+                    .clicked()
+                    && !self.batch.open(self.graph().active())
+                {
+                    self.export.refuse(t!("batch.no_file").into_owned());
                 }
                 ui.separator();
                 if ui.button(t!("menu.quit")).clicked() {
@@ -1028,6 +1038,7 @@ impl App {
         self.pending.is_some()
             || self.error.is_some()
             || self.export.is_open()
+            || self.batch.is_open()
             || self.recovery.is_open()
             || self.relink.is_open()
             || self.collect.is_open()
@@ -1446,6 +1457,7 @@ impl App {
         self.update_sound(&ctx);
         self.dialogs(&ctx);
         self.export.show(&ctx, self.path.as_deref());
+        self.batch.show(&ctx);
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
     }
 }

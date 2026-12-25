@@ -140,6 +140,19 @@ nodesound render project.nsound -o song.flac
 nodesound render --help
 ```
 
+## Several files at once
+
+*File > Process several files…* passes each chosen file through the project, in
+place of one of its own, and exports it under its name. Without the editor:
+
+```sh
+nodesound batch project.nsound takes/*.wav --output cleaned --format mp3
+```
+
+If the project plays several files, `--replace voice.wav` tells which one gives
+its place. Nothing is overwritten, and a file that fails does not stop the
+others.
+
 ## Information and chapters
 
 *File > Information and chapters…* gives the result a title, an author, an

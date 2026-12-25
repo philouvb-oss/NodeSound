@@ -20,5 +20,7 @@ pub use graph::{
     NodeKind, NoiseColor, Port, PortKind, Waveshape, creates_cycle,
 };
 pub use info::{Chapter, Info};
-pub use project::{ProjectError, from_text, load, load_backup, save, save_backup, to_text};
+pub use project::{
+    ProjectError, from_text, load, load_backup, numbered, save, save_backup, to_text,
+};
 pub use transport::Transport;
