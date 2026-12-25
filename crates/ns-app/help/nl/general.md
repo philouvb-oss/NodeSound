@@ -84,6 +84,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - De vlaggetjes boven de afspeelbalk tonen de hoofdstukken. Wijs er een aan om de titel te lezen, klik erop om erheen te gaan.
 - Hoofdstukken volgen de tijd van het resultaat: als u er geluid vóór wegknipt of toevoegt, verplaats ze dan.
 - MP3, M4A, Ogg, Opus, AIFF en alle video's bewaren de hoofdstukken. WAV en FLAC bewaren alleen de informatie.
+- Omslagafbeelding: kies een JPEG- of PNG-bestand, liefst vierkant, van 1400 tot 3000 pixels breed. Alle geluidsbestanden behalve WAV bewaren ze; video's niet. Het project onthoudt waar de afbeelding staat, net als bij geluiden: verplaats ze samen met het project.
 
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
@@ -94,7 +95,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - In plaats van: het bestand van het project dat elk ervan vervangt. Muziek of een jingle in andere knooppunten blijft gelijk. Lezen meerdere knooppunten dit bestand, dan veranderen ze allemaal.
 - Niets wordt overschreven: een naam die al bestaat, krijgt een nummer. Een onleesbaar bestand houdt de andere niet tegen; een overzicht meldt het aan het einde.
 - Instellingen in seconden, zoals Bijsnijden of de afdruk van een Ruisonderdrukking, zijn voor alle bestanden gelijk. Normaliseren meet elk bestand apart.
-- Auteur, album, jaar, genre en opmerking van het project komen in elk bestand, met de bestandsnaam als titel. De hoofdstukken niet.
+- Omslag, auteur, album, jaar, genre en opmerking van het project komen in elk bestand, met de bestandsnaam als titel. De hoofdstukken niet.
 - Video wordt zo niet verwerkt: alleen het geluid van de knooppunten Uitgang wordt geëxporteerd.
 
 ## Uiterlijk

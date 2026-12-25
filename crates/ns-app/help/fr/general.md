@@ -84,6 +84,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - Les petits drapeaux au-dessus de la barre de lecture montrent les chapitres. Placez la souris dessus pour lire le titre, cliquez pour y aller.
 - Les chapitres suivent le temps du résultat : si vous coupez ou ajoutez du son avant eux, déplacez-les.
 - MP3, M4A, Ogg, Opus, AIFF et toutes les vidéos gardent les chapitres. WAV et FLAC ne gardent que les informations.
+- Image de couverture : choisissez un fichier JPEG ou PNG, carré si possible, de 1400 à 3000 pixels de côté. Tous les fichiers son la gardent sauf WAV ; les vidéos ne l'ont pas. Le projet retient où est l'image, comme pour les sons : déplacez-la avec lui.
 
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
@@ -94,7 +95,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - À la place de : le fichier du projet que chacun remplace. Une musique ou un générique lus par d'autres nœuds restent les mêmes. Si plusieurs nœuds lisent ce fichier, tous changent.
 - Rien n'est écrasé : si le nom est pris, un numéro s'y ajoute. Un fichier illisible n'arrête pas les autres ; un bilan le dit à la fin.
 - Les réglages en secondes, comme une Découpe ou l'empreinte d'une Réduction de bruit, sont les mêmes pour tous les fichiers. Une Normalisation mesure chacun à part.
-- L'auteur, l'album, l'année, le genre et le commentaire du projet vont dans chaque fichier, avec le nom du fichier comme titre. Les chapitres n'y vont pas.
+- La couverture, l'auteur, l'album, l'année, le genre et le commentaire du projet vont dans chaque fichier, avec le nom du fichier comme titre. Les chapitres n'y vont pas.
 - La vidéo n'est pas traitée ainsi : seul le son des nœuds Sortie est exporté.
 
 ## Apparence

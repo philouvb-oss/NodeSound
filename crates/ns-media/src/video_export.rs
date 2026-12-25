@@ -193,6 +193,11 @@ impl VideoJob {
         Self::new(&graph, &clips, self.sample_rate)
     }
 
+    /// Whether the project has a cover image, which videos do not get.
+    pub fn has_cover(&self) -> bool {
+        !self.graph.info.cover.is_empty()
+    }
+
     fn seconds(&self) -> f64 {
         self.plan.frames() as f64 / f64::from(self.sample_rate)
     }

@@ -63,8 +63,8 @@ pub struct Relink {
 /// The files of a graph that are not there, each once.
 fn missing(graph: &Graph) -> Vec<Missing> {
     let mut paths: Vec<&str> = Vec::new();
-    for path in graph.nodes.iter().filter_map(|node| node.kind.path()) {
-        if !path.is_empty() && !paths.contains(&path) {
+    for path in graph.paths() {
+        if !paths.contains(&path) {
             paths.push(path);
         }
     }

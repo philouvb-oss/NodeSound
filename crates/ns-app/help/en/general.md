@@ -84,6 +84,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - The small flags above the playback bar show the chapters. Point at one to read its title, click it to go there.
 - Chapters follow the time of the result: if you cut or add sound before them, move them.
 - MP3, M4A, Ogg, Opus, AIFF and all videos keep the chapters. WAV and FLAC only keep the information.
+- Cover image: choose a JPEG or PNG file, square if possible, from 1400 to 3000 pixels wide. All audio files but WAV keep it; videos do not. The project remembers where the image is, as for sounds: move it with the project.
 
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
@@ -94,7 +95,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - In place of: the file of the project that each one replaces. Music or a jingle read by other nodes stay the same. If several nodes read this file, they all change.
 - Nothing is overwritten: a number is added to a name already taken. A file that cannot be read does not stop the others; a summary tells you at the end.
 - Settings in seconds, such as a Trim or the print of a Noise reduction, are the same for all files. A Normalize measures each one separately.
-- The author, album, year, genre and comment of the project go into each file, with the name of the file as its title. The chapters do not.
+- The cover, author, album, year, genre and comment of the project go into each file, with the name of the file as its title. The chapters do not.
 - Video is not processed this way: only the sound of the Output nodes is exported.
 
 ## Appearance

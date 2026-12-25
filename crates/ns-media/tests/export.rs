@@ -3,7 +3,7 @@
 use std::{collections::HashMap, f32::consts::TAU, fs, path::PathBuf, process::Command, sync::Arc};
 
 use ns_core::{AudioBuffer, Connection, Graph, Info, Node, NodeKind, Plan, Port};
-use ns_media::{Format, MediaError, Settings, export, load};
+use ns_media::{Format, MediaError, Settings, cover_preview, export, load};
 
 const RATE: u32 = 48_000;
 
@@ -268,5 +268,120 @@ fn information_and_chapters_read_back() {
         let clip = load(&path, RATE).unwrap();
         assert!((clip.audio.seconds() - 1.0).abs() < 0.1, "{format:?}");
     }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+/// Makes an image with FFmpeg.
+fn image(path: &std::path::Path, size: &str) {
+    let source = format!("mandelbrot=size={size}");
+    let status = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "lavfi", "-i", &source])
+        .args(["-frames:v", "1"])
+        .arg(path)
+        .status()
+        .expect("the ffmpeg command is needed to run the tests");
+    assert!(status.success());
+}
+
+#[test]
+fn covers_leave_everything_else_as_it_was() {
+    let directory = directory("cover");
+    let mut described = Info {
+        title: "Un été".into(),
+        ..Info::default()
+    };
+    described.add_chapter(0.0, "Début".into());
+    described.add_chapter(0.5, "Fin".into());
+    // What FFmpeg says of a file, but for its image.
+    let probe = |path: &PathBuf| {
+        let output = Command::new("ffprobe")
+            .args(["-v", "error", "-select_streams", "a", "-show_chapters"])
+            .args(["-show_entries", "format_tags:stream_tags", "-of", "flat"])
+            .arg(path)
+            .output()
+            .unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        // AIFF files only name the program that wrote them if they have texts.
+        let lines = text.lines().filter(|line| !line.contains(".encoder="));
+        lines.map(str::to_owned).collect::<Vec<_>>()
+    };
+    for (name, size) in [("cover.jpg", "900x900"), ("cover.png", "300x200")] {
+        let cover = directory.join(name);
+        image(&cover, size);
+        for (info, format) in [Info::default(), described.clone()]
+            .into_iter()
+            .flat_map(|info| Format::ALL.map(|format| (info.clone(), format)))
+        {
+            let write = |name: &str, info: &Info| {
+                let path = directory.join(format!("{name}.{}", format.extension()));
+                let (mut plan, settings) = (plan(0.5, 0.0), Settings::new(format));
+                export(&mut plan, RATE, settings, info, &path, &mut |_| true).unwrap();
+                path
+            };
+            let without = write("without", &info);
+            let with = write(
+                "with",
+                &Info {
+                    cover: cover.to_str().unwrap().into(),
+                    ..info.clone()
+                },
+            );
+            assert_eq!(probe(&with), probe(&without), "{format:?}");
+            let sound = |path| load(path, RATE).unwrap().audio;
+            assert_eq!(sound(&with).channels, sound(&without).channels);
+            let found = Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&with)
+                .args(["-map", "0:v:0", "-c", "copy", "-f", "image2pipe", "-"])
+                .output()
+                .unwrap();
+            if format.keeps_cover() {
+                let same = found.stdout == fs::read(&cover).unwrap();
+                assert!(same, "{format:?} {name}");
+            } else {
+                assert!(found.stdout.is_empty(), "{format:?} {name}");
+            }
+        }
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn unusable_covers_are_refused_before_writing() {
+    let directory = directory("bad-cover");
+    let target = directory.join("tone.mp3");
+    fs::write(&target, "before").unwrap();
+    let text = directory.join("text.jpg");
+    fs::write(&text, "not an image").unwrap();
+    let heavy = directory.join("heavy.jpg");
+    fs::File::create(&heavy).unwrap().set_len(11 << 20).unwrap();
+    for cover in [directory.join("missing.png"), text, heavy] {
+        let info = Info {
+            cover: cover.to_str().unwrap().into(),
+            ..Info::default()
+        };
+        let settings = Settings::new(Format::Mp3);
+        let mut started = false;
+        let result = export(
+            &mut plan(0.5, 0.0),
+            RATE,
+            settings,
+            &info,
+            &target,
+            &mut |_| {
+                started = true;
+                true
+            },
+        );
+        assert!(matches!(result, Err(MediaError::Cover { .. })), "{cover:?}");
+        assert!(!started);
+        assert!(cover_preview(&info.cover, 96).is_err());
+    }
+    assert_eq!(fs::read_to_string(&target).unwrap(), "before");
+    let good = directory.join("good.png");
+    image(&good, "400x200");
+    let (picture, width, height) = cover_preview(good.to_str().unwrap(), 96).unwrap();
+    assert_eq!((width, height), (400, 200));
+    assert_eq!((picture.width, picture.height), (96, 48));
     fs::remove_dir_all(directory).unwrap();
 }

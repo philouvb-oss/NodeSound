@@ -160,6 +160,9 @@ album, a year, a genre and a comment. Type `c` while listening to start a
 chapter there. They are stored in the project and written in the exported files;
 WAV and FLAC files have no chapters.
 
+The same window takes a cover image, JPEG or PNG. It is written in all audio
+files but WAV, and not in videos.
+
 ## Video export
 
 *File > Export video…* (Ctrl+Shift+E) writes what the video output gives: MP4

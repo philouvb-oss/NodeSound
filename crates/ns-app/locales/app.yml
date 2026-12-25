@@ -505,6 +505,41 @@ info.comment:
   fr: "Commentaire"
   nl: "Opmerking"
 
+info.cover:
+  en: "Cover image"
+  fr: "Image de couverture"
+  nl: "Omslagafbeelding"
+
+info.cover_hint:
+  en: "None. Podcast apps want a square image, from 1400 to 3000 pixels wide."
+  fr: "Aucune. Les applications de podcast demandent une image carrée, de 1400 à 3000 pixels de côté."
+  nl: "Geen. Podcast-apps vragen een vierkante afbeelding van 1400 tot 3000 pixels breed."
+
+info.cover_choose:
+  en: "Choose…"
+  fr: "Choisir…"
+  nl: "Kiezen…"
+
+info.cover_remove:
+  en: "Remove the image"
+  fr: "Retirer l’image"
+  nl: "Afbeelding weghalen"
+
+info.cover_unreadable:
+  en: "This image cannot be used. Exporting will fail until it is replaced or removed."
+  fr: "Cette image est inutilisable. L’export échouera tant qu’elle n’est pas remplacée ou retirée."
+  nl: "Deze afbeelding is niet bruikbaar. Exporteren mislukt tot ze vervangen of weggehaald is."
+
+info.cover_not_square:
+  en: "The image is not square: some players will crop it or refuse it."
+  fr: "L’image n’est pas carrée : certains lecteurs la couperont ou la refuseront."
+  nl: "De afbeelding is niet vierkant: sommige spelers snijden ze bij of weigeren ze."
+
+info.cover_large:
+  en: "More than 3000 pixels wide: podcast stores may refuse it."
+  fr: "Plus de 3000 pixels de côté : les plateformes de podcast peuvent la refuser."
+  nl: "Meer dan 3000 pixels breed: podcastplatformen kunnen ze weigeren."
+
 info.chapters:
   en: "Chapters"
   fr: "Chapitres"
@@ -544,6 +579,21 @@ info.after_end:
   en: "Starts after the end of the sound: it will not be exported."
   fr: "Commence après la fin du son : il ne sera pas exporté."
   nl: "Begint na het einde van het geluid: het wordt niet geëxporteerd."
+
+export.no_cover:
+  en: "%{format} files do not keep the cover image."
+  fr: "Les fichiers %{format} ne gardent pas l’image de couverture."
+  nl: "%{format}-bestanden bewaren de omslagafbeelding niet."
+
+export.no_cover_video:
+  en: "The cover image is not written in videos."
+  fr: "L’image de couverture n’est pas écrite dans les vidéos."
+  nl: "De omslagafbeelding wordt niet in video’s geschreven."
+
+export.cover:
+  en: "The cover image %{path} cannot be used. Replace it or remove it in File > Information and chapters."
+  fr: "L’image de couverture %{path} est inutilisable. Remplacez-la ou retirez-la dans Fichier > Informations et chapitres."
+  nl: "De omslagafbeelding %{path} is niet bruikbaar. Vervang ze of haal ze weg in Bestand > Informatie en hoofdstukken."
 
 export.no_chapters:
   en: "%{format} files do not keep chapters."

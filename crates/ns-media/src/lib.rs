@@ -1,6 +1,7 @@
 //! Audio decoding and encoding through FFmpeg.
 
 mod batch;
+mod cover;
 mod denoise;
 mod export;
 mod stretch;
@@ -14,6 +15,7 @@ use std::{
 };
 
 pub use batch::{Batch, Outcome, replaceable, run_batch};
+pub use cover::{Cover, cover_preview};
 pub use export::{Format, Report, Settings, export};
 pub use stretch::{Rendered, prepare, render_ahead};
 pub use video::{Picture, Reader, VideoInfo};
@@ -80,6 +82,8 @@ pub enum MediaError {
     Settings,
     #[error("nothing to export: connect an audio file to an output node")]
     Silent,
+    #[error("the cover image {path} cannot be used: {error}")]
+    Cover { path: String, error: String },
     #[error("cancelled")]
     Cancelled,
 }
