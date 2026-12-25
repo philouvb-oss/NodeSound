@@ -18,7 +18,7 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Sous X11, vous pouvez aussi les faire glisser dans la fenêtre. Sous Wayland, ce n'est pas encore possible.
 
 ## Copier des nœuds
-- Maj et un clic sélectionnent un nœud, et un autre clic en ajoute un ; Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Ctrl et un clic sur le fond désélectionnent tout.
+- Un clic sur un nœud, hors de ses réglages, le sélectionne ; Maj et un clic en ajoutent un autre. Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Un clic sur le fond désélectionne tout.
 - Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.
 - Sans sélection, ces touches agissent sur le nœud sous la souris. Le menu Édition et le clic droit sur un nœud donnent les mêmes choix.
 - Les nœuds copiés se collent aussi dans un autre projet ou une autre fenêtre : réglez une voix une fois, puis recopiez sa chaîne pour les autres.

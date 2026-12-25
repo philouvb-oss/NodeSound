@@ -18,7 +18,7 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
 
 ## Knooppunten kopiëren
-- Shift en een klik selecteren een knooppunt, en nog een klik voegt er een toe; Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Ctrl en een klik op de achtergrond heffen de selectie op.
+- Een klik op een knooppunt, naast de instellingen, selecteert het; Shift en een klik voegen er nog een toe. Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Een klik op de achtergrond heft de selectie op.
 - Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.
 - Zonder selectie werken deze toetsen op het knooppunt onder de muis. Het menu Bewerken en de rechtermuisknop op een knooppunt bieden hetzelfde.
 - Gekopieerde knooppunten kunt u ook in een ander project of venster plakken: stel één stem één keer in en kopieer dan haar keten voor de andere.

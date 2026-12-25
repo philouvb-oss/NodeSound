@@ -116,7 +116,8 @@ Add files…*: each becomes a node. On X11, they can also be dropped on the wind
 
 ## Copy and paste
 
-Shift+click nodes, or Shift+drag around them, to select them. Ctrl+C, Ctrl+X and
+Click a node to select it; Shift+click adds others, and Shift+drag takes those
+around which it goes. Ctrl+C, Ctrl+X and
 Ctrl+V copy, cut and paste them with the wires between them, also from one
 project or window to another; Ctrl+D duplicates them and Delete removes them.
 Without a selection, the node under the pointer is taken.

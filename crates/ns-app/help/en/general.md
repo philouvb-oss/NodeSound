@@ -18,7 +18,7 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - On X11, you can also drag them into the window. On Wayland, this is not possible yet.
 
 ## Copying nodes
-- Shift and a click select a node, and another click adds one; Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. Ctrl and a click on the background deselect everything.
+- A click on a node, away from its settings, selects it; Shift and a click add another one. Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. A click on the background deselects everything.
 - Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.
 - Without a selection, these keys act on the node under the pointer. The Edit menu and a right click on a node offer the same.
 - Copied nodes can also be pasted in another project or window: set up one voice once, then copy its chain for the others.

@@ -6,7 +6,8 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, ViewportCommand, emath::TSTransform, pos2,
+    self, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, ViewportCommand,
+    emath::TSTransform, pos2,
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, from_text, to_text};
@@ -44,6 +45,8 @@ const THEME_KEY: &str = "theme";
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
+/// How far the pins of a node may stand out.
+const PIN_MARGIN: f32 = 12.0;
 /// Files listed in a message.
 const MAX_NAMES: usize = 10;
 /// How many passes the clipboard may take to come.
@@ -119,8 +122,6 @@ pub struct App {
     collect: Collect,
     /// The nodes selected when last drawn.
     selected: Vec<NodeId>,
-    /// The zoom of the editor when last drawn, 0 before.
-    zoom: f32,
     /// Selected nodes to copy, remove... once drawn, asked by the menu.
     edit: Option<Edit>,
     /// The clipboard has been asked for, at which pass: where its nodes go, or
@@ -138,7 +139,6 @@ pub struct App {
     /// Where the view of the editor goes in the next frame.
     look_at: Option<TSTransform>,
     /// What was drawn last.
-    #[cfg(test)]
     view: Option<Nodes>,
 }
 
@@ -1048,6 +1048,65 @@ fn covered(ctx: &egui::Context) -> bool {
         .is_some_and(|layer| layer.order != egui::Order::Background)
 }
 
+/// What a click without any modifier does to the selection.
+#[derive(Clone, Copy)]
+enum Choice {
+    /// Only this node is selected.
+    Click,
+    /// The same, for a node that starts to move.
+    Drag(NodeId),
+    /// Nothing is selected any more.
+    Nothing,
+}
+
+impl Choice {
+    /// The editor only selects with modifiers: those that do the same.
+    fn modifiers(self) -> Modifiers {
+        match self {
+            Self::Click | Self::Drag(_) => Modifiers::SHIFT | Modifiers::COMMAND,
+            Self::Nothing => Modifiers::COMMAND,
+        }
+    }
+}
+
+/// What is clicked or dragged in this frame without modifiers, in the editor
+/// called `editor`: a node by its frame, or the background. A click on a
+/// setting or a pin is only for them.
+fn plain_choice(
+    ctx: &egui::Context,
+    editor: egui::Id,
+    area: Rect,
+    view: Option<&Nodes>,
+    selected: &[NodeId],
+) -> Option<Choice> {
+    let view = view?;
+    let (modifiers, pointer) = ctx.input(|input| (input.modifiers, input.pointer.interact_pos()));
+    let pointer = pointer.filter(|&pointer| area.contains(pointer))?;
+    let primary = ctx.input(|input| {
+        input.pointer.primary_down() || input.pointer.button_released(PointerButton::Primary)
+    });
+    if modifiers.any() || !primary || covered(ctx) {
+        return None;
+    }
+    let (clicked, dragged) = ctx.interaction_snapshot(|now| (now.clicked, now.drag_started));
+    // The name that the editor gives to the frame of a node.
+    let node = |id: egui::Id| {
+        let mut nodes = view.rects.iter().map(|(node, _)| *node);
+        nodes.find(|node| editor.with(("snarl-node", *node)).with("frame") == id)
+    };
+    if let Some(node) = dragged.and_then(node) {
+        // Selected nodes move together.
+        return (!selected.contains(&node)).then_some(Choice::Drag(node));
+    }
+    if clicked.and_then(node).is_some() {
+        return Some(Choice::Click);
+    }
+    let place = view.to_global.inverse() * pointer;
+    let near = |rect: &Rect| rect.expand(PIN_MARGIN).contains(place);
+    let free = !view.rects.iter().any(|(_, rect)| near(rect));
+    (clicked.is_some() && free).then_some(Choice::Nothing)
+}
+
 /// Removes an event of this frame, so that nothing else receives it. Returns
 /// whether there was one.
 fn take_event(input: &mut egui::InputState, wanted: &egui::Event) -> bool {
@@ -1195,11 +1254,32 @@ impl App {
                 pointer: None,
             };
             let area = ui.available_rect_before_wrap();
-            let zoom = if self.zoom > 0.0 { self.zoom } else { 1.0 };
+            // Else a text in a node would take the clicks meant for the node.
+            ui.style_mut().interaction.selectable_labels = false;
+            let zoom = self
+                .view
+                .as_ref()
+                .map_or(1.0, |view| view.to_global.scaling);
+            let id = egui::Id::unique(("editor", self.editor));
             let widget = SnarlWidget::new()
-                .id_salt(("editor", self.editor))
+                .id(id)
                 .style(editor_style(ui.style(), zoom));
+            let choice = plain_choice(&ctx, id, area, self.view.as_ref(), &self.selected);
+            if let Some(choice) = choice {
+                ctx.input_mut(|input| input.modifiers = choice.modifiers());
+            }
             widget.show(&mut self.snarl, &mut viewer, ui);
+            if let Some(choice) = choice {
+                ctx.input_mut(|input| input.modifiers = Modifiers::NONE);
+                // With modifiers, the editor does not move the node.
+                if let Choice::Drag(node) = choice
+                    && let Some(node) = self.snarl.get_node_info_mut(node)
+                {
+                    node.pos += ctx.input(|input| input.pointer.delta()) / zoom;
+                }
+                // The frame of the selection was drawn before the click.
+                ctx.request_repaint();
+            }
             self.selected = widget.get_selected_nodes(ui);
             self.selected
                 .retain(|&node| self.snarl.get_node(node).is_some());
@@ -1208,7 +1288,6 @@ impl App {
                 rects: viewer.node_rects,
             };
             let (wire, pointer) = (viewer.wire, viewer.pointer);
-            self.zoom = nodes.to_global.scaling;
             let (edit, paste) = (viewer.edit, viewer.paste);
             self.tidy |= viewer.tidy;
             if let Some(page) = viewer.help {
@@ -1230,10 +1309,7 @@ impl App {
             }
             self.add_splitter(&ctx, area, &nodes, wire.map(|(wire, _)| wire));
             self.tidy_nodes(&ctx, area, &nodes);
-            #[cfg(test)]
-            {
-                self.view = Some(nodes);
-            }
+            self.view = Some(nodes);
         });
         self.help.show(&ctx);
         self.show_quick_add(&ctx);
@@ -1977,6 +2053,79 @@ mod tests {
         drop(&mut app, project.clone());
         assert_eq!(app.path, Some(project));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Two nodes with settings, in a window that shows them unscaled.
+    fn two_gains() -> (App, egui::Context, [NodeId; 2]) {
+        let mut app = App::default();
+        let gain = default_kinds()
+            .into_iter()
+            .find(|kind| matches!(kind, NodeKind::Gain { .. }))
+            .expect("a gain");
+        let nodes =
+            [100.0, 600.0].map(|x| app.snarl.insert_node(pos2(x, 100.0), gain.clone().into()));
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        (app, ctx, nodes)
+    }
+
+    #[test]
+    fn a_click_anywhere_on_a_node_selects_it_alone() {
+        let (mut app, ctx, [first, second]) = two_gains();
+        let primary = egui::PointerButton::Primary;
+        // On its name.
+        let name = find(&mut app, &ctx, &t!("node.gain")).expect("a name");
+        let node = if on_screen(&app, first).contains(name) {
+            first
+        } else {
+            second
+        };
+        click(&mut app, &ctx, name, primary);
+        assert_eq!(app.selected, [node]);
+        for node in [first, second] {
+            let corner = on_screen(&app, node).left_bottom() + egui::vec2(20.0, -4.0);
+            click(&mut app, &ctx, corner, primary);
+            assert_eq!(app.selected, [node]);
+        }
+        // Shift adds one, also by its name.
+        let other = if node == first { second } else { first };
+        let corner = on_screen(&app, other).left_bottom() + egui::vec2(20.0, -4.0);
+        click(&mut app, &ctx, corner, primary);
+        select(&mut app, &ctx, name);
+        assert_eq!(app.selected.len(), 2);
+        // The modifiers are back to what they are.
+        assert!(!ctx.input(|input| input.modifiers.any()));
+        click(&mut app, &ctx, pos2(500.0, 600.0), primary);
+        assert!(app.selected.is_empty());
+    }
+
+    #[test]
+    fn a_dragged_node_is_selected_and_follows_the_pointer() {
+        let (mut app, ctx, [first, second]) = two_gains();
+        let places = |app: &App| [first, second].map(|node| on_screen(app, node).min);
+        let before = places(&app);
+        let way = egui::vec2(60.0, 200.0);
+        let grab = |app: &App, node| on_screen(app, node).left_bottom() + egui::vec2(20.0, -4.0);
+        let from = grab(&app, first);
+        drag(&mut app, &ctx, from, from + way);
+        assert_eq!(app.selected, [first]);
+        let after = places(&app);
+        assert!((after[0] - before[0] - way).length() < 2.0, "{after:?}");
+        assert_eq!(after[1], before[1]);
+        // Both, once selected, keep together and selected.
+        let position = grab(&app, second);
+        select(&mut app, &ctx, position);
+        drag(&mut app, &ctx, position, position + way);
+        assert_eq!(app.selected.len(), 2);
+        let last = places(&app);
+        for index in 0..2 {
+            assert!(
+                (last[index] - after[index] - way).length() < 2.0,
+                "{last:?}"
+            );
+        }
     }
 
     #[test]
