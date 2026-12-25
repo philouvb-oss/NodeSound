@@ -165,6 +165,15 @@ pub enum NodeKind {
         hold: f32,
         release: f32,
     },
+    /// Turns down its first input by `reduction` dB while its second one, a
+    /// voice, is over the threshold. Attack, hold and release in milliseconds.
+    Duck {
+        threshold: f32,
+        reduction: f32,
+        attack: f32,
+        hold: f32,
+        release: f32,
+    },
     /// Turns down what exceeds the threshold. Attack and release in
     /// milliseconds.
     Compressor {
@@ -307,6 +316,8 @@ impl NodeKind {
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
+            // Music and voice.
+            Self::Duck { .. } => 2,
             // Pitch and volume controls.
             Self::Oscillator { .. } => 2,
             Self::VideoOutput => 2,
@@ -345,12 +356,14 @@ impl NodeKind {
         }
     }
 
-    /// The place of input `port` among the controls of the node, or none for
-    /// a sound input.
+    /// The place of input `port` among those that drive the node, or none for
+    /// a sound that goes through it.
     pub fn control(&self, port: usize) -> Option<usize> {
         match self {
             Self::Oscillator { .. } => Some(port),
-            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => port.checked_sub(1),
+            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } | Self::Duck { .. } => {
+                port.checked_sub(1)
+            }
             _ => None,
         }
     }
@@ -358,6 +371,10 @@ impl NodeKind {
     pub fn input_kind(&self, port: usize) -> PortKind {
         if *self == Self::VideoOutput && port == 0 {
             return PortKind::Video;
+        }
+        // Driven by a sound.
+        if matches!(self, Self::Duck { .. }) {
+            return PortKind::Audio;
         }
         match self.control(port) {
             Some(_) => PortKind::Control,
@@ -467,6 +484,7 @@ impl Graph {
                     .iter()
                     .filter(|wire| wire.to.node == from.node)
                     .filter(|wire| kind.input_kind(wire.to.port) == PortKind::Audio)
+                    .filter(|wire| kind.control(wire.to.port).is_none())
                     .min_by_key(|wire| wire.to.port)?
                     .from;
             }
@@ -623,6 +641,25 @@ mod tests {
             })
             .collect();
         Graph { nodes, connections }
+    }
+
+    #[test]
+    fn a_disabled_duck_lets_the_music_through_and_never_the_voice() {
+        let duck = NodeKind::Duck {
+            threshold: -35.0,
+            reduction: 12.0,
+            attack: 100.0,
+            hold: 500.0,
+            release: 800.0,
+        };
+        // 0 is the music, 1 the voice.
+        let mut graph = gains(vec![wire(0, 3, 0), wire(1, 3, 1), wire(3, 2, 0)]);
+        graph.nodes.push(node(3, duck));
+        assert_eq!(graph.validate(), Ok(()));
+        graph.nodes[3].disabled = true;
+        assert_eq!(graph.active().connections, [wire(0, 2, 0)]);
+        graph.connections.remove(0);
+        assert_eq!(graph.active().connections, []);
     }
 
     #[test]

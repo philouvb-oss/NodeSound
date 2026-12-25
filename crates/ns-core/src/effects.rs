@@ -1,5 +1,5 @@
 //! Processors that remember what they heard: filters, equalizer, gate,
-//! compressor, limiter, delay and reverberation.
+//! ducking, compressor, limiter, delay and reverberation.
 
 use std::{
     collections::VecDeque,
@@ -15,9 +15,13 @@ pub const MAX_DECAY: f32 = 10.0;
 pub const MAX_FEEDBACK: f32 = 0.95;
 /// How far ahead a limiter or a gate listens, in seconds.
 const LOOKAHEAD: f64 = 0.005;
-/// How far under its threshold the level has to fall for a gate to close, in
-/// dB: a level around the threshold does not make it flutter.
+/// How far ahead a ducking listens to the voice, in seconds.
+const DUCK_LOOKAHEAD: f64 = 0.1;
+/// How far under the threshold a voice has to fall to be over, in dB: a level
+/// around the threshold does not make a gate flutter.
 const HYSTERESIS: f32 = 6.0;
+/// In milliseconds. Shorter, a low voice would be over within one of its waves.
+const SHORTEST_HOLD: f32 = 10.0;
 /// Longest tail kept after the end of a sound, in seconds.
 const MAX_TAIL: f32 = 20.0;
 
@@ -149,24 +153,88 @@ impl Compressor {
     }
 }
 
-/// Listens ahead, so that it is already open when a word starts.
-pub struct Gate {
-    /// Levels from which it opens, and under which it closes.
-    opens: f32,
-    closes: f32,
-    /// Level when closed, in dB.
-    floor: f32,
-    /// Largest changes of level from one sample to the next, in dB.
+/// Tells whether somebody speaks.
+struct Detector {
+    /// Levels from which there is a sound, and under which it is over.
+    starts: f32,
+    ends: f32,
+    /// How many samples it lasts once the sound is too low.
+    hold: u32,
+    /// Samples left of them.
+    left: u32,
+}
+
+impl Detector {
+    fn new(threshold: f32, hold: u32) -> Self {
+        let threshold = threshold.clamp(-80.0, 0.0);
+        Self {
+            starts: from_decibels(threshold),
+            ends: from_decibels(threshold - HYSTERESIS),
+            hold,
+            left: 0,
+        }
+    }
+
+    fn hears(&mut self, level: f32) -> bool {
+        if level >= self.starts || (self.left > 0 && level >= self.ends) {
+            self.left = self.hold;
+        } else {
+            self.left = self.left.saturating_sub(1);
+        }
+        self.left > 0
+    }
+
+    fn take_memory(&mut self, old: &Self) {
+        self.left = old.left.min(self.hold);
+    }
+}
+
+/// A level that goes from one value to another at a steady pace, in dB.
+struct Ramp {
+    /// Largest changes from one sample to the next.
     rise: f32,
     fall: f32,
-    /// How many samples it stays open once the sound is too low.
-    hold: u32,
-    lines: [Line; 2],
-    /// Samples left before it closes.
-    left: u32,
-    /// The current level, in dB and as a factor.
     level: f32,
+    /// The same as a factor.
     gain: f32,
+}
+
+impl Ramp {
+    /// Covers `range` dB in `rise` or `fall` samples.
+    fn new(range: f32, rise: f32, fall: f32, level: f32) -> Self {
+        Self {
+            rise: range.max(1.0) / rise,
+            fall: range.max(1.0) / fall,
+            level,
+            gain: from_decibels(level),
+        }
+    }
+
+    fn towards(&mut self, target: f32) -> f32 {
+        if self.level != target {
+            self.level += (target - self.level).clamp(-self.fall, self.rise);
+            self.gain = from_decibels(self.level);
+        }
+        self.gain
+    }
+
+    fn set(&mut self, level: f32) {
+        self.level = level;
+        self.gain = from_decibels(level);
+    }
+
+    fn take_memory(&mut self, old: &Self) {
+        (self.level, self.gain) = (old.level, old.gain);
+    }
+}
+
+/// Listens ahead, so that it is already open when a word starts.
+pub struct Gate {
+    detector: Detector,
+    ramp: Ramp,
+    /// Level when closed, in dB.
+    floor: f32,
+    lines: [Line; 2],
 }
 
 impl Gate {
@@ -174,21 +242,12 @@ impl Gate {
     /// comes out is what came in a lookahead earlier.
     fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         for (a, b) in left.iter_mut().zip(right) {
-            let heard = a.abs().max(b.abs());
-            if heard >= self.opens || (self.left > 0 && heard >= self.closes) {
-                self.left = self.hold;
-            } else {
-                self.left = self.left.saturating_sub(1);
-            }
-            let target = if self.left > 0 { 0.0 } else { self.floor };
-            if self.level != target {
-                self.level += (target - self.level).clamp(-self.fall, self.rise);
-                self.gain = from_decibels(self.level);
-            }
+            let open = self.detector.hears(a.abs().max(b.abs()));
+            let gain = self.ramp.towards(if open { 0.0 } else { self.floor });
             for (line, sample) in self.lines.iter_mut().zip([a, b]) {
                 let passed = line.read();
                 line.write(*sample);
-                *sample = passed * self.gain;
+                *sample = passed * gain;
             }
         }
     }
@@ -196,18 +255,60 @@ impl Gate {
     /// Closed.
     fn reset(&mut self) {
         self.lines.iter_mut().for_each(Line::reset);
-        self.left = 0;
-        self.level = self.floor;
-        self.gain = from_decibels(self.floor);
+        self.detector.left = 0;
+        self.ramp.set(self.floor);
     }
 
     fn take_memory(&mut self, old: &mut Gate) {
         for (new, old) in self.lines.iter_mut().zip(&mut old.lines) {
             new.take_memory(old);
         }
-        self.left = old.left.min(self.hold);
-        (self.level, self.gain) = (old.level, old.gain);
+        self.detector.take_memory(&old.detector);
+        self.ramp.take_memory(&old.ramp);
     }
+}
+
+/// Turns music down while a voice speaks. The voice is given a
+/// [`duck_lookahead`] early.
+pub struct Duck {
+    detector: Detector,
+    ramp: Ramp,
+    /// Level under the voice, in dB.
+    floor: f32,
+    /// Holds the voice back, so that the music starts to go down only as early
+    /// as the attack needs.
+    voice: Line,
+}
+
+impl Duck {
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], voice: Option<[&[f32]; 2]>) {
+        for (index, (a, b)) in left.iter_mut().zip(right).enumerate() {
+            let level = voice.map_or(0.0, |[a, b]| a[index].abs().max(b[index].abs()));
+            let heard = self.voice.read();
+            self.voice.write(level);
+            let speaks = self.detector.hears(heard);
+            let gain = self.ramp.towards(if speaks { self.floor } else { 0.0 });
+            *a *= gain;
+            *b *= gain;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.voice.reset();
+        self.detector.left = 0;
+        self.ramp.set(0.0);
+    }
+
+    fn take_memory(&mut self, old: &mut Duck) {
+        self.voice.take_memory(&mut old.voice);
+        self.detector.take_memory(&old.detector);
+        self.ramp.take_memory(&old.ramp);
+    }
+}
+
+/// How many samples early a ducking hears the voice.
+pub fn duck_lookahead(sample_rate: u32) -> usize {
+    (DUCK_LOOKAHEAD * f64::from(sample_rate)).round() as usize
 }
 
 /// Listens ahead, so that the level is already down when a peak comes.
@@ -467,6 +568,7 @@ pub enum Effect {
     /// A filter and how its control moves it.
     Filter(Biquad, Sweep),
     Gate(Gate),
+    Duck(Duck),
     Compressor(Compressor),
     Limiter(Limiter),
     Delay(Delay),
@@ -477,6 +579,7 @@ impl Effect {
     /// The processor of an effect node.
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = sample_rate as f32;
+        let samples = |milliseconds: f32| milliseconds.clamp(0.1, 5_000.0) * 0.001 * rate;
         Some(match *kind {
             NodeKind::Filter {
                 mode,
@@ -514,26 +617,32 @@ impl Effect {
                 hold,
                 release,
             } => {
-                let threshold = threshold.clamp(-80.0, 0.0);
                 let reduction = reduction.clamp(0.0, 80.0);
-                let samples = |milliseconds: f32| milliseconds * 0.001 * rate;
-                // The whole way in the time asked for.
-                let speed = |milliseconds: f32| {
-                    reduction.max(1.0) / samples(milliseconds.clamp(0.1, 5_000.0))
-                };
                 let line = || Line::new(lookahead(sample_rate), lookahead(sample_rate));
                 Self::Gate(Gate {
-                    opens: from_decibels(threshold),
-                    closes: from_decibels(threshold - HYSTERESIS),
+                    detector: Detector::new(threshold, samples(hold.max(SHORTEST_HOLD)) as u32),
+                    ramp: Ramp::new(reduction, samples(attack), samples(release), -reduction),
                     floor: -reduction,
-                    rise: speed(attack),
-                    fall: speed(release),
-                    // Shorter, it would close within one wave of a low voice.
-                    hold: samples(hold.clamp(10.0, 5_000.0)) as u32,
                     lines: [line(), line()],
-                    left: 0,
-                    level: -reduction,
-                    gain: from_decibels(-reduction),
+                })
+            }
+            NodeKind::Duck {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            } => {
+                let reduction = reduction.clamp(0.0, 80.0);
+                let ahead = duck_lookahead(sample_rate);
+                // Down when the voice starts, if the attack is short enough.
+                let early = (samples(attack) as usize).min(ahead);
+                let hold = samples(hold.max(SHORTEST_HOLD)) as usize + early;
+                Self::Duck(Duck {
+                    detector: Detector::new(threshold, hold as u32),
+                    ramp: Ramp::new(reduction, samples(release), samples(attack), 0.0),
+                    floor: -reduction,
+                    voice: Line::new(ahead, ahead - early),
                 })
             }
             NodeKind::Compressor {
@@ -544,9 +653,7 @@ impl Effect {
                 makeup,
             } => {
                 // How much of the old level remains after each sample.
-                let speed = |milliseconds: f32| {
-                    (-1.0 / (milliseconds.clamp(0.1, 5_000.0) * 0.001 * rate)).exp()
-                };
+                let speed = |milliseconds: f32| (-1.0 / samples(milliseconds)).exp();
                 Self::Compressor(Compressor {
                     threshold: threshold.clamp(-60.0, 0.0),
                     slope: 1.0 - 1.0 / ratio.clamp(1.0, 100.0),
@@ -581,12 +688,12 @@ impl Effect {
         })
     }
 
-    /// Processes the next samples of both channels. `control` moves the
-    /// frequency of a filter.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], control: Option<&[f32]>) {
+    /// Processes the next samples of both channels. Both sides of `control`
+    /// drive the effect: the frequency of a filter, or the voice of a ducking.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], control: Option<[&[f32]; 2]>) {
         match self {
             Self::Filter(band, sweep) => {
-                let Some(control) = control else {
+                let Some([control, _]) = control else {
                     band.process(0, left);
                     band.process(1, right);
                     return;
@@ -611,6 +718,7 @@ impl Effect {
                 }
             }
             Self::Gate(gate) => gate.process(left, right),
+            Self::Duck(duck) => duck.process(left, right, control),
             Self::Compressor(compressor) => compressor.process(left, right),
             Self::Limiter(limiter) => limiter.process(left, right),
             Self::Delay(delay) => {
@@ -630,6 +738,7 @@ impl Effect {
             Self::Bands(bands) => bands.iter_mut().for_each(|b| b.state = [[0.0; 2]; 2]),
             Self::Filter(band, _) => band.state = [[0.0; 2]; 2],
             Self::Gate(gate) => gate.reset(),
+            Self::Duck(duck) => duck.reset(),
             Self::Compressor(compressor) => compressor.envelope = 0.0,
             Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
@@ -656,6 +765,7 @@ impl Effect {
             }
             (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
             (Self::Gate(new), Self::Gate(old)) => new.take_memory(old),
+            (Self::Duck(new), Self::Duck(old)) => new.take_memory(old),
             (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {

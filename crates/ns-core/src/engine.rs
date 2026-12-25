@@ -80,7 +80,7 @@ struct Step {
     operation: Operation,
     /// Earlier steps giving the sound.
     inputs: Vec<usize>,
-    /// Earlier steps giving the controls.
+    /// Earlier steps giving the controls, or the voice that ducks music.
     controls: [Option<usize>; 2],
 }
 
@@ -260,6 +260,10 @@ impl Plan {
                 .iter()
                 .map(|&(port, source)| {
                     let shift = match kinds[&node] {
+                        // The music keeps its time; the voice is heard ahead.
+                        kind @ NodeKind::Duck { .. } if kind.control(port).is_some() => {
+                            effects::duck_lookahead(sample_rate) as i64
+                        }
                         NodeKind::Trim { head, .. } => frames_in(*head) as i64,
                         // It gives later what it hears.
                         NodeKind::Gate { .. } | NodeKind::Limiter { .. } => {
@@ -382,6 +386,7 @@ impl Plan {
                 NodeKind::Filter { .. }
                 | NodeKind::Equalizer { .. }
                 | NodeKind::Gate { .. }
+                | NodeKind::Duck { .. }
                 | NodeKind::Compressor { .. }
                 | NodeKind::Limiter { .. }
                 | NodeKind::Delay { .. }
@@ -411,6 +416,7 @@ impl Plan {
             let before = inputs.iter().chain(controls.iter().flatten());
             let own = match kinds[&node] {
                 NodeKind::Gate { .. } | NodeKind::Limiter { .. } => effects::lookahead(sample_rate),
+                NodeKind::Duck { .. } => effects::duck_lookahead(sample_rate),
                 _ => 0,
             };
             leads.push(own + before.map(|&index| leads[index]).max().unwrap_or(0));
@@ -561,9 +567,14 @@ impl Plan {
             // The time of this node at the first sample of the block.
             let start = position + step.offset;
             let [first, second] = output;
-            let [control, other] = step
-                .controls
-                .map(|c| c.map(|index| &earlier[index][0][..length]));
+            let driving = step.controls.map(|c| {
+                c.map(|index| {
+                    let [left, right] = &earlier[index];
+                    [&left[..length], &right[..length]]
+                })
+            });
+            // Both sides of a control are the same.
+            let [control, other] = driving.map(|c| c.map(|[left, _]| left));
             if let Operation::Generator(generator) = &mut step.operation {
                 generator.render(start, &mut first[..length], control, other);
                 second[..length].copy_from_slice(&first[..length]);
@@ -575,7 +586,7 @@ impl Plan {
             } = &mut step.operation
             {
                 let (first, second) = (&mut first[..length], &mut second[..length]);
-                effect.process(first, second, control);
+                effect.process(first, second, driving[0]);
                 for ((a, b), time) in first.iter_mut().zip(second).zip(start..) {
                     if u64::try_from(time).map_or(true, |time| time >= *sounding) {
                         *a = 0.0;
@@ -1126,6 +1137,64 @@ pub(crate) mod tests {
         }
         // Playback can start on the word.
         assert_eq!(render(&mut plan, 10_000).0, sound[10_000..10_008]);
+    }
+
+    #[test]
+    fn a_voice_on_either_side_ducks_the_music_before_it_starts() {
+        let duck = NodeKind::Duck {
+            threshold: -40.0,
+            reduction: 20.0,
+            attack: 50.0,
+            hold: 100.0,
+            release: 50.0,
+        };
+        let graph = graph(
+            &[file(), file(), duck, NodeKind::Output],
+            &[(0, 2, 0), (1, 2, 1), (2, 3, 0)],
+        );
+        let mut voice = vec![0.0; 60_000];
+        voice[20_000..30_000].fill(0.5);
+        for right in [false, true] {
+            let mut channels = vec![vec![0.0; 60_000]; 2];
+            channels[usize::from(right)] = voice.clone();
+            let voice = Arc::new(AudioBuffer {
+                sample_rate: RATE,
+                channels,
+            });
+            let clips = HashMap::from([(0, constant(0.5, 50_000)), (1, voice)]);
+            let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+            // As long as the music, without the voice.
+            assert_eq!(plan.frames(), 50_000);
+            let music = whole(&mut plan);
+            let near = |at: usize, level: f32| {
+                assert!((music[at] - level).abs() < 1e-3, "{at}: {}", music[at]);
+            };
+            assert_eq!(music[17_500], 0.5);
+            // Half of the way, in dB.
+            near(18_800, 0.5 * 10f32.powf(-0.5));
+            near(20_000, 0.05);
+            near(34_700, 0.05);
+            assert_eq!(music[37_300], 0.5);
+            // Playback can start in the middle of the voice.
+            for (at, sample) in render(&mut plan, 25_000).0.iter().enumerate() {
+                assert!((sample - 0.05).abs() < 1e-3, "{at}: {sample}");
+            }
+        }
+    }
+
+    #[test]
+    fn music_is_left_alone_without_a_voice() {
+        let duck = NodeKind::Duck {
+            threshold: -40.0,
+            reduction: 20.0,
+            attack: 50.0,
+            hold: 100.0,
+            release: 50.0,
+        };
+        let graph = graph(&[file(), duck, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+        let clips = HashMap::from([(0, constant(0.5, 9_000))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), vec![0.5; 9_000]);
     }
 
     #[test]
