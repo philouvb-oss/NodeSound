@@ -1,7 +1,10 @@
-//! Real-time audio output.
+//! Real-time audio output, and recording.
 //!
 //! The audio callback owns a [`Transport`] and is driven through lock-free
 //! queues. Replaced plans are sent back so they are never freed in it.
+
+mod record;
+mod wav;
 
 use std::sync::{
     Arc,
@@ -14,6 +17,8 @@ use cpal::{
 };
 use ns_core::{Plan, Transport};
 use rtrb::{Consumer, Producer, RingBuffer};
+
+pub use record::{Microphone, Recorder, Take, microphones};
 
 const COMMANDS: usize = 64;
 const CHANNELS: u16 = 2;

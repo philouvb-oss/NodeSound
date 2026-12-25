@@ -26,6 +26,7 @@ use crate::{
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
     recent::Recent,
+    record::{Record, Taken},
     recovery::Recovery,
     relink::{Moves, Relink},
     splitter::{self, Wire},
@@ -123,6 +124,7 @@ pub struct App {
     recovery: Recovery,
     relink: Relink,
     collect: Collect,
+    record: Record,
     /// The nodes selected when last drawn.
     selected: Vec<NodeId>,
     /// Selected nodes to copy, remove... once drawn, asked by the menu.
@@ -514,7 +516,24 @@ impl App {
         });
     }
 
+    /// Adds what was recorded, in the middle of the view.
+    fn use_take(&mut self, taken: Taken) {
+        self.new_files.extend(taken.path);
+        if taken.message.is_some() {
+            self.error = taken.message;
+        }
+    }
+
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.playback.take_record() && !self.modal_open() {
+            self.playback.pause();
+            self.record.open();
+        }
+        let colors = self.theme.colors(ctx);
+        if let Some(taken) = self.record.show(ctx, self.path.as_deref(), colors) {
+            self.use_take(taken);
+            ctx.request_repaint();
+        }
         if let Some((graph, path)) = self.recovery.show(ctx) {
             self.recover(&graph, path);
         }
@@ -967,6 +986,7 @@ impl App {
             || self.recovery.is_open()
             || self.relink.is_open()
             || self.collect.is_open()
+            || self.record.is_open()
     }
 
     /// Exports what is heard, once all its files are loaded.
@@ -1249,10 +1269,18 @@ impl App {
     /// One frame of the window.
     fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|input| input.viewport().close_requested())
-            && !self.quitting
-            && self.modified()
-        {
+        let closing = ctx.input(|input| input.viewport().close_requested()) && !self.quitting;
+        let taken = if closing {
+            self.record.interrupt()
+        } else {
+            None
+        };
+        // The node of the take is to be added, then maybe saved.
+        let recorded = taken.is_some();
+        if let Some(taken) = taken {
+            self.use_take(taken);
+        }
+        if closing && (recorded || self.modified()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Action::Quit);
         }
@@ -1883,6 +1911,28 @@ mod tests {
         }
         let all = click_at(&mut app, at);
         assert!((all - before).abs() < 0.05, "{all} for {before}");
+    }
+
+    #[test]
+    fn a_take_becomes_a_node_that_can_be_undone() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        let path = std::env::temp_dir().join(format!("nodesound-take-{}.wav", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        app.use_take(Taken {
+            path: Some(path.clone()),
+            message: None,
+        });
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        let kind = NodeKind::File {
+            path: path.to_str().unwrap().to_owned(),
+        };
+        assert!(app.snarl.nodes().map(|node| &node.kind).eq([&kind]));
+        app.undo();
+        assert_eq!(app.snarl.nodes().count(), 0);
+        assert!(path.exists(), "undoing keeps the file");
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

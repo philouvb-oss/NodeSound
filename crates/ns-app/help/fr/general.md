@@ -17,6 +17,14 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Un projet (.nsound) collé seul s'ouvre.
 - Sous X11, vous pouvez aussi les faire glisser dans la fenêtre. Sous Wayland, ce n'est pas encore possible.
 
+## Enregistrer sa voix
+- Cliquez sur 🎤 dans la barre du bas. Choisissez le micro ; une voix seule se prend en mono.
+- Parlez : le niveau doit atteindre les deux repères sans aller dans le rouge.
+- Cliquez sur Enregistrer, puis sur Arrêter : la prise devient un nœud Fichier audio au milieu de l'éditeur.
+- Les prises sont des fichiers WAV, dans le dossier Enregistrements à côté du projet, ou dans Musique/NodeSound si le projet n'est pas encore enregistré. Supprimer le nœud ne supprime pas le fichier.
+- Le fichier s'écrit au fur et à mesure : après un arrêt brutal, vous le retrouverez dans ce dossier.
+- Une prise dure au plus trois heures en mono, une heure et demie en stéréo.
+
 ## Copier des nœuds
 - Un clic sur un nœud, hors de ses réglages, le sélectionne ; Maj et un clic en ajoutent un autre. Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Un clic sur le fond désélectionne tout.
 - Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.

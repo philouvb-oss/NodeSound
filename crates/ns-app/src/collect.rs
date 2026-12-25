@@ -54,7 +54,7 @@ struct Progress {
 }
 
 /// `name`, or `name 2` and so on: the first that `accept` takes.
-fn numbered<T>(
+pub fn numbered<T>(
     stem: &str,
     extension: Option<&str>,
     mut accept: impl FnMut(&str) -> Option<T>,

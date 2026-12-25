@@ -48,3 +48,4 @@
 - [x] 45. No clicks when moving or changing the graph while listening
 - [x] 46. Repeating a part while listening
 - [x] 47. Zooming on the views over time (v0.10.0)
+- [x] 48. Recording from a microphone

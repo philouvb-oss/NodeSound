@@ -17,6 +17,14 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - A project (.nsound) pasted alone opens.
 - On X11, you can also drag them into the window. On Wayland, this is not possible yet.
 
+## Recording your voice
+- Click 🎤 in the bar at the bottom. Choose the microphone; a single voice is recorded in mono.
+- Speak: the level should reach the two marks without going into the red.
+- Click Record, then Stop: the take becomes an Audio file node in the middle of the editor.
+- Takes are WAV files, in the Recordings folder beside the project, or in Music/NodeSound if the project is not saved yet. Removing the node does not remove the file.
+- The file is written as you speak: after a crash, you will find it in that folder.
+- A take lasts three hours at most in mono, an hour and a half in stereo.
+
 ## Copying nodes
 - A click on a node, away from its settings, selects it; Shift and a click add another one. Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. A click on the background deselects everything.
 - Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.
