@@ -39,8 +39,11 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 ## Annuler et projets
 - Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit. Un glissement entier compte pour une modification.
 - Ctrl+N nouveau projet, Ctrl+O ouvrir, Ctrl+S enregistrer.
+- Les modifications pas encore enregistrées sont copiées à part toutes les quelques secondes. Si NodeSound ou l'ordinateur s'arrête brutalement, le démarrage suivant propose de les récupérer.
 - Fichier > Ouvrir un projet récent liste les dix derniers projets ouverts ou enregistrés. Un projet grisé a été déplacé ou supprimé, ou son disque n'est pas branché.
-- Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers : ne les déplacez pas et ne les supprimez pas.
+- Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers. Déplacez-les ou copiez-les avec le projet, dans les mêmes dossiers, et il les retrouve.
+- S'il manque des fichiers à l'ouverture d'un projet, choisissez un dossier : NodeSound les y cherche par leur nom, sous-dossiers compris. Fichier > Retrouver les fichiers manquants le refait à tout moment.
+- Fichier > Rassembler le projet copie le projet et tous ses fichiers dans un nouveau dossier, pour l'archiver ou le transmettre. Vous travaillez ensuite dans cette copie ; les originaux restent tels quels.
 
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.

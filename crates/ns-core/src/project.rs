@@ -1,6 +1,11 @@
 //! Reading and writing `.nsound` project files.
 
-use std::{fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{self, Write},
+    path::{Component, Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +17,67 @@ const VERSION: u32 = 1;
 struct ProjectFile {
     version: u32,
     graph: Graph,
+    /// In a copy of unsaved work, the file of its project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project: Option<String>,
+    /// The files of the nodes, by node id, from the folder of the project: they
+    /// are found again if they move together. The graph has their whole paths.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    relative: BTreeMap<u32, String>,
+}
+
+/// The way from `folder` to `file`, both whole paths. None if they have nothing
+/// in common, as they would not move together.
+fn relative(folder: &Path, file: &Path) -> Option<PathBuf> {
+    let common = folder
+        .components()
+        .zip(file.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let shared = file.components().take(common);
+    if !shared
+        .into_iter()
+        .any(|c| matches!(c, Component::Normal(_)))
+    {
+        return None;
+    }
+    let up = folder
+        .components()
+        .skip(common)
+        .map(|_| Component::ParentDir);
+    Some(up.chain(file.components().skip(common)).collect())
+}
+
+/// Follows a path given by [`relative`], leaving no `..` in it.
+fn follow(folder: &Path, way: &str) -> PathBuf {
+    let mut path = folder.to_owned();
+    for component in Path::new(way).components() {
+        match component {
+            Component::ParentDir => {
+                path.pop();
+            }
+            Component::CurDir => {}
+            other => path.push(other),
+        }
+    }
+    path
+}
+
+/// The folder of a project, as a whole path.
+fn folder(project: &Path) -> Option<PathBuf> {
+    Some(std::path::absolute(project).ok()?.parent()?.to_owned())
+}
+
+/// The files of a graph from the folder of its project.
+fn relative_paths(graph: &Graph, project: &Path) -> BTreeMap<u32, String> {
+    let Some(folder) = folder(project) else {
+        return BTreeMap::new();
+    };
+    let files = graph.nodes.iter().filter_map(|node| {
+        let way = relative(&folder, Path::new(node.kind.path()?))?;
+        Some((node.id, way.to_str()?.to_owned()))
+    });
+    files.collect()
 }
 
 /// Only the version, so that newer files are reported as such.
@@ -33,21 +99,76 @@ pub enum ProjectError {
 }
 
 pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
-    graph.validate()?;
     let file = ProjectFile {
         version: VERSION,
         graph: graph.clone(),
+        project: None,
+        relative: relative_paths(graph, path),
     };
-    let json = serde_json::to_string_pretty(&file)?;
+    write(path, &file, true)
+}
+
+/// Writes a copy of unsaved work to `path`. It remembers the file of the
+/// `project`, if it has one and its path is text.
+pub fn save_backup(path: &Path, graph: &Graph, project: Option<&Path>) -> Result<(), ProjectError> {
+    let file = ProjectFile {
+        version: VERSION,
+        graph: graph.clone(),
+        project: project.and_then(Path::to_str).map(str::to_owned),
+        // It is not where the project is.
+        relative: BTreeMap::new(),
+    };
+    // Often written by the interface, which is not to wait for the disk.
+    write(path, &file, false)
+}
+
+/// `flush` makes sure that the file is on the disk before it takes the place of
+/// the old one, in case of a power cut.
+fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectError> {
+    file.graph.validate()?;
+    let json = serde_json::to_string_pretty(file)?;
     // Write next to the target, then rename, so a failure keeps the old file.
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
-    fs::write(&temporary, json)?;
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(json.as_bytes())?;
+    if flush {
+        file.sync_all()?;
+    }
     fs::rename(&temporary, path)?;
     Ok(())
 }
 
+/// Reads a project. A file that is where the project expects it from its own
+/// folder is preferred to its whole path, which may be that of an older copy.
 pub fn load(path: &Path) -> Result<Graph, ProjectError> {
+    let ProjectFile {
+        mut graph,
+        relative,
+        ..
+    } = read(path)?;
+    if let Some(folder) = folder(path) {
+        for node in &mut graph.nodes {
+            if let Some(way) = relative.get(&node.id)
+                && let Some(known) = node.kind.path_mut()
+                && let found = follow(&folder, way)
+                && found.is_file()
+                && let Some(found) = found.to_str()
+            {
+                *known = found.to_owned();
+            }
+        }
+    }
+    Ok(graph)
+}
+
+/// Reads a copy of unsaved work, and the file of its project.
+pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>), ProjectError> {
+    let file = read(path)?;
+    Ok((file.graph, file.project.map(PathBuf::from)))
+}
+
+fn read(path: &Path) -> Result<ProjectFile, ProjectError> {
     let json = fs::read_to_string(path)?;
     let Header { version } = serde_json::from_str(&json)?;
     if version != VERSION {
@@ -55,7 +176,7 @@ pub fn load(path: &Path) -> Result<Graph, ProjectError> {
     }
     let file: ProjectFile = serde_json::from_str(&json)?;
     file.graph.validate()?;
-    Ok(file.graph)
+    Ok(file)
 }
 
 #[cfg(test)]
@@ -102,6 +223,89 @@ mod tests {
         save(&path, &graph).unwrap();
         assert_eq!(load(&path).unwrap(), graph);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn finds_the_way_between_paths() {
+        for (folder, file, way) in [
+            ("/p/show", "/p/show/a.wav", Some("a.wav")),
+            ("/p/show", "/p/show/media/a.wav", Some("media/a.wav")),
+            ("/p/show/x", "/p/media/a.wav", Some("../../media/a.wav")),
+            ("/p/show", "/p/showing/a.wav", Some("../showing/a.wav")),
+            ("/p", "/q/a.wav", None),
+            ("/p", "a.wav", None),
+            ("/p", "", None),
+        ] {
+            let found = relative(Path::new(folder), Path::new(file));
+            assert_eq!(found.as_deref(), way.map(Path::new), "{folder} {file}");
+            if let Some(way) = way {
+                assert_eq!(follow(Path::new(folder), way), Path::new(file));
+            }
+        }
+    }
+
+    #[test]
+    fn files_move_with_their_project() {
+        let root = temporary("moving");
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        fs::create_dir_all(old.join("show")).unwrap();
+        let elsewhere = root.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        for file in ["show/a.wav", "b.mp4"] {
+            fs::write(old.join(file), "").unwrap();
+        }
+        let text = |path: &Path| path.to_str().unwrap().to_owned();
+        let graph = |folder: &Path| Graph {
+            nodes: [
+                NodeKind::File {
+                    path: text(&folder.join("show/a.wav")),
+                },
+                NodeKind::Video {
+                    path: text(&folder.join("b.mp4")),
+                    start: 1.0,
+                    end: None,
+                },
+                NodeKind::File {
+                    path: String::new(),
+                },
+                NodeKind::File {
+                    path: text(&folder.join("missing.wav")),
+                },
+            ]
+            .into_iter()
+            .zip(0..)
+            .map(|(kind, id)| Node {
+                id,
+                kind,
+                pos: [0.0, 0.0],
+                disabled: false,
+            })
+            .collect(),
+            connections: vec![],
+        };
+        let project = old.join("show/p.nsound");
+        save(&project, &graph(&old)).unwrap();
+        assert_eq!(load(&project).unwrap(), graph(&old));
+
+        // The project alone: the files are where they were.
+        let alone = elsewhere.join("p.nsound");
+        fs::copy(&project, &alone).unwrap();
+        assert_eq!(load(&alone).unwrap(), graph(&old));
+
+        // All together. What is missing keeps the path that was known.
+        fs::rename(&old, &new).unwrap();
+        let mut moved = graph(&new);
+        moved.nodes[3] = graph(&old).nodes[3].clone();
+        assert_eq!(load(&new.join("show/p.nsound")).unwrap(), moved);
+
+        // A copy uses its own files, not those of the original.
+        fs::create_dir_all(old.join("show")).unwrap();
+        for file in ["show/a.wav", "b.mp4", "show/p.nsound"] {
+            fs::copy(new.join(file), old.join(file)).unwrap();
+        }
+        assert_eq!(load(&new.join("show/p.nsound")).unwrap(), moved);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

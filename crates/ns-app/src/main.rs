@@ -1,5 +1,6 @@
 mod app;
 mod cli;
+mod collect;
 mod convert;
 mod export;
 mod format;
@@ -9,6 +10,8 @@ mod library;
 mod playback;
 mod quick_add;
 mod recent;
+mod recovery;
+mod relink;
 mod splitter;
 mod stretch;
 mod theme;
@@ -22,6 +25,9 @@ use std::{path::PathBuf, process::ExitCode};
 use clap::Parser;
 
 rust_i18n::i18n!("locales", fallback = "en");
+
+/// Also names the folder of the settings.
+const APP_ID: &str = "nodesound";
 
 fn main() -> ExitCode {
     let arguments = cli::Arguments::parse();
@@ -41,7 +47,7 @@ fn main() -> ExitCode {
 fn edit(project: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
-            .with_app_id("nodesound")
+            .with_app_id(APP_ID)
             .with_inner_size([1200.0, 760.0]),
         ..Default::default()
     };

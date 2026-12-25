@@ -32,3 +32,8 @@
 - [x] 29. Normalize node (v0.7.0)
 - [x] 30. Splitter node (v0.7.1)
 - [x] 31. Recent projects in the File menu (v0.7.2)
+- [x] 32. Save before closing a modified project
+- [x] 33. Automatic backup and recovery after a crash
+- [x] 34. Projects that can be moved with their files
+- [x] 35. Find the missing files of a project
+- [x] 36. Collect a project and its files in one folder (v0.8.0)

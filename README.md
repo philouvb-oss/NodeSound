@@ -50,6 +50,16 @@ along the signal and show them all.
 
 *File > Open recent* lists the last ten projects opened or saved.
 
+A project can be moved or copied together with its files: it knows where they are
+from its own folder. If files are missing, *File > Find missing files…* looks for
+them by name in a folder of your choice.
+
+*File > Collect the project…* copies the project and all its files into a new
+folder, to archive it or hand it over.
+
+Unsaved changes are copied aside every few seconds, in
+`~/.local/share/nodesound/recovery`, and offered again after a crash.
+
 F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
 right-click menu, opens the page about that node.
 

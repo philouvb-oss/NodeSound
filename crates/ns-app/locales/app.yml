@@ -171,9 +171,14 @@ project.untitled:
   nl: "Naamloos"
 
 dialog.unsaved:
-  en: "Unsaved changes will be lost."
-  fr: "Les modifications non enregistrées seront perdues."
-  nl: "Niet-opgeslagen wijzigingen gaan verloren."
+  en: "Save the changes to the project?"
+  fr: "Enregistrer les modifications du projet ?"
+  nl: "De wijzigingen in het project opslaan?"
+
+dialog.save:
+  en: "Save"
+  fr: "Enregistrer"
+  nl: "Opslaan"
 
 dialog.discard:
   en: "Discard"
@@ -964,3 +969,123 @@ node.tempo:
   en: "Tempo"
   fr: "Tempo"
   nl: "Tempo"
+
+recovery.found:
+  en: "NodeSound did not close properly. This work was not saved:"
+  fr: "NodeSound ne s’est pas fermé normalement. Ce travail n’était pas enregistré :"
+  nl: "NodeSound is niet goed afgesloten. Dit werk was niet opgeslagen:"
+
+recovery.recover:
+  en: "Recover"
+  fr: "Récupérer"
+  nl: "Herstellen"
+
+recovery.delete:
+  en: "Delete"
+  fr: "Supprimer"
+  nl: "Verwijderen"
+
+recovery.later:
+  en: "Later"
+  fr: "Plus tard"
+  nl: "Later"
+
+recovery.later_hint:
+  en: "Asks again the next time NodeSound starts"
+  fr: "Redemande au prochain démarrage de NodeSound"
+  nl: "Vraagt het opnieuw bij de volgende start van NodeSound"
+
+recovery.now:
+  en: "just now"
+  fr: "à l’instant"
+  nl: "zojuist"
+
+recovery.minutes:
+  en: "%{n} min ago"
+  fr: "il y a %{n} min"
+  nl: "%{n} min geleden"
+
+recovery.hours:
+  en: "%{n} h ago"
+  fr: "il y a %{n} h"
+  nl: "%{n} u geleden"
+
+recovery.days:
+  en: "%{n} d ago"
+  fr: "il y a %{n} j"
+  nl: "%{n} d geleden"
+
+error.recovery:
+  en: "Unsaved changes could not be backed up: save your project often"
+  fr: "Impossible de sauvegarder les modifications en cours : enregistrez souvent votre projet"
+  nl: "Er kan geen reservekopie van de wijzigingen worden gemaakt: sla uw project vaak op"
+
+file.missing:
+  en: "File not found"
+  fr: "Fichier introuvable"
+  nl: "Bestand niet gevonden"
+
+menu.find_missing:
+  en: "Find missing files…"
+  fr: "Retrouver les fichiers manquants…"
+  nl: "Ontbrekende bestanden zoeken…"
+
+relink.missing:
+  en: "The project cannot find these files:"
+  fr: "Le projet ne trouve pas ces fichiers :"
+  nl: "Het project vindt deze bestanden niet:"
+
+relink.still_missing:
+  en: "These files are still missing:"
+  fr: "Ces fichiers manquent encore :"
+  nl: "Deze bestanden ontbreken nog:"
+
+relink.several:
+  en: "several files have this name: choose it in the node"
+  fr: "plusieurs fichiers portent ce nom : choisissez-le dans le nœud"
+  nl: "meerdere bestanden hebben deze naam: kies het in het knooppunt"
+
+relink.none:
+  en: "No file is missing."
+  fr: "Aucun fichier ne manque."
+  nl: "Er ontbreekt geen bestand."
+
+relink.search:
+  en: "Search in a folder…"
+  fr: "Chercher dans un dossier…"
+  nl: "In een map zoeken…"
+
+relink.searching:
+  en: "Searching… %{n} folders"
+  fr: "Recherche… %{n} dossiers"
+  nl: "Zoeken… %{n} mappen"
+
+relink.close:
+  en: "Close"
+  fr: "Fermer"
+  nl: "Sluiten"
+
+menu.collect:
+  en: "Collect the project…"
+  fr: "Rassembler le projet…"
+  nl: "Project verzamelen…"
+
+menu.collect_hint:
+  en: "Copies the project and all its files into a new folder"
+  fr: "Copie le projet et tous ses fichiers dans un nouveau dossier"
+  nl: "Kopieert het project en al zijn bestanden naar een nieuwe map"
+
+collect.copying:
+  en: "Copying the project and its files…"
+  fr: "Copie du projet et de ses fichiers…"
+  nl: "Het project en zijn bestanden worden gekopieerd…"
+
+collect.done:
+  en: "The project and its files are now in:"
+  fr: "Le projet et ses fichiers sont maintenant dans :"
+  nl: "Het project en zijn bestanden staan nu in:"
+
+error.collect:
+  en: "Could not collect the project"
+  fr: "Impossible de rassembler le projet"
+  nl: "Kan het project niet verzamelen"
