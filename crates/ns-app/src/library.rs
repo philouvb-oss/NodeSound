@@ -109,6 +109,14 @@ impl Library {
         self.entries.retain(|(known, _), _| known != path);
     }
 
+    /// Reads again the files that were missing and are back.
+    pub fn retry_missing(&mut self) {
+        self.entries.retain(|(path, _), entry| {
+            let missing = matches!(&entry.state, State::Failed(error) if error.is_missing());
+            !missing || !Path::new(path).exists()
+        });
+    }
+
     /// Releases the files no node uses any more.
     pub fn retain(&mut self, used: &HashSet<(&str, bool)>) {
         self.entries
@@ -138,6 +146,9 @@ mod tests {
             thread::yield_now();
             library.poll();
         }
-        assert!(matches!(library.get(path, false, &ctx), State::Failed(_)));
+        let State::Failed(error) = library.get(path, false, &ctx) else {
+            panic!("loaded");
+        };
+        assert!(error.is_missing());
     }
 }

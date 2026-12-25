@@ -42,6 +42,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - Changes not saved yet are copied aside every few seconds. If NodeSound or the computer stops suddenly, the next start offers to recover them.
 - File > Open recent lists the last ten projects opened or saved. A greyed one has been moved or deleted, or its disk is not connected.
 - A project (.nsound) keeps the paths of your files, not the files. Move or copy them together with the project, in the same folders, and it finds them again.
+- If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
 
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.

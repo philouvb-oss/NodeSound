@@ -35,3 +35,4 @@
 - [x] 32. Save before closing a modified project
 - [x] 33. Automatic backup and recovery after a crash
 - [x] 34. Projects that can be moved with their files
+- [x] 35. Find the missing files of a project

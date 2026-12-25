@@ -10,6 +10,7 @@ mod playback;
 mod quick_add;
 mod recent;
 mod recovery;
+mod relink;
 mod splitter;
 mod stretch;
 mod theme;
