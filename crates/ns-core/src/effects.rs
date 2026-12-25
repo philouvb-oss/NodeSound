@@ -1,5 +1,5 @@
-//! Processors that remember what they heard: filters, equalizer, compressor,
-//! limiter, delay and reverberation.
+//! Processors that remember what they heard: filters, equalizer, gate,
+//! compressor, limiter, delay and reverberation.
 
 use std::{
     collections::VecDeque,
@@ -13,8 +13,11 @@ pub const MAX_DELAY: f32 = 5.0;
 /// Longest decay of the reverberation, in seconds.
 pub const MAX_DECAY: f32 = 10.0;
 pub const MAX_FEEDBACK: f32 = 0.95;
-/// How far ahead a limiter listens, in seconds.
+/// How far ahead a limiter or a gate listens, in seconds.
 const LOOKAHEAD: f64 = 0.005;
+/// How far under its threshold the level has to fall for a gate to close, in
+/// dB: a level around the threshold does not make it flutter.
+const HYSTERESIS: f32 = 6.0;
 /// Longest tail kept after the end of a sound, in seconds.
 const MAX_TAIL: f32 = 20.0;
 
@@ -146,6 +149,67 @@ impl Compressor {
     }
 }
 
+/// Listens ahead, so that it is already open when a word starts.
+pub struct Gate {
+    /// Levels from which it opens, and under which it closes.
+    opens: f32,
+    closes: f32,
+    /// Level when closed, in dB.
+    floor: f32,
+    /// Largest changes of level from one sample to the next, in dB.
+    rise: f32,
+    fall: f32,
+    /// How many samples it stays open once the sound is too low.
+    hold: u32,
+    lines: [Line; 2],
+    /// Samples left before it closes.
+    left: u32,
+    /// The current level, in dB and as a factor.
+    level: f32,
+    gain: f32,
+}
+
+impl Gate {
+    /// Both channels are turned down together, to keep the stereo image. What
+    /// comes out is what came in a lookahead earlier.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (a, b) in left.iter_mut().zip(right) {
+            let heard = a.abs().max(b.abs());
+            if heard >= self.opens || (self.left > 0 && heard >= self.closes) {
+                self.left = self.hold;
+            } else {
+                self.left = self.left.saturating_sub(1);
+            }
+            let target = if self.left > 0 { 0.0 } else { self.floor };
+            if self.level != target {
+                self.level += (target - self.level).clamp(-self.fall, self.rise);
+                self.gain = from_decibels(self.level);
+            }
+            for (line, sample) in self.lines.iter_mut().zip([a, b]) {
+                let passed = line.read();
+                line.write(*sample);
+                *sample = passed * self.gain;
+            }
+        }
+    }
+
+    /// Closed.
+    fn reset(&mut self) {
+        self.lines.iter_mut().for_each(Line::reset);
+        self.left = 0;
+        self.level = self.floor;
+        self.gain = from_decibels(self.floor);
+    }
+
+    fn take_memory(&mut self, old: &mut Gate) {
+        for (new, old) in self.lines.iter_mut().zip(&mut old.lines) {
+            new.take_memory(old);
+        }
+        self.left = old.left.min(self.hold);
+        (self.level, self.gain) = (old.level, old.gain);
+    }
+}
+
 /// Listens ahead, so that the level is already down when a peak comes.
 pub struct Limiter {
     ceiling: f32,
@@ -244,7 +308,7 @@ impl Limiter {
     }
 }
 
-/// How many samples later a limiter gives what it hears.
+/// How many samples later a limiter or a gate gives what it hears.
 pub fn lookahead(sample_rate: u32) -> usize {
     (LOOKAHEAD * f64::from(sample_rate)).round() as usize
 }
@@ -402,6 +466,7 @@ pub enum Effect {
     Bands(Vec<Biquad>),
     /// A filter and how its control moves it.
     Filter(Biquad, Sweep),
+    Gate(Gate),
     Compressor(Compressor),
     Limiter(Limiter),
     Delay(Delay),
@@ -441,6 +506,35 @@ impl Effect {
                     band(Band::Peak(db(mid)), mid_frequency, 1.0),
                     band(Band::HighShelf(db(high)), 4_000.0, FRAC_1_SQRT_2),
                 ])
+            }
+            NodeKind::Gate {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            } => {
+                let threshold = threshold.clamp(-80.0, 0.0);
+                let reduction = reduction.clamp(0.0, 80.0);
+                let samples = |milliseconds: f32| milliseconds * 0.001 * rate;
+                // The whole way in the time asked for.
+                let speed = |milliseconds: f32| {
+                    reduction.max(1.0) / samples(milliseconds.clamp(0.1, 5_000.0))
+                };
+                let line = || Line::new(lookahead(sample_rate), lookahead(sample_rate));
+                Self::Gate(Gate {
+                    opens: from_decibels(threshold),
+                    closes: from_decibels(threshold - HYSTERESIS),
+                    floor: -reduction,
+                    rise: speed(attack),
+                    fall: speed(release),
+                    // Shorter, it would close within one wave of a low voice.
+                    hold: samples(hold.clamp(10.0, 5_000.0)) as u32,
+                    lines: [line(), line()],
+                    left: 0,
+                    level: -reduction,
+                    gain: from_decibels(-reduction),
+                })
             }
             NodeKind::Compressor {
                 threshold,
@@ -516,6 +610,7 @@ impl Effect {
                     band.process(1, right);
                 }
             }
+            Self::Gate(gate) => gate.process(left, right),
             Self::Compressor(compressor) => compressor.process(left, right),
             Self::Limiter(limiter) => limiter.process(left, right),
             Self::Delay(delay) => {
@@ -534,6 +629,7 @@ impl Effect {
         match self {
             Self::Bands(bands) => bands.iter_mut().for_each(|b| b.state = [[0.0; 2]; 2]),
             Self::Filter(band, _) => band.state = [[0.0; 2]; 2],
+            Self::Gate(gate) => gate.reset(),
             Self::Compressor(compressor) => compressor.envelope = 0.0,
             Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
@@ -559,6 +655,7 @@ impl Effect {
                 }
             }
             (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
+            (Self::Gate(new), Self::Gate(old)) => new.take_memory(old),
             (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
@@ -700,6 +797,58 @@ mod tests {
         assert!(peak(&left) <= from_decibels(-12.0));
         // It went on from what was waiting.
         assert!(peak(&left[..lookahead(RATE)]) > 0.1);
+    }
+
+    fn gate(threshold: f32, reduction: f32) -> NodeKind {
+        NodeKind::Gate {
+            threshold,
+            reduction,
+            attack: 1.0,
+            hold: 100.0,
+            release: 100.0,
+        }
+    }
+
+    #[test]
+    fn the_gate_turns_down_what_is_quiet() {
+        // 0.25 is -12 dB.
+        assert!(response(&gate(-20.0, 30.0), 1_000.0).abs() < 1e-3);
+        assert!((response(&gate(-6.0, 30.0), 1_000.0) + 30.0).abs() < 1e-3);
+        assert!(response(&gate(-6.0, 0.0), 1_000.0).abs() < 1e-3);
+        // A low voice does not close it between its waves.
+        assert!(response(&gate(-13.0, 30.0), 50.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_gate_waits_then_closes_gradually() {
+        let mut input = vec![0.01; RATE as usize];
+        // Opens it, then stays just under the threshold, then well under.
+        input[0] = 0.2;
+        input[1..10_000].fill(0.08);
+        let output = run(&gate(-20.0, 20.0), &input);
+        let late = lookahead(RATE);
+        let level = |at: usize| output[at + late] / input[at];
+        assert!((level(9_000) - 1.0).abs() < 1e-3, "{}", level(9_000));
+        // Held 100 ms from there, less what was heard ahead.
+        let end = 10_000 + 4_800 - late;
+        assert!((level(end - 10) - 1.0).abs() < 1e-3);
+        // Half of the way, in dB, after half of the release.
+        assert!((level(end + 2_400) - from_decibels(-10.0)).abs() < 0.01);
+        assert!((level(end + 5_000) - 0.1).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_gate_changed_while_open_goes_on() {
+        let mut old = Effect::new(&gate(-20.0, 80.0), RATE).unwrap();
+        let input = tone(440.0, 0.5);
+        old.process(&mut input.clone(), &mut input.clone(), None);
+        let mut new = Effect::new(&gate(-30.0, 40.0), RATE).unwrap();
+        new.take_memory(&mut old);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        new.process(&mut left, &mut right, None);
+        let late = lookahead(RATE);
+        assert_eq!(left[..late], input[input.len() - late..]);
+        assert_eq!(left[late..], input[..input.len() - late]);
     }
 
     #[test]
