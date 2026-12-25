@@ -12,7 +12,10 @@ use std::{
 use eframe::egui;
 use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, analysis::Normalization};
 
-use crate::playback::{Clips, Sound};
+use crate::{
+    crash,
+    playback::{Clips, Sound},
+};
 
 /// How far the result of a node is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -127,7 +130,9 @@ impl Stretches {
                         let result =
                             ns_media::render_ahead(&upstream, id, &used, DEFAULT_SAMPLE_RATE);
                         // Failing to send only means the node is gone.
-                        let result = result.ok();
+                        let result = result
+                            .inspect_err(|error| crash::note("A node could not be computed", error))
+                            .ok();
                         let _ = sender.send(result.map(|r| (Arc::new(r.audio), r.normalization)));
                         ctx.request_repaint();
                     });

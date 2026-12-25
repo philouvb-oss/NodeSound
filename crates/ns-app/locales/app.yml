@@ -1375,6 +1375,11 @@ menu.help:
   fr: "Aide"
   nl: "Help"
 
+menu.errors:
+  en: "Error log…"
+  fr: "Journal d’erreurs…"
+  nl: "Foutenlogboek…"
+
 help.title:
   en: "Help"
   fr: "Aide"
@@ -1449,6 +1454,46 @@ node.tempo:
   en: "Tempo"
   fr: "Tempo"
   nl: "Tempo"
+
+errors.title:
+  en: "Error log"
+  fr: "Journal d’erreurs"
+  nl: "Foutenlogboek"
+
+errors.stopped:
+  en: "NodeSound stopped because of an error the last time."
+  fr: "NodeSound s’est arrêté à cause d’une erreur la dernière fois."
+  nl: "NodeSound is de vorige keer door een fout gestopt."
+
+errors.none:
+  en: "No error was recorded."
+  fr: "Aucune erreur n’a été notée."
+  nl: "Er is geen fout genoteerd."
+
+errors.private:
+  en: "These reports stay on this computer: nothing is sent. To have a problem fixed, copy the report and paste it here, with what you were doing:"
+  fr: "Ces rapports restent sur cet ordinateur : rien n’est envoyé. Pour faire corriger un problème, copiez le rapport et collez-le ici, avec ce que vous faisiez :"
+  nl: "Deze rapporten blijven op deze computer: er wordt niets verstuurd. Kopieer het rapport en plak het hier om een probleem te laten verhelpen, met wat u aan het doen was:"
+
+errors.copy:
+  en: "Copy the report"
+  fr: "Copier le rapport"
+  nl: "Rapport kopiëren"
+
+errors.copied:
+  en: "Copied"
+  fr: "Copié"
+  nl: "Gekopieerd"
+
+errors.folder:
+  en: "Open the folder"
+  fr: "Ouvrir le dossier"
+  nl: "Map openen"
+
+errors.see:
+  en: "The details are in Help > Error log."
+  fr: "Les détails sont dans Aide > Journal d’erreurs."
+  nl: "De details staan in Help > Foutenlogboek."
 
 recovery.found:
   en: "NodeSound did not close properly. This work was not saved:"

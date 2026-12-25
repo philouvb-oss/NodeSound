@@ -62,6 +62,10 @@ folder, to archive it or hand it over.
 Unsaved changes are copied aside every few seconds, in
 `~/.local/share/nodesound/recovery`, and offered again after a crash.
 
+If NodeSound stops because of an error, the next start shows a report to copy.
+*Help > Error log…* lists the last ten. They stay in
+`~/.local/share/nodesound/errors`: nothing is sent.
+
 F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
 right-click menu, opens the page about that node.
 

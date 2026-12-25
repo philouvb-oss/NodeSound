@@ -31,6 +31,8 @@ jobs:
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: packaging/build-appimage.sh
+      - name: Check that error reports can name functions
+        run: test "$(nm target/AppDir/usr/bin/nodesound | grep -c ns_media)" -gt 0
       - name: Create a test sound and a test video
         run: |
           ffmpeg -hide_banner -loglevel error -f lavfi -i sine=duration=2 dist/test-tone.wav

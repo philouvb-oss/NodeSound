@@ -33,8 +33,9 @@ cargo build --release --locked -p ns-app
 extra=$(ldconfig -p | awk '/libxkbcommon-x11\.so\.0 .*x86-64/ { print $NF; exit }')
 
 install -Dm644 LICENSE "$appdir/usr/share/doc/nodesound/LICENSE"
-# Runs without FUSE, as in CI containers.
-APPIMAGE_EXTRACT_AND_RUN=1 \
+# Runs without FUSE, as in CI containers. Not stripped: the reports of the error
+# log need the names of the functions. Ubuntu strips its own libraries.
+APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 \
     LDAI_RUNTIME_FILE="$PWD/$tools/runtime" \
     LDAI_OUTPUT="dist/NodeSound-$version-x86_64.AppImage" \
     "$tools/linuxdeploy" \
