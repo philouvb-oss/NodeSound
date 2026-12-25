@@ -89,6 +89,14 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
 
+## Traiter plusieurs fichiers
+- Réglez votre projet sur un fichier, puis choisissez Fichier > Traiter plusieurs fichiers : chaque fichier choisi passe à son tour par le projet et s'exporte sous son propre nom.
+- À la place de : le fichier du projet que chacun remplace. Une musique ou un générique lus par d'autres nœuds restent les mêmes. Si plusieurs nœuds lisent ce fichier, tous changent.
+- Rien n'est écrasé : si le nom est pris, un numéro s'y ajoute. Un fichier illisible n'arrête pas les autres ; un bilan le dit à la fin.
+- Les réglages en secondes, comme une Découpe ou l'empreinte d'une Réduction de bruit, sont les mêmes pour tous les fichiers. Une Normalisation mesure chacun à part.
+- L'auteur, l'album, l'année, le genre et le commentaire du projet vont dans chaque fichier, avec le nom du fichier comme titre. Les chapitres n'y vont pas.
+- La vidéo n'est pas traitée ainsi : seul le son des nœuds Sortie est exporté.
+
 ## Apparence
 Le menu Thème change les couleurs de l'interface. Système suit le réglage clair ou sombre de votre bureau. Le choix est retenu.
 

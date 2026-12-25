@@ -89,6 +89,14 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
 
+## Processing several files
+- Set your project up on one file, then choose File > Process several files: each chosen file goes through the project in turn and is exported under its own name.
+- In place of: the file of the project that each one replaces. Music or a jingle read by other nodes stay the same. If several nodes read this file, they all change.
+- Nothing is overwritten: a number is added to a name already taken. A file that cannot be read does not stop the others; a summary tells you at the end.
+- Settings in seconds, such as a Trim or the print of a Noise reduction, are the same for all files. A Normalize measures each one separately.
+- The author, album, year, genre and comment of the project go into each file, with the name of the file as its title. The chapters do not.
+- Video is not processed this way: only the sound of the Output nodes is exported.
+
 ## Appearance
 The Theme menu changes the colours of the interface. System follows the light or dark setting of your desktop. The choice is remembered.
 

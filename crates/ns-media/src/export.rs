@@ -59,10 +59,12 @@ impl Format {
     }
 
     pub fn from_path(path: &Path) -> Result<Self, MediaError> {
-        let extension = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let extension = path.extension().map(|e| e.to_string_lossy());
+        Self::from_extension(&extension.unwrap_or_default())
+    }
+
+    pub fn from_extension(extension: &str) -> Result<Self, MediaError> {
+        let extension = extension.to_lowercase();
         Self::ALL
             .into_iter()
             .find(|f| f.extension() == extension || (*f == Self::Aiff && extension == "aif"))
@@ -143,7 +145,8 @@ impl Settings {
         }
     }
 
-    fn check(&self) -> Result<(), MediaError> {
+    /// Whether the format takes these settings.
+    pub fn check(&self) -> Result<(), MediaError> {
         let depths = self.format.bit_depths();
         if !self.format.sample_rates().contains(&self.sample_rate)
             || (!depths.is_empty() && !depths.contains(&self.bits))

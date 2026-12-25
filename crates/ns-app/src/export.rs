@@ -234,6 +234,18 @@ impl Export {
 /// some to write.
 fn settings_form(ui: &mut egui::Ui, settings: &mut Settings, chapters: bool) -> Option<bool> {
     ui.heading(t!("export.title"));
+    settings_grid(ui, settings);
+    if chapters && !settings.format.keeps_chapters() {
+        ui.label(t!(
+            "export.no_chapters",
+            format = settings.format.extension()
+        ));
+    }
+    buttons(ui, true)
+}
+
+/// How to write the sound.
+pub fn settings_grid(ui: &mut egui::Ui, settings: &mut Settings) {
     egui::Grid::new("export_settings")
         .num_columns(2)
         .show(ui, |ui| {
@@ -287,13 +299,6 @@ fn settings_form(ui: &mut egui::Ui, settings: &mut Settings, chapters: bool) -> 
             ui.end_row();
         });
     adjust(settings);
-    if chapters && !settings.format.keeps_chapters() {
-        ui.label(t!(
-            "export.no_chapters",
-            format = settings.format.extension()
-        ));
-    }
-    buttons(ui)
 }
 
 /// Returns true to export, false to cancel.
@@ -341,7 +346,7 @@ fn video_form(
         ui.label(t!("export.copy_start", time = duration(time)));
     }
     keep_format_possible(settings, copy_formats);
-    buttons(ui)
+    buttons(ui, true)
 }
 
 /// Keeps the container valid for the way pictures are written.
@@ -356,10 +361,12 @@ fn keep_format_possible(settings: &mut VideoSettings, copy_formats: &[VideoForma
     }
 }
 
-fn buttons(ui: &mut egui::Ui) -> Option<bool> {
+/// Returns true to export, if that is `possible`, and false to cancel.
+pub fn buttons(ui: &mut egui::Ui, possible: bool) -> Option<bool> {
     let mut chosen = None;
     ui.horizontal(|ui| {
-        if ui.button(t!("export.start")).clicked() {
+        let start = egui::Button::new(t!("export.start"));
+        if ui.add_enabled(possible, start).clicked() {
             chosen = Some(true);
         }
         if ui.button(t!("dialog.cancel")).clicked() {

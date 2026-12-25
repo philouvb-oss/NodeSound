@@ -405,6 +405,71 @@ menu.info:
   fr: "Informations et chapitres…"
   nl: "Informatie en hoofdstukken…"
 
+menu.batch:
+  en: "Process several files…"
+  fr: "Traiter plusieurs fichiers…"
+  nl: "Meerdere bestanden verwerken…"
+
+menu.batch_hint:
+  en: "Passes each file through this project"
+  fr: "Fait passer chaque fichier par ce projet"
+  nl: "Laat elk bestand door dit project gaan"
+
+batch.title:
+  en: "Process several files"
+  fr: "Traiter plusieurs fichiers"
+  nl: "Meerdere bestanden verwerken"
+
+batch.explain:
+  en: "Each file takes the place of a file of the project, then is exported under its own name."
+  fr: "Chaque fichier prend la place d’un fichier du projet, puis est exporté sous son propre nom."
+  nl: "Elk bestand neemt de plaats in van een bestand van het project en wordt dan onder zijn eigen naam geëxporteerd."
+
+batch.files:
+  en: "Files to process"
+  fr: "Fichiers à traiter"
+  nl: "Te verwerken bestanden"
+
+batch.count:
+  en: "%{n} file(s)"
+  fr: "%{n} fichier(s)"
+  nl: "%{n} bestand(en)"
+
+batch.replaced:
+  en: "In place of"
+  fr: "À la place de"
+  nl: "In plaats van"
+
+batch.empty_node:
+  en: "(node without a file)"
+  fr: "(nœud sans fichier)"
+  nl: "(knooppunt zonder bestand)"
+
+batch.folder:
+  en: "Output folder"
+  fr: "Dossier de sortie"
+  nl: "Uitvoermap"
+
+batch.running:
+  en: "File %{n} of %{total}"
+  fr: "Fichier %{n} sur %{total}"
+  nl: "Bestand %{n} van %{total}"
+
+batch.done:
+  en: "%{n} of %{total} files written in:"
+  fr: "%{n} fichier(s) écrit(s) sur %{total}, dans :"
+  nl: "%{n} van %{total} bestanden geschreven in:"
+
+batch.clipped:
+  en: "%{n} samples too loud were cut off. Lower the level."
+  fr: "%{n} échantillons trop forts ont été coupés. Baissez le niveau."
+  nl: "%{n} te luide samples zijn afgekapt. Verlaag het niveau."
+
+batch.no_file:
+  en: "No Audio file node reaches an Output: there is nothing to replace."
+  fr: "Aucun nœud Fichier audio ne mène à une Sortie : il n’y a rien à remplacer."
+  nl: "Geen knooppunt Audiobestand leidt naar een Uitgang: er is niets te vervangen."
+
 info.title:
   en: "Information and chapters"
   fr: "Informations et chapitres"
