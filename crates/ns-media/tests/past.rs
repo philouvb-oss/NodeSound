@@ -37,6 +37,7 @@ fn projects_of_past_versions_sound_the_same() {
         ("0.9.0", 37, 482_133, -23.76),
         ("0.10.0", 37, 482_133, -23.76),
         ("0.11.0", 38, 469_333, -23.81),
+        ("1.0.0", 38, 469_333, -23.81),
     ];
     // Each in its thread, as some of these effects take long.
     thread::scope(|scope| {
