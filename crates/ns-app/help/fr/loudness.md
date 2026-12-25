@@ -16,7 +16,7 @@ Mesure le volume perçu, comme le font les plateformes et les diffuseurs. Le son
 - Musique et vidéo sur le web : -14 LUFS.
 - Télévision européenne (EBU R 128) : -23 LUFS.
 
-Pour en atteindre une, utilisez un nœud Normalisation réglé sur le volume perçu.
+Pour en atteindre une, utilisez les préréglages d'un nœud Normalisation.
 
 ## Exemple
 Mélangeur > Volume perçu > Sortie, pour contrôler un podcast avant de l'exporter.

@@ -89,7 +89,7 @@ Solarized light or high contrast.
 | De-esser | Softens the hissing "s" of a voice |
 | Compressor | Turns down what is loud |
 | Limiter | Keeps the sound under a ceiling, so that it never clips |
-| Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice |
+| Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice, with presets for podcasts, the web and television |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
 | Pitch | Raises or lowers the pitch, keeping the duration |

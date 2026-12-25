@@ -199,11 +199,15 @@ pub enum NodeKind {
         #[serde(default)]
         true_peak: bool,
     },
-    /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`.
+    /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`, in
+    /// which case a limiter can hold the true peak under `ceiling`, in dB.
     Normalize {
         measure: Measure,
         peak: f32,
         lufs: f32,
+        /// Projects made before it keep their sound.
+        #[serde(default)]
+        ceiling: Option<f32>,
     },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
