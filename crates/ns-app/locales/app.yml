@@ -65,11 +65,6 @@ node.disabled_hint:
   fr: "Retire ce nœud de ce qui est entendu et exporté (m)"
   nl: "Laat dit knooppunt weg uit wat u hoort en exporteert (m)"
 
-menu.remove_node:
-  en: "Remove node"
-  fr: "Supprimer le nœud"
-  nl: "Knooppunt verwijderen"
-
 menu.language:
   en: "Language"
   fr: "Langue"
@@ -824,6 +819,31 @@ menu.redo:
   en: "Redo"
   fr: "Rétablir"
   nl: "Opnieuw"
+
+menu.cut:
+  en: "Cut"
+  fr: "Couper"
+  nl: "Knippen"
+
+menu.copy:
+  en: "Copy"
+  fr: "Copier"
+  nl: "Kopiëren"
+
+menu.paste:
+  en: "Paste"
+  fr: "Coller"
+  nl: "Plakken"
+
+menu.duplicate:
+  en: "Duplicate"
+  fr: "Dupliquer"
+  nl: "Dupliceren"
+
+menu.remove:
+  en: "Remove"
+  fr: "Supprimer"
+  nl: "Verwijderen"
 
 menu.tidy:
   en: "Tidy up nodes"
