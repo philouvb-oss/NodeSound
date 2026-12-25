@@ -163,6 +163,15 @@ impl Settings {
     }
 }
 
+/// Whether `seconds` of sound make a file larger than 4 GB, which the sizes
+/// written in WAV and AIFF files cannot tell.
+fn huge(settings: Settings, seconds: f64) -> bool {
+    let sides = if settings.mono { 1.0 } else { 2.0 };
+    let bytes = f64::from(settings.bits / 8) * f64::from(settings.sample_rate) * sides * seconds;
+    // Leaving room for what the file says of itself.
+    bytes > f64::from(u32::MAX) - 1e7
+}
+
 /// What happened during an export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Report {
@@ -183,6 +192,10 @@ pub fn export(
     settings.check()?;
     if plan.frames() == 0 {
         return Err(MediaError::Silent);
+    }
+    let seconds = plan.frames() as f64 / f64::from(plan_rate);
+    if settings.format == Format::Aiff && huge(settings, seconds) {
+        return Err(MediaError::Huge);
     }
     // Read first, not to find out at the end that it cannot be.
     let cover = Cover::wanted(settings.format, info)?;
@@ -247,6 +260,10 @@ fn write(
     if settings.format == Format::Aiff && !info.is_empty() {
         // Else it only keeps the title and the comment.
         options.set("write_id3v2", "1");
+    }
+    if settings.format == Format::Wav && huge(settings, seconds) {
+        // The same file with 64-bit sizes.
+        options.set("rf64", "always");
     }
     output.write_header_with(options)?;
 
@@ -556,5 +573,21 @@ impl AudioTrack {
         }
         self.encoder.send_eof()?;
         self.write_packets(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn knows_the_files_over_4_gb() {
+        let mut settings = Settings::new(Format::Wav);
+        (settings.sample_rate, settings.bits) = (48_000, 32);
+        // 384 kB a second.
+        assert!(!huge(settings, 3.0 * 3600.0));
+        assert!(huge(settings, 3.2 * 3600.0));
+        settings.mono = true;
+        assert!(!huge(settings, 6.0 * 3600.0));
     }
 }

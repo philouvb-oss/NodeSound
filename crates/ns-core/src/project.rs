@@ -140,12 +140,15 @@ fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectErro
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let mut file = fs::File::create(&temporary)?;
-    file.write_all(json.as_bytes())?;
-    if flush {
-        file.sync_all()?;
+    let written = file
+        .write_all(json.as_bytes())
+        .and_then(|()| if flush { file.sync_all() } else { Ok(()) })
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // On a full disk, it would only take room.
+        let _ = fs::remove_file(&temporary);
     }
-    fs::rename(&temporary, path)?;
-    Ok(())
+    Ok(written?)
 }
 
 /// `name`, or `name 2` and so on: the first that `accept` takes.

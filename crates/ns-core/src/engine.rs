@@ -561,7 +561,7 @@ impl Plan {
                     repeat: Repeat::once(lengths[&node]),
                 },
                 NodeKind::Gain { db, depth } => {
-                    let level = [10f32.powf(db / 20.0); 2];
+                    let level = [10f32.powf(db.clamp(-200.0, 100.0) / 20.0); 2];
                     Operation::Level {
                         current: level,
                         target: level,
@@ -831,6 +831,12 @@ impl Plan {
                 .iter_mut()
                 .zip(b)
                 .for_each(|(sum, value)| *sum += value);
+        }
+        // Absurd settings can end in what is not a number: never to the ears.
+        for sample in left.iter_mut().chain(right) {
+            if !sample.is_finite() {
+                *sample = 0.0;
+            }
         }
     }
 

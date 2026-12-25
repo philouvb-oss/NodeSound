@@ -2611,6 +2611,7 @@ dependencies = [
  "nnnoiseless",
  "ns-core",
  "rubberband",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
