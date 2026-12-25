@@ -3,7 +3,9 @@
 A node-based audio editor for Linux, written in Rust with [egui](https://github.com/emilk/egui).
 The interface is available in English, French and Dutch.
 
-Early development: see [ROADMAP.md](ROADMAP.md).
+A project saved by any version 1.x opens in all later versions; those saved since
+0.1 still open too. What was done, version by version, is in
+[ROADMAP.md](ROADMAP.md).
 
 ## Install
 
@@ -17,7 +19,7 @@ chmod +x NodeSound-*.AppImage
 
 It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
 
-To update it, from the version after 0.11.0, open the AppImage with
+From version 1.0.0 on, to update it, open the AppImage with
 [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate/releases):
 it downloads only what changed. The new version is put beside the old one, which
 is kept. NodeSound itself never connects to the Internet, so it does not tell when
