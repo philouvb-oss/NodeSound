@@ -171,9 +171,14 @@ project.untitled:
   nl: "Naamloos"
 
 dialog.unsaved:
-  en: "Unsaved changes will be lost."
-  fr: "Les modifications non enregistrées seront perdues."
-  nl: "Niet-opgeslagen wijzigingen gaan verloren."
+  en: "Save the changes to the project?"
+  fr: "Enregistrer les modifications du projet ?"
+  nl: "De wijzigingen in het project opslaan?"
+
+dialog.save:
+  en: "Save"
+  fr: "Enregistrer"
+  nl: "Opslaan"
 
 dialog.discard:
   en: "Discard"
