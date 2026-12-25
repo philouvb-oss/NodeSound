@@ -41,7 +41,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Ctrl+N nieuw project, Ctrl+O openen, Ctrl+S opslaan.
 - Nog niet opgeslagen wijzigingen worden om de paar seconden apart gekopieerd. Als NodeSound of de computer plots stopt, biedt de volgende start aan ze te herstellen.
 - Bestand > Recent project openen toont de laatste tien geopende of opgeslagen projecten. Een grijs project is verplaatst of verwijderd, of de schijf is niet aangesloten.
-- Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf: verplaats of verwijder ze niet.
+- Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf. Verplaats of kopieer ze samen met het project, in dezelfde mappen, en het vindt ze terug.
 
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.

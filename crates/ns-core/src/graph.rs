@@ -252,6 +252,21 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
+    /// The file the node reads, empty if none was chosen yet.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Self::File { path } | Self::Video { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn path_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::File { path } | Self::Video { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
     pub fn inputs(&self) -> usize {
         match self {
             Self::File { .. }

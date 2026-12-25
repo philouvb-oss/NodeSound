@@ -50,6 +50,9 @@ along the signal and show them all.
 
 *File > Open recent* lists the last ten projects opened or saved.
 
+A project can be moved or copied together with its files: it knows where they are
+from its own folder.
+
 Unsaved changes are copied aside every few seconds, in
 `~/.local/share/nodesound/recovery`, and offered again after a crash.
 
