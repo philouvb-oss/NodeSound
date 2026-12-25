@@ -1,5 +1,6 @@
 //! Audio decoding and encoding through FFmpeg.
 
+mod denoise;
 mod export;
 mod stretch;
 mod video;

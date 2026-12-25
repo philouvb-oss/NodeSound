@@ -294,7 +294,8 @@ impl Plan {
                 | NodeKind::Speed { .. }
                 | NodeKind::Tempo { .. }
                 | NodeKind::Reverse
-                | NodeKind::Normalize { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                | NodeKind::Normalize { .. }
+                | NodeKind::Denoise { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
                 // Its clip is what it repeats.
                 NodeKind::Loop {
                     length,
@@ -397,6 +398,7 @@ impl Plan {
                 | NodeKind::Tempo { .. }
                 | NodeKind::Reverse
                 | NodeKind::Normalize { .. }
+                | NodeKind::Denoise { .. }
                 | NodeKind::Loop { .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: 0,

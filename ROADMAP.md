@@ -50,3 +50,4 @@
 - [x] 47. Zooming on the views over time (v0.10.0)
 - [x] 48. Recording from a microphone
 - [x] 49. Recording over the project, in step with it
+- [x] 50. Noise reduction for voices

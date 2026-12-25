@@ -685,6 +685,16 @@ node.limiter:
   fr: "Limiteur"
   nl: "Limiter"
 
+node.denoise:
+  en: "Noise reduction"
+  fr: "Réduction de bruit"
+  nl: "Ruisonderdrukking"
+
+denoise.strength:
+  en: "Strength"
+  fr: "Force"
+  nl: "Sterkte"
+
 node.normalize:
   en: "Normalize"
   fr: "Normalisation"

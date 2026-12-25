@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+nnnoiseless = { version = "0.5", default-features = false }
 ns-core = { version = "0.10.0", path = "../ns-core" }
 rubberband = "0.1.7"
 thiserror = "2.0.21"
