@@ -155,45 +155,24 @@ impl Energies {
     }
 }
 
-/// The highest level of one side between its samples too, where converters and
-/// lossy formats go: three points are computed between two samples.
-struct TruePeak {
+/// Computes three points between two samples, where converters and lossy formats
+/// go.
+pub(crate) struct Interpolator {
     phases: [[f32; Self::TAPS]; 3],
     /// The most a point can exceed the samples around it.
-    most: f32,
-    /// The last samples heard, then those being measured.
-    samples: Vec<f32>,
-    peak: f32,
+    pub(crate) most: f32,
 }
 
-/// One point between two samples. Summed in lanes, for the compiler to compute
-/// several at once.
-fn point(window: &[f32], taps: &[f32; TruePeak::TAPS]) -> f32 {
-    let mut lanes = [0.0; 8];
-    for (samples, taps) in window
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .zip(taps.as_chunks::<8>().0)
-    {
-        for ((lane, sample), tap) in lanes.iter_mut().zip(samples).zip(taps) {
-            *lane += sample * tap;
-        }
-    }
-    lanes.iter().sum()
-}
-
-impl TruePeak {
+impl Interpolator {
     /// Samples that make a point.
-    const TAPS: usize = 32;
-    /// Points measured or passed over together.
-    const GROUP: usize = 64;
+    pub(crate) const TAPS: usize = 32;
+    /// The points are between this sample and the next one.
+    pub(crate) const MIDDLE: usize = Self::TAPS / 2 - 1;
 
-    fn new() -> Self {
-        let middle = (Self::TAPS / 2 - 1) as f64;
+    pub(crate) fn new() -> Self {
         let phases = [0.25, 0.5, 0.75].map(|offset| {
             let taps: [f64; Self::TAPS] = std::array::from_fn(|tap| {
-                let x = tap as f64 - middle - offset;
+                let x = tap as f64 - Self::MIDDLE as f64 - offset;
                 // Blackman window, centred on the point.
                 let w = 2.0 * PI * x / (Self::TAPS as f64 + 1.0);
                 let window = 0.42 + 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
@@ -206,37 +185,72 @@ impl TruePeak {
             .iter()
             .map(|taps| taps.iter().map(|tap| tap.abs()).sum::<f32>())
             .fold(1.0, f32::max);
+        Self { phases, most }
+    }
+
+    /// The highest of the points in the middle of `window`, which has
+    /// [`Self::TAPS`] samples.
+    pub(crate) fn highest(&self, window: &[f32]) -> f32 {
+        let points = self.phases.iter().map(|taps| {
+            // Summed in lanes, for the compiler to compute several at once.
+            let mut lanes = [0.0; 8];
+            for (samples, taps) in window
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(taps.as_chunks::<8>().0)
+            {
+                for ((lane, sample), tap) in lanes.iter_mut().zip(samples).zip(taps) {
+                    *lane += sample * tap;
+                }
+            }
+            lanes.iter().sum::<f32>().abs()
+        });
+        points.fold(0.0, f32::max)
+    }
+}
+
+/// The highest level of one side, between its samples too.
+struct TruePeak {
+    interpolator: Interpolator,
+    /// The last samples heard, then those being measured.
+    samples: Vec<f32>,
+    peak: f32,
+}
+
+impl TruePeak {
+    /// Points measured or passed over together.
+    const GROUP: usize = 64;
+
+    fn new() -> Self {
         Self {
-            phases,
-            most,
-            samples: vec![0.0; Self::TAPS - 1],
+            interpolator: Interpolator::new(),
+            samples: vec![0.0; Interpolator::TAPS - 1],
             peak: 0.0,
         }
     }
 
     fn push(&mut self, samples: &[f32]) {
         self.samples.extend_from_slice(samples);
-        let points = self.samples.len() - (Self::TAPS - 1);
+        let points = self.samples.len() - (Interpolator::TAPS - 1);
         for start in (0..points).step_by(Self::GROUP) {
             let end = (start + Self::GROUP).min(points);
-            let around = &self.samples[start..end + Self::TAPS - 1];
+            let around = &self.samples[start..end + Interpolator::TAPS - 1];
             let highest = around.iter().fold(0.0f32, |high, s| high.max(s.abs()));
             // Most of a sound is too low to matter.
-            if highest * self.most <= self.peak {
+            if highest * self.interpolator.most <= self.peak {
                 continue;
             }
             self.peak = self.peak.max(highest);
-            for window in around.windows(Self::TAPS) {
-                for taps in &self.phases {
-                    self.peak = self.peak.max(point(window, taps).abs());
-                }
+            for window in around.windows(Interpolator::TAPS) {
+                self.peak = self.peak.max(self.interpolator.highest(window));
             }
         }
         self.samples.drain(..points);
     }
 
     fn finish(mut self) -> f32 {
-        self.push(&[0.0; Self::TAPS]);
+        self.push(&[0.0; Interpolator::TAPS]);
         self.peak
     }
 }

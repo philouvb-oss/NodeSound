@@ -146,6 +146,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::Limiter {
             ceiling: -1.0,
             release: 100.0,
+            true_peak: true,
         },
         NodeKind::Normalize {
             measure: Measure::Peak,
@@ -1029,7 +1030,11 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     rendering_state(ui, self.stretches.state(id));
                 });
             }
-            NodeKind::Limiter { ceiling, release } => settings(ui, id, |ui| {
+            NodeKind::Limiter {
+                ceiling,
+                release,
+                true_peak,
+            } => settings(ui, id, |ui| {
                 let slider = egui::Slider::new(ceiling, -24.0..=0.0)
                     .max_decimals(1)
                     .suffix(" dB");
@@ -1039,6 +1044,10 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     .max_decimals(1)
                     .suffix(" ms");
                 row(ui, "compressor.release", slider);
+                ui.label(t!("loudness.true_peak"));
+                ui.checkbox(true_peak, "")
+                    .on_hover_text(t!("limiter.true_peak_hint"));
+                ui.end_row();
             }),
             NodeKind::Gate {
                 threshold,

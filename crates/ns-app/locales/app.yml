@@ -1154,3 +1154,8 @@ loudness.momentary:
   en: "Momentary (0.4 s)"
   fr: "Momentané (0,4 s)"
   nl: "Momentaan (0,4 s)"
+
+limiter.true_peak_hint:
+  en: "Holds what is between the samples too, as platforms ask"
+  fr: "Retient aussi ce qui dépasse entre les échantillons, comme le demandent les plateformes"
+  nl: "Houdt ook tegen wat tussen de samples zit, zoals platforms vragen"

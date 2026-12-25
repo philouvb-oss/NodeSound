@@ -266,9 +266,8 @@ impl Plan {
                         }
                         NodeKind::Trim { head, .. } => frames_in(*head) as i64,
                         // It gives later what it hears.
-                        NodeKind::Gate { .. } | NodeKind::Limiter { .. } => {
-                            effects::lookahead(sample_rate) as i64
-                        }
+                        NodeKind::Gate { .. } => effects::lookahead(sample_rate) as i64,
+                        NodeKind::Limiter { .. } => effects::limiter_lookahead(sample_rate) as i64,
                         NodeKind::Offset { before, .. } => -(frames_in(*before) as i64),
                         NodeKind::Concat { .. } => {
                             let shift = -(before as i64);
@@ -417,7 +416,8 @@ impl Plan {
             }
             let before = inputs.iter().chain(controls.iter().flatten());
             let own = match kinds[&node] {
-                NodeKind::Gate { .. } | NodeKind::Limiter { .. } => effects::lookahead(sample_rate),
+                NodeKind::Gate { .. } => effects::lookahead(sample_rate),
+                NodeKind::Limiter { .. } => effects::limiter_lookahead(sample_rate),
                 NodeKind::Duck { .. } => effects::duck_lookahead(sample_rate),
                 _ => 0,
             };
@@ -1035,11 +1035,12 @@ pub(crate) mod tests {
     }
 
     /// A mono clip through `limiters` limiters at -6 dB, releasing in 20 ms.
-    fn limited(samples: &[f32], limiters: u32) -> Plan {
+    fn limited(samples: &[f32], limiters: u32, true_peak: bool) -> Plan {
         let mut kinds = vec![file()];
         let limiter = NodeKind::Limiter {
             ceiling: -6.0,
             release: 20.0,
+            true_peak,
         };
         kinds.extend((0..limiters).map(|_| limiter.clone()));
         kinds.push(NodeKind::Output);
@@ -1064,10 +1065,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_limiter_leaves_what_is_under_its_ceiling() {
-        let sound = noise(0.5, 5000);
-        for limiters in 1..=3 {
-            // From the first sample to the last, at the same time.
-            assert_eq!(whole(&mut limited(&sound, limiters)), sound);
+        // Noise goes much higher between its samples.
+        for (level, true_peak) in [(0.5, false), (0.15, true)] {
+            let sound = noise(level, 5000);
+            for limiters in 1..=3 {
+                // From the first sample to the last, at the same time.
+                let limited = whole(&mut limited(&sound, limiters, true_peak));
+                assert!(limited == sound, "{limiters}, {true_peak}");
+            }
         }
     }
 
@@ -1080,8 +1085,8 @@ pub(crate) mod tests {
         for at in [0, 6000, 7167, 7168, 19_999] {
             sound[at] = -20.0;
         }
-        for limiters in 1..=2 {
-            let limited = whole(&mut limited(&sound, limiters));
+        for (limiters, true_peak) in [(1, false), (2, false), (1, true), (2, true)] {
+            let limited = whole(&mut limited(&sound, limiters, true_peak));
             assert_eq!(limited.len(), sound.len());
             for (at, (out, before)) in limited.iter().zip(&sound).enumerate() {
                 assert!(out.abs() <= ceiling, "{at}: {out}");
@@ -1098,15 +1103,21 @@ pub(crate) mod tests {
 
     #[test]
     fn a_limiter_can_be_entered_anywhere() {
-        let mut sound = noise(0.4, 20_000);
-        sound[9_004] = 3.0;
-        let expected = whole(&mut limited(&sound, 2));
-        let mut plan = limited(&sound, 2);
-        for start in [9_000usize, 12, 15_000] {
-            let (left, _) = render(&mut plan, start as u64);
-            for (at, sample) in left.iter().enumerate() {
-                let expected = expected[start + at];
-                assert!((sample - expected).abs() < 1e-3, "{start} + {at}");
+        // Under the ceiling but for the peak, between samples too.
+        for (level, true_peak) in [(0.4, false), (0.15, true)] {
+            let mut sound = noise(level, 20_000);
+            sound[9_004] = 3.0;
+            let expected = whole(&mut limited(&sound, 2, true_peak));
+            let mut plan = limited(&sound, 2, true_peak);
+            for start in [9_000usize, 12, 15_000] {
+                let (left, _) = render(&mut plan, start as u64);
+                for (at, sample) in left.iter().enumerate() {
+                    let expected = expected[start + at];
+                    assert!(
+                        (sample - expected).abs() < 1e-3,
+                        "{start} + {at}, {true_peak}"
+                    );
+                }
             }
         }
     }

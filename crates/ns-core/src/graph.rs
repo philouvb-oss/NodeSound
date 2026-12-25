@@ -190,10 +190,14 @@ pub enum NodeKind {
         release: f32,
         makeup: f32,
     },
-    /// Never lets a sample exceed the ceiling. Release in milliseconds.
+    /// Never lets a sample exceed the ceiling, nor what is between samples if
+    /// `true_peak`. Release in milliseconds.
     Limiter {
         ceiling: f32,
         release: f32,
+        /// Projects made before it keep their sound.
+        #[serde(default)]
+        true_peak: bool,
     },
     /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`.
     Normalize {
