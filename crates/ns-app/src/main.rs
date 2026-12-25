@@ -4,6 +4,7 @@ mod clipboard;
 mod collect;
 mod convert;
 mod export;
+mod files;
 mod format;
 mod help;
 mod history;

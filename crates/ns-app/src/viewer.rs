@@ -607,12 +607,12 @@ fn octave_slider(value: &mut f32) -> egui::Slider<'_> {
 }
 
 /// Offered first in the file dialog; FFmpeg reads many more.
-const MEDIA_EXTENSIONS: &[&str] = &[
-    "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "aac", "aiff", "aif", "wma", "wv", "ape",
-    "ac3", "mka", "mp4", "mkv", "webm", "mov", "avi",
+pub const MEDIA_EXTENSIONS: &[&str] = &[
+    "wav", "flac", "mp3", "ogg", "oga", "opus", "m4a", "m4b", "aac", "aiff", "aif", "wma", "wv",
+    "ape", "ac3", "mka", "mp2", "caf", "amr", "au", "w64", "mp4", "mkv", "webm", "mov", "avi",
 ];
 
-const VIDEO_EXTENSIONS: &[&str] = &[
+pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "mkv", "webm", "mov", "avi", "m4v", "mpg", "mpeg", "ts", "wmv", "flv", "ogv",
 ];
 

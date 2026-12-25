@@ -44,3 +44,4 @@
 - [x] 41. True peak limiter
 - [x] 42. Level presets: podcast, web and television (v0.9.0)
 - [x] 43. Copying, pasting and duplicating nodes
+- [x] 44. Adding several files: pasted, chosen or dropped

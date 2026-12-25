@@ -11,6 +11,12 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Ou placez la souris sur une zone vide et tapez a (minuscule) : tapez quelques lettres du nom, déplacez-vous avec les flèches, validez avec Entrée. Échap ferme la liste.
 - Ou passez par le menu Ajouter un nœud.
 
+## Ajouter des fichiers
+- Copiez des fichiers dans votre gestionnaire de fichiers, puis faites Ctrl+V sur l'éditeur : chacun devient un nœud Fichier audio ou Vidéo, l'un sous l'autre.
+- Ou choisissez Fichier > Ajouter des fichiers, qui en prend plusieurs à la fois.
+- Un projet (.nsound) collé seul s'ouvre.
+- Sous X11, vous pouvez aussi les faire glisser dans la fenêtre. Sous Wayland, ce n'est pas encore possible.
+
 ## Copier des nœuds
 - Maj et un clic sélectionnent un nœud, et un autre clic en ajoute un ; Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Ctrl et un clic sur le fond désélectionnent tout.
 - Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.

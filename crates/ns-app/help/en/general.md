@@ -11,6 +11,12 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Or put the pointer on an empty part and type a (lowercase): type some letters of the name, move with the arrows, press Enter. Escape closes the list.
 - Or use the Add node menu.
 
+## Adding files
+- Copy files in your file manager, then press Ctrl+V over the editor: each becomes an Audio file or Video node, one below the other.
+- Or choose File > Add files, which takes several at once.
+- A project (.nsound) pasted alone opens.
+- On X11, you can also drag them into the window. On Wayland, this is not possible yet.
+
 ## Copying nodes
 - Shift and a click select a node, and another click adds one; Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. Ctrl and a click on the background deselect everything.
 - Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.

@@ -15,6 +15,11 @@ menu.open:
   fr: "Ouvrir…"
   nl: "Openen…"
 
+menu.add_files:
+  en: "Add files…"
+  fr: "Ajouter des fichiers…"
+  nl: "Bestanden toevoegen…"
+
 menu.recent:
   en: "Open recent"
   fr: "Ouvrir un projet récent"
@@ -189,6 +194,11 @@ error.open:
   en: "Could not open the project"
   fr: "Impossible d’ouvrir le projet"
   nl: "Kan het project niet openen"
+
+error.add_files:
+  en: "These files are neither sound nor video, or cannot be found:"
+  fr: "Ces fichiers ne sont ni du son ni de la vidéo, ou sont introuvables :"
+  nl: "Deze bestanden zijn geen geluid of video, of zijn niet te vinden:"
 
 error.save:
   en: "Could not save the project"
