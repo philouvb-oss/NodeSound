@@ -10,7 +10,9 @@ use eframe::egui::{
     emath::TSTransform, pos2,
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
-use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, from_text, to_text};
+use ns_core::{
+    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, from_text, to_text,
+};
 use ns_media::VideoJob;
 use rust_i18n::t;
 
@@ -19,6 +21,7 @@ use crate::{
     clipboard::{self, Edit},
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
+    crash::{self, ErrorLog},
     export::Export,
     files,
     help::{self, Help},
@@ -33,6 +36,7 @@ use crate::{
     relink::{Moves, Relink},
     splitter::{self, Wire},
     stretch::{Rendering, Stretches},
+    templates::{self, Start, Template},
     theme::Theme,
     tidy::{self, tidy},
     timeline::Wheel,
@@ -46,6 +50,8 @@ use crate::{
 
 const LANGUAGE_KEY: &str = "language";
 const THEME_KEY: &str = "theme";
+/// How many frames it takes to know the sizes of the nodes of a template.
+const PLACING: u8 = 3;
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
 const EXTENSION: &str = "nsound";
@@ -74,6 +80,7 @@ const REDO_TOO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key
 #[derive(Clone)]
 enum Action {
     New,
+    Template(Template),
     Open,
     OpenRecent(PathBuf),
     Quit,
@@ -128,6 +135,7 @@ pub struct App {
     theme: Theme,
     recent: Recent,
     recovery: Recovery,
+    errors: ErrorLog,
     relink: Relink,
     collect: Collect,
     record: Record,
@@ -150,6 +158,8 @@ pub struct App {
     editor: u32,
     /// The nodes are to be tidied up once drawn.
     tidy: bool,
+    /// Frames left to place the nodes of a template, which is no change.
+    placing: u8,
     /// Where the view of the editor goes in the next frame.
     look_at: Option<TSTransform>,
     /// What was drawn last.
@@ -176,6 +186,7 @@ impl App {
             recovery: Recovery::new(
                 eframe::storage_dir(crate::APP_ID).map(|folder| folder.join("recovery")),
             ),
+            errors: ErrorLog::new(crash::folder()),
             ..Self::default()
         };
         if let Some(path) = project {
@@ -218,6 +229,12 @@ impl App {
                 self.path = None;
                 self.saved = Graph::default();
             }
+            Action::Template(template) => {
+                self.replace(from_graph(&template.graph()), Info::default());
+                self.path = None;
+                self.saved = self.graph();
+                self.placing = PLACING;
+            }
             Action::Open => {
                 if let Some(path) = dialog().pick_file() {
                     self.open(path);
@@ -236,6 +253,7 @@ impl App {
         self.quick_add = None;
         self.quick_add_typed = None;
         self.editor = self.editor.wrapping_add(1);
+        self.placing = 0;
         self.selected.clear();
         self.snarl = snarl;
         self.info = info;
@@ -307,28 +325,26 @@ impl App {
         self.history.record(self.graph());
         self.history
             .change_all(|graph| collect::relocate(graph, moves));
-        for node in self.snarl.nodes_mut() {
-            if let Some(path) = node.kind.path_mut()
-                && let Some(copy) = moves.get(path)
-            {
-                path.clone_from(copy);
-            }
-        }
+        self.relocate(moves);
         self.saved = self.graph();
         self.recent.add(&collected.project);
         self.path = Some(collected.project);
     }
 
-    /// Has the nodes read the files where they are now. One step to undo.
-    fn move_files(&mut self, moves: &Moves) {
-        self.history.record(self.graph());
-        for node in self.snarl.nodes_mut() {
-            if let Some(path) = node.kind.path_mut()
-                && let Some(found) = moves.get(path)
-            {
-                path.clone_from(found);
+    /// Changes the paths of the files that moved.
+    fn relocate(&mut self, moves: &Moves) {
+        let nodes = self.snarl.nodes_mut().filter_map(|n| n.kind.path_mut());
+        for path in nodes.chain([&mut self.info.cover]) {
+            if let Some(moved) = moves.get(path) {
+                path.clone_from(moved);
             }
         }
+    }
+
+    /// Uses the files where they are now. One step to undo.
+    fn move_files(&mut self, moves: &Moves) {
+        self.history.record(self.graph());
+        self.relocate(moves);
         self.history.record(self.graph());
     }
 
@@ -440,6 +456,9 @@ impl App {
                 if item(ui, "menu.new", &NEW) {
                     self.request(Action::New, &ctx);
                 }
+                if let Some(template) = templates::menu(ui) {
+                    self.request(Action::Template(template), &ctx);
+                }
                 if item(ui, "menu.open", &OPEN) {
                     self.request(Action::Open, &ctx);
                 }
@@ -548,10 +567,16 @@ impl App {
                 }
             });
             ui.menu_button(t!("menu.help"), |ui| {
+                if ui.button(t!("help.first")).clicked() {
+                    self.help.open(help::FIRST);
+                }
                 let text = ui.ctx().format_shortcut(&HELP);
                 let button = egui::Button::new(t!("help.general")).shortcut_text(text);
                 if ui.add(button).clicked() {
                     self.help.open(help::GENERAL);
+                }
+                if ui.button(t!("menu.errors")).clicked() {
+                    self.errors.open();
                 }
             });
         });
@@ -584,6 +609,10 @@ impl App {
         }
         if let Some((graph, path)) = self.recovery.show(ctx) {
             self.recover(&graph, path);
+        }
+        // The work first.
+        if !self.recovery.is_open() {
+            self.errors.show(ctx);
         }
         match self.collect.show(ctx) {
             Some(Ok(collected)) => self.use_collected(collected),
@@ -725,6 +754,18 @@ impl App {
             if let Some(rect) = rects.get(&node.id) {
                 node.pos = rect.min.into();
             }
+        }
+        if self.placing > 0 {
+            // The wire of the pictures goes over the whole chain: with it, the
+            // chain could not be folded, and would be too small to read.
+            let sound = |wire: &Connection| {
+                let mut nodes = graph.nodes.iter();
+                nodes.any(|node| {
+                    node.id == wire.to.node && node.kind.input_kind(wire.to.port) != PortKind::Video
+                })
+            };
+            let wires = graph.connections.iter().filter(|wire| sound(wire));
+            graph.connections = wires.copied().collect();
         }
         let mut places = tidy(&graph, &sizes, area.size());
         for (&id, corner) in &mut places {
@@ -1108,7 +1149,9 @@ impl App {
             })
             .map(|id| self.stretches.state(id))
             .collect();
-        if states.contains(&Rendering::Failed) {
+        if states.contains(&Rendering::NoMemory) {
+            Some(t!("error.memory").into_owned())
+        } else if states.contains(&Rendering::Failed) {
             Some(t!("stretch.failed").into_owned())
         } else if states.contains(&Rendering::Pending) {
             Some(t!("export.computing").into_owned())
@@ -1438,8 +1481,25 @@ impl App {
                 ctx.request_repaint();
             }
             self.add_splitter(&ctx, area, &nodes, wire.map(|(wire, _)| wire));
+            if self.placing > 0 && !nodes.rects.is_empty() {
+                self.tidy = true;
+                self.tidy_nodes(&ctx, area, &nodes);
+                self.placing -= 1;
+                self.saved = self.graph();
+                self.history.reset(self.saved.clone());
+                ctx.request_repaint();
+            }
             self.tidy_nodes(&ctx, area, &nodes);
             self.view = Some(nodes);
+            if self.snarl.nodes().next().is_none()
+                && self.quick_add.is_none()
+                && let Some(choice) = templates::list(ui, area)
+            {
+                match choice {
+                    Start::Template(template) => self.request(Action::Template(template), &ctx),
+                    Start::Guide => self.help.open(help::FIRST),
+                }
+            }
         });
         self.help.show(&ctx);
         self.info_window
@@ -1662,6 +1722,67 @@ mod tests {
         app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
         window(&mut app, &ctx, vec![text("m")]);
         assert!(!disabled(&app));
+    }
+
+    #[test]
+    fn a_template_opens_tidied_as_a_new_project() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(20.0, 700.0));
+        // Offered in the empty editor.
+        for template in Template::ALL {
+            app.perform(Action::New, &ctx);
+            window(&mut app, &ctx, vec![]);
+            assert!(find(&mut app, &ctx, "Start from a template").is_some());
+            if template == Template::Podcast {
+                click_on(&mut app, &ctx, "Podcast with one voice");
+            } else {
+                app.request(Action::Template(template), &ctx);
+            }
+            for _ in 0..6 {
+                window(&mut app, &ctx, vec![]);
+            }
+            assert_eq!(app.snarl.nodes().count(), template.graph().nodes.len());
+            assert!(!app.modified() && app.path.is_none() && app.pending.is_none());
+            assert!(!app.history.can_undo());
+            // None hides another.
+            let view = app.view.as_ref().unwrap();
+            for (index, (_, a)) in view.rects.iter().enumerate() {
+                for (_, b) in &view.rects[..index] {
+                    assert!(!a.intersects(*b), "{template:?}: {a:?} {b:?}");
+                }
+            }
+            assert!(find(&mut app, &ctx, "Start from a template").is_none());
+        }
+        // Work is not lost for it.
+        app.snarl
+            .insert_node(pos2(0.0, 0.0), NodeKind::Output.into());
+        app.request(Action::Template(Template::Clean), &ctx);
+        assert!(app.pending.is_some());
+    }
+
+    #[test]
+    fn the_cover_is_found_again_and_removed() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        app.info.cover = "/gone/cover.png".into();
+        app.record(&ctx);
+        app.info_window.open();
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        assert!(find(&mut app, &ctx, "cover.png").is_some());
+        // Asked for with the other missing files.
+        assert!(!app.complete());
+        app.move_files(&Moves::from([(
+            "/gone/cover.png".to_owned(),
+            "/here/cover.png".to_owned(),
+        )]));
+        assert_eq!(app.info.cover, "/here/cover.png");
+        app.undo();
+        assert_eq!(app.info.cover, "/gone/cover.png");
+        app.relink = Relink::default();
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, "Remove the image");
+        assert!(app.info.cover.is_empty());
     }
 
     #[test]

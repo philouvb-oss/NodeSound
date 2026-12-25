@@ -5,7 +5,7 @@ Brengt een heel geluid op het gekozen niveau, met één versterking van begin to
 - uit: hetzelfde geluid, luider of zachter.
 
 ## Instellingen
-- Podcast, Web, TV: stellen de luidheid in die meestal gevraagd wordt, -16, -14 of -23 LUFS, met een ware piek van hoogstens -1 dBTP. Kijk na wat je platform vraagt.
+- Podcast, Web, TV: stellen de luidheid in die meestal gevraagd wordt, -16, -14 of -23 LUFS, met een ware piek van hoogstens -1 dBTP. Kijk na wat uw platform vraagt.
 - Piek: -24 tot 0 dB, het niveau van het hoogste sample. Eenvoudig en veilig, maar twee geluiden met dezelfde piek kunnen heel verschillend klinken.
 - Luidheid: -40 tot -5 LUFS, hoe luid het geluid lijkt. Stiltes tellen niet mee. -14 LUFS is gebruikelijk op online platforms, -23 LUFS voor televisie in Europa.
 - Pieken tegenhouden: bij luidheid verlaagt een limiter de pieken om de luidheid te halen zonder deze ware piek te overschrijden. Het knooppunt toont hoeveel de hoogste verlaagd is: luister boven ongeveer 6 dB naar het resultaat, en zet er een Compressor vóór als het platgedrukt klinkt. Uit in projecten van voor versie 0.9, die hun geluid behouden.

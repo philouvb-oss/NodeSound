@@ -24,6 +24,9 @@ struct ProjectFile {
     /// are found again if they move together. The graph has their whole paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     relative: BTreeMap<u32, String>,
+    /// The same for the cover image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    relative_cover: Option<String>,
 }
 
 /// The way from `folder` to `file`, both whole paths. None if they have nothing
@@ -68,16 +71,15 @@ fn folder(project: &Path) -> Option<PathBuf> {
     Some(std::path::absolute(project).ok()?.parent()?.to_owned())
 }
 
-/// The files of a graph from the folder of its project.
-fn relative_paths(graph: &Graph, project: &Path) -> BTreeMap<u32, String> {
-    let Some(folder) = folder(project) else {
-        return BTreeMap::new();
-    };
-    let files = graph.nodes.iter().filter_map(|node| {
-        let way = relative(&folder, Path::new(node.kind.path()?))?;
-        Some((node.id, way.to_str()?.to_owned()))
-    });
-    files.collect()
+/// The way from `folder` to `file`, as text.
+fn relative_text(folder: &Path, file: &str) -> Option<String> {
+    Some(relative(folder, Path::new(file))?.to_str()?.to_owned())
+}
+
+/// The file found by following `way` from `folder`, if there is one.
+fn found(folder: &Path, way: Option<&String>) -> Option<String> {
+    let file = follow(folder, way?);
+    file.is_file().then(|| file.to_str().map(str::to_owned))?
 }
 
 /// Only the version, so that newer files are reported as such.
@@ -99,11 +101,17 @@ pub enum ProjectError {
 }
 
 pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
+    let folder = folder(path);
+    let way = |file: &str| relative_text(folder.as_deref()?, file);
+    let files = graph.nodes.iter();
     let file = ProjectFile {
         version: VERSION,
         graph: graph.clone(),
         project: None,
-        relative: relative_paths(graph, path),
+        relative: files
+            .filter_map(|node| Some((node.id, way(node.kind.path()?)?)))
+            .collect(),
+        relative_cover: way(&graph.info.cover),
     };
     write(path, &file, true)
 }
@@ -117,6 +125,7 @@ pub fn save_backup(path: &Path, graph: &Graph, project: Option<&Path>) -> Result
         project: project.and_then(Path::to_str).map(str::to_owned),
         // It is not where the project is.
         relative: BTreeMap::new(),
+        relative_cover: None,
     };
     // Often written by the interface, which is not to wait for the disk.
     write(path, &file, false)
@@ -131,12 +140,15 @@ fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectErro
     let mut temporary = path.as_os_str().to_owned();
     temporary.push(".tmp");
     let mut file = fs::File::create(&temporary)?;
-    file.write_all(json.as_bytes())?;
-    if flush {
-        file.sync_all()?;
+    let written = file
+        .write_all(json.as_bytes())
+        .and_then(|()| if flush { file.sync_all() } else { Ok(()) })
+        .and_then(|()| fs::rename(&temporary, path));
+    if written.is_err() {
+        // On a full disk, it would only take room.
+        let _ = fs::remove_file(&temporary);
     }
-    fs::rename(&temporary, path)?;
-    Ok(())
+    Ok(written?)
 }
 
 /// `name`, or `name 2` and so on: the first that `accept` takes.
@@ -164,18 +176,19 @@ pub fn load(path: &Path) -> Result<Graph, ProjectError> {
     let ProjectFile {
         mut graph,
         relative,
+        relative_cover,
         ..
     } = read(path)?;
     if let Some(folder) = folder(path) {
         for node in &mut graph.nodes {
-            if let Some(way) = relative.get(&node.id)
-                && let Some(known) = node.kind.path_mut()
-                && let found = follow(&folder, way)
-                && found.is_file()
-                && let Some(found) = found.to_str()
+            if let Some(known) = node.kind.path_mut()
+                && let Some(found) = found(&folder, relative.get(&node.id))
             {
-                *known = found.to_owned();
+                *known = found;
             }
+        }
+        if let Some(found) = found(&folder, relative_cover.as_ref()) {
+            graph.info.cover = found;
         }
     }
     Ok(graph)
@@ -287,6 +300,27 @@ mod tests {
                 assert_eq!(follow(Path::new(folder), way), Path::new(file));
             }
         }
+    }
+
+    #[test]
+    fn the_cover_moves_with_the_project() {
+        let root = temporary("cover");
+        let _ = fs::remove_dir_all(&root);
+        let (old, new) = (root.join("old"), root.join("new"));
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("cover.png"), "").unwrap();
+        let mut graph = Graph::default();
+        graph.info.cover = old.join("cover.png").to_str().unwrap().to_owned();
+        assert_eq!(graph.paths().collect::<Vec<_>>(), [&graph.info.cover]);
+        save(&old.join("p.nsound"), &graph).unwrap();
+        assert_eq!(load(&old.join("p.nsound")).unwrap(), graph);
+        fs::rename(&old, &new).unwrap();
+        let moved = load(&new.join("p.nsound")).unwrap();
+        assert_eq!(Path::new(&moved.info.cover), new.join("cover.png"));
+        // Not found: it stays known where it was.
+        fs::remove_file(new.join("cover.png")).unwrap();
+        assert_eq!(load(&new.join("p.nsound")).unwrap(), graph);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

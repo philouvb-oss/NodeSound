@@ -3,7 +3,9 @@
 A node-based audio editor for Linux, written in Rust with [egui](https://github.com/emilk/egui).
 The interface is available in English, French and Dutch.
 
-Early development: see [ROADMAP.md](ROADMAP.md).
+A project saved by any version 1.x opens in all later versions; those saved since
+0.1 still open too. What was done, version by version, is in
+[ROADMAP.md](ROADMAP.md).
 
 ## Install
 
@@ -16,6 +18,12 @@ chmod +x NodeSound-*.AppImage
 ```
 
 It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
+
+From version 1.0.0 on, to update it, open the AppImage with
+[AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate/releases):
+it downloads only what changed. The new version is put beside the old one, which
+is kept. NodeSound itself never connects to the Internet, so it does not tell when
+there is a new version.
 
 ## Build
 
@@ -32,6 +40,10 @@ cargo run --release -p ns-app
 # or open a project directly
 cargo run --release -p ns-app -- project.nsound
 ```
+
+An empty editor offers templates, also in *File > New from a template*: a
+podcast with one voice, a voice with music, cleaning a recording, the sound of a
+video. Only the files are missing.
 
 Right-click on the canvas to add a node, or type `a` over an empty part of it
 to search for one by name. Drag between pins to wire them,
@@ -62,8 +74,13 @@ folder, to archive it or hand it over.
 Unsaved changes are copied aside every few seconds, in
 `~/.local/share/nodesound/recovery`, and offered again after a crash.
 
-F1 or the *Help* menu opens the help. The `?` button of a node, or *Help* in its
-right-click menu, opens the page about that node.
+If NodeSound stops because of an error, the next start shows a report to copy.
+*Help > Error log…* lists the last ten. They stay in
+`~/.local/share/nodesound/errors`: nothing is sent.
+
+*Help > My first episode* shows with pictures how to go from a voice to a file
+ready to publish. F1 or the *Help* menu opens the help. The `?` button of a
+node, or *Help* in its right-click menu, opens the page about that node.
 
 The *Theme* menu changes the colours: system, light, dark, Nord, Dracula,
 Solarized light or high contrast.
@@ -140,6 +157,10 @@ nodesound render project.nsound -o song.flac
 nodesound render --help
 ```
 
+Sound is kept whole in memory: count about 3 GB of free memory per hour with
+the one-voice podcast template, 5 GB with voice and music. A file lasts at most
+three hours in stereo, six in mono. WAV files over 4 GB are written as RF64.
+
 ## Several files at once
 
 *File > Process several files…* passes each chosen file through the project, in
@@ -159,6 +180,9 @@ others.
 album, a year, a genre and a comment. Type `c` while listening to start a
 chapter there. They are stored in the project and written in the exported files;
 WAV and FLAC files have no chapters.
+
+The same window takes a cover image, JPEG or PNG. It is written in all audio
+files but WAV, and not in videos.
 
 ## Video export
 

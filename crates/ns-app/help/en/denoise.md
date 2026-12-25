@@ -1,8 +1,8 @@
 Removes the background noise of a sound, even while someone speaks. Two modes: Voice, the simplest, and Print, for a steady noise.
 
 ## Inputs and outputs
-- input: the sound.
-- output: the clean sound, at the same time and with the same duration.
+- in: the sound.
+- out: the clean sound, at the same time and with the same duration.
 
 ## Voice mode
 It recognizes the voice and removes the rest: a fan, a computer, traffic, a noisy room.

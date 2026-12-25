@@ -1,8 +1,10 @@
 //! Audio decoding and encoding through FFmpeg.
 
 mod batch;
+mod cover;
 mod denoise;
 mod export;
+mod memory;
 mod stretch;
 mod video;
 mod video_export;
@@ -14,7 +16,9 @@ use std::{
 };
 
 pub use batch::{Batch, Outcome, replaceable, run_batch};
+pub use cover::{Cover, cover_preview};
 pub use export::{Format, Report, Settings, export};
+pub use memory::whole;
 pub use stretch::{Rendered, prepare, render_ahead};
 pub use video::{Picture, Reader, VideoInfo};
 pub use video_export::{Quality, VideoFormat, VideoJob, VideoSettings, export_video};
@@ -27,8 +31,8 @@ use ffmpeg_next::{
 };
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 
-/// About 2 GiB of decoded audio, since files are held in memory.
-pub const MAX_SAMPLES: usize = 1 << 29;
+/// The longest sound held in memory: 4 GiB, or three hours in stereo at 48 kHz.
+pub const MAX_SAMPLES: usize = 1 << 30;
 
 const PLANAR_F32: Sample = Sample::F32(Type::Planar);
 
@@ -70,6 +74,10 @@ pub enum MediaError {
     Empty,
     #[error("too long to be held in memory")]
     TooLong,
+    #[error("AIFF files hold 4 GB at most: choose WAV or FLAC")]
+    Huge,
+    #[error("not enough memory left for this sound")]
+    Memory,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
@@ -80,11 +88,22 @@ pub enum MediaError {
     Settings,
     #[error("nothing to export: connect an audio file to an output node")]
     Silent,
+    #[error("the cover image {path} cannot be used: {error}")]
+    Cover { path: String, error: String },
     #[error("cancelled")]
     Cancelled,
 }
 
 impl MediaError {
+    /// Whether there was no room left to write the file.
+    pub fn disk_full(&self) -> bool {
+        match self {
+            Self::Ffmpeg(ffmpeg::Error::Other { errno }) => *errno == ffmpeg::error::ENOSPC,
+            Self::Io(error) => error.kind() == std::io::ErrorKind::StorageFull,
+            _ => false,
+        }
+    }
+
     /// Whether the file is not there, rather than unreadable.
     pub fn is_missing(&self) -> bool {
         match self {
@@ -180,6 +199,13 @@ fn load_heard(
         }
     }
     Ok(clips)
+}
+
+/// The version of libavutil, which tells that of FFmpeg.
+pub fn ffmpeg_version() -> String {
+    let version = ffmpeg::util::version();
+    let (major, minor) = (version >> 16, version >> 8 & 0xff);
+    format!("{major}.{minor}.{}", version & 0xff)
 }
 
 /// Opens a local file.
@@ -331,12 +357,18 @@ impl Converter {
     }
 
     fn append(&mut self, output: &frame::Audio) -> Result<(), MediaError> {
-        let total = (self.audio.frames() + output.samples()) * self.audio.channels.len();
+        let channels = self.audio.channels.len();
+        let held = self.audio.frames() * channels;
+        let total = held + output.samples() * channels;
         if total > MAX_SAMPLES {
             return Err(MediaError::TooLong);
         }
+        memory::room_to_grow(held, total)?;
         for (index, channel) in self.audio.channels.iter_mut().enumerate() {
-            channel.extend_from_slice(&output.plane::<f32>(index)[..output.samples()]);
+            let samples = &output.plane::<f32>(index)[..output.samples()];
+            // A damaged file can hold what is not a number: an echo would never
+            // forget it.
+            channel.extend(samples.iter().map(|&s| if s.is_finite() { s } else { 0.0 }));
         }
         Ok(())
     }

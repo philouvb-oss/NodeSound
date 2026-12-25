@@ -16,6 +16,7 @@ use ns_media::{Batch, Format, Outcome, Settings, replaceable, run_batch};
 use rust_i18n::t;
 
 use crate::{
+    crash,
     export::{buttons, settings_grid},
     viewer::MEDIA_EXTENSIONS,
 };
@@ -297,6 +298,7 @@ fn running(ctx: &egui::Context, id: egui::Id, job: &Job) {
 fn summary(outcomes: Vec<Outcome>, total: usize, folder: &Path) -> Summary {
     let mut lines = Vec::new();
     let mut written = 0;
+    let mut failures = Vec::new();
     for Outcome { file, result } in outcomes {
         match result {
             Ok((_, report)) => {
@@ -308,10 +310,17 @@ fn summary(outcomes: Vec<Outcome>, total: usize, folder: &Path) -> Summary {
             }
             // The fault may be that of another file of the project.
             Err(error) if Path::new(&error.path) != file => {
+                failures.push(format!("{}: {error}", name(&file)));
                 lines.push(format!("⚠ {}: {error}", name(&file)));
             }
-            Err(error) => lines.push(format!("⚠ {}: {}", name(&file), error.error)),
+            Err(error) => {
+                failures.push(error.to_string());
+                lines.push(format!("⚠ {}: {}", name(&file), error.error));
+            }
         }
+    }
+    if !failures.is_empty() {
+        crash::note("Files could not be processed", &failures.join("\n"));
     }
     Summary {
         written,

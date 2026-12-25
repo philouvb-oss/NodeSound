@@ -12,7 +12,12 @@ use std::{
 use eframe::egui;
 use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, analysis::Normalization};
 
-use crate::playback::{Clips, Sound};
+use ns_media::MediaError;
+
+use crate::{
+    crash,
+    playback::{Clips, Sound},
+};
 
 /// How far the result of a node is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -21,18 +26,20 @@ pub enum Rendering {
     Pending,
     Ready,
     Failed,
+    /// There was no room for it.
+    NoMemory,
 }
 
-/// None if it could not be computed.
-type Computed = Option<(Arc<AudioBuffer>, Option<Normalization>)>;
+type Computed = (Arc<AudioBuffer>, Option<Normalization>);
 
 #[derive(Default)]
 struct Entry {
     /// The input of the newest computation.
     sound: Option<Sound>,
-    job: Option<Receiver<Computed>>,
+    /// Gives why it could not be computed, if it could not.
+    job: Option<Receiver<Result<Computed, Rendering>>>,
     /// The last result, used until the next one is there.
-    result: Computed,
+    result: Option<Computed>,
     state: Rendering,
 }
 
@@ -97,12 +104,8 @@ impl Stretches {
             if let Some(job) = &entry.job {
                 match job.try_recv() {
                     Ok(result) => {
-                        entry.state = if result.is_some() {
-                            Rendering::Ready
-                        } else {
-                            Rendering::Failed
-                        };
-                        entry.result = result;
+                        entry.state = result.as_ref().err().copied().unwrap_or(Rendering::Ready);
+                        entry.result = result.ok();
                         entry.job = None;
                     }
                     Err(TryRecvError::Disconnected) => {
@@ -127,7 +130,12 @@ impl Stretches {
                         let result =
                             ns_media::render_ahead(&upstream, id, &used, DEFAULT_SAMPLE_RATE);
                         // Failing to send only means the node is gone.
-                        let result = result.ok();
+                        let result = result
+                            .inspect_err(|error| crash::note("A node could not be computed", error))
+                            .map_err(|error| match error {
+                                MediaError::Memory => Rendering::NoMemory,
+                                _ => Rendering::Failed,
+                            });
                         let _ = sender.send(result.map(|r| (Arc::new(r.audio), r.normalization)));
                         ctx.request_repaint();
                     });

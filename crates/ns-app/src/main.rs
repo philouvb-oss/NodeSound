@@ -4,6 +4,7 @@ mod cli;
 mod clipboard;
 mod collect;
 mod convert;
+mod crash;
 mod export;
 mod files;
 mod format;
@@ -19,6 +20,7 @@ mod recovery;
 mod relink;
 mod splitter;
 mod stretch;
+mod templates;
 mod theme;
 mod tidy;
 mod timeline;
@@ -37,10 +39,14 @@ const APP_ID: &str = "nodesound";
 
 fn main() -> ExitCode {
     let arguments = cli::Arguments::parse();
+    crash::install(arguments.command.is_none());
     let result = match arguments.command {
         Some(cli::Command::Render(render)) => cli::render(&render),
         Some(cli::Command::Batch(batch)) => cli::batch(&batch),
-        None => edit(arguments.project).map_err(Into::into),
+        None => edit(arguments.project).map_err(|error| {
+            crash::note("NodeSound could not start", &error);
+            error.into()
+        }),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

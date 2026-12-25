@@ -12,10 +12,8 @@ use ns_core::{
 };
 use rubberband::{Options, Stretcher};
 
-use crate::{MAX_SAMPLES, MediaError, PLANAR_F32, denoise};
+use crate::{MAX_SAMPLES, MediaError, PLANAR_F32, denoise, memory};
 
-/// An hour: longer sounds are not transformed.
-const MAX_SECONDS: u64 = 3600;
 /// Samples given to Rubber Band at once.
 const BLOCK: usize = 4096;
 
@@ -55,9 +53,10 @@ pub fn render_ahead(
         .map(|node| &node.kind)
         .ok_or(ns_core::GraphError::UnknownNode(id))?;
     let mut input = match graph.connections.iter().find(|wire| wire.to.node == id) {
-        Some(wire) => Plan::probe(graph, clips, sample_rate, wire.from.node)?
-            .render_all(sample_rate, MAX_SECONDS * u64::from(sample_rate))
-            .ok_or(MediaError::TooLong)?,
+        Some(wire) => {
+            let mut plan = Plan::probe(graph, clips, sample_rate, wire.from.node)?;
+            memory::whole(&mut plan, sample_rate)?
+        }
         // Nothing comes out of nothing.
         None => AudioBuffer {
             sample_rate,
@@ -139,6 +138,7 @@ pub(crate) fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, Me
     if length.saturating_mul(channels) > MAX_SAMPLES {
         return Err(MediaError::TooLong);
     }
+    memory::room(length.saturating_mul(channels))?;
     ffmpeg_next::init()?;
     let rate = audio.sample_rate;
     let read_at = (f64::from(rate) * speed).round() as u32;
@@ -200,6 +200,7 @@ fn stretch(
     if length.saturating_mul(audio.channels.len()) > MAX_SAMPLES {
         return Err(MediaError::TooLong);
     }
+    memory::room(length.saturating_mul(audio.channels.len()))?;
     let mut options = Options::PROCESS_OFFLINE
         | Options::ENGINE_FINER
         | Options::CHANNELS_TOGETHER

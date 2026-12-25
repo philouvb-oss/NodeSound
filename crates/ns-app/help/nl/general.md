@@ -1,10 +1,19 @@
 NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding; draden brengen het geluid van knooppunt naar knooppunt. Wat bij een uitgang aankomt, hoort en exporteert u.
 
 ## Een eerste project
+- Volg voor een podcast Help > Mijn eerste aflevering: elke stap heeft een afbeelding.
 - Voeg een knooppunt Audiobestand toe en kies een bestand.
 - Voeg een Uitgang toe.
 - Sleep een draad van de pin van het bestand naar die van de uitgang.
 - Druk op de spatiebalk om te luisteren.
+
+## Sjablonen
+- Bestand > Nieuw van een sjabloon, of de lijst midden in een lege editor, opent een project dat al bekabeld en ingesteld is: kies de bestanden, luister en pas aan.
+- Podcast met één stem: de ruis gaat weg, de stem wordt gelijkmatig en het resultaat komt op -16 LUFS. De eerste Normaliseren brengt elke opname op hetzelfde niveau, waarvoor de volgende knooppunten zijn ingesteld.
+- Stem en muziek: hetzelfde, met muziek die zachter wordt onder de stem. Het bestand dat via een Normaliseren naar de Ducking gaat, is de muziek. Het resultaat duurt zo lang als het langste van de twee: maak de muziek korter met Bijsnijden en een Fade.
+- Een opname schoonmaken: neem een afdruk van een constante ruis (zie Ruisonderdrukking) en vergelijk de twee spectrogrammen.
+- Geluid van een video: zoals voor een podcast, op -14 LUFS, voor het geluid van een video.
+- Past een instelling niet bij uw stem? Schakel een knooppunt uit (toets m) om te horen wat het doet.
 
 ## Knooppunten toevoegen
 - Klik met de rechtermuisknop op een leeg deel van de editor en kies een knooppunt.
@@ -17,18 +26,18 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Een project (.nsound) dat alleen wordt geplakt, wordt geopend.
 - Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
 
-## Je stem opnemen
-- Klik op 🎤 in de balk onderaan. Kies de microfoon; één stem neem je op in mono.
+## Uw stem opnemen
+- Klik op 🎤 in de balk onderaan. Kies de microfoon; één stem neemt u op in mono.
 - Spreek: het niveau moet de twee streepjes bereiken zonder in het rood te komen.
 - Klik op Opnemen en daarna op Stoppen: de opname wordt een knooppunt Audiobestand midden in de editor.
 - Opnames zijn WAV-bestanden, in de map Opnames naast het project, of in Muziek/NodeSound als het project nog niet is opgeslagen. Het knooppunt verwijderen verwijdert het bestand niet.
-- Het bestand wordt tijdens het spreken geschreven: na een crash vind je het in die map.
-- Een opname duurt hoogstens drie uur in mono, anderhalf uur in stereo.
+- Het bestand wordt tijdens het spreken geschreven: na een crash vindt u het in die map.
+- Een opname duurt hoogstens zes uur in mono, drie in stereo.
 
 ## Over het project heen opnemen
 - Vink in het opnamevenster Naar het project luisteren tijdens het opnemen aan, en draag een koptelefoon. De opname begint bij de afspeelpositie; een te herhalen deel wordt tijdens de opname niet herhaald.
 - De opname komt met een knooppunt Verschuiving dat haar op haar plaats zet. Verbind het, samen met de rest, met een Mixer.
-- Geluid doet er even over om de koptelefoon te bereiken en van de microfoon terug te komen. NodeSound verwijdert wat het systeem meldt, maar veel USB- of draadloze headsets voegen een verborgen vertraging toe. Meet die één keer: volume op de helft, een oorschelp tegen de microfoon, dan Meten. Ze wordt onthouden voor deze microfoon; meet opnieuw als je van koptelefoon verandert.
+- Geluid doet er even over om de koptelefoon te bereiken en van de microfoon terug te komen. NodeSound verwijdert wat het systeem meldt, maar veel USB- of draadloze headsets voegen een verborgen vertraging toe. Meet die één keer: volume op de helft, een oorschelp tegen de microfoon, dan Meten. Ze wordt onthouden voor deze microfoon; meet opnieuw als u van koptelefoon verandert.
 - Komt een stem nog te laat, verhoog dan de te verwijderen vertraging; komt ze te vroeg, verlaag die dan.
 
 ## Knooppunten kopiëren
@@ -67,12 +76,13 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Typ i waar het deel begint en o waar het eindigt, tijdens het afspelen of in pauze, en dan b of de knop 🔁 om het te herhalen. Verander de instellingen terwijl het blijft lopen.
 - Of sleep met de muis over de strook boven de afspeelbalk; beide randen kunnen worden versleept. Een dubbelklik vergeet het deel.
 - Zonder gekozen deel wordt het hele geluid herhaald.
-- Dit is alleen om te luisteren: de export houdt er geen rekening mee. Gebruik een knooppunt Lus om een geluid in het resultaat te herhalen.
+- Dit is alleen om te luisteren: de export houdt er geen rekening mee. Gebruik een knooppunt Herhalen om een geluid in het resultaat te herhalen.
 
 ## Ongedaan maken en projecten
 - Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
 - Ctrl+N nieuw project, Ctrl+O openen, Ctrl+S opslaan.
 - Nog niet opgeslagen wijzigingen worden om de paar seconden apart gekopieerd. Als NodeSound of de computer plots stopt, biedt de volgende start aan ze te herstellen.
+- Als NodeSound door een fout stopt, toont de volgende start een rapport ervan. Help > Foutenlogboek toont op elk moment de laatste tien, ook van mislukte exports. Er wordt niets verstuurd: kopieer een rapport om het door te geven. Uw naam wordt uit de paden gehaald, de namen van uw bestanden niet.
 - Bestand > Recent project openen toont de laatste tien geopende of opgeslagen projecten. Een grijs project is verplaatst of verwijderd, of de schijf is niet aangesloten.
 - Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf. Verplaats of kopieer ze samen met het project, in dezelfde mappen, en het vindt ze terug.
 - Als er bij het openen van een project bestanden ontbreken, kies dan een map: NodeSound zoekt ze daar op naam, ook in de mappen erin. Bestand > Ontbrekende bestanden zoeken doet dat op elk moment opnieuw.
@@ -84,21 +94,33 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - De vlaggetjes boven de afspeelbalk tonen de hoofdstukken. Wijs er een aan om de titel te lezen, klik erop om erheen te gaan.
 - Hoofdstukken volgen de tijd van het resultaat: als u er geluid vóór wegknipt of toevoegt, verplaats ze dan.
 - MP3, M4A, Ogg, Opus, AIFF en alle video's bewaren de hoofdstukken. WAV en FLAC bewaren alleen de informatie.
+- Omslagafbeelding: kies een JPEG- of PNG-bestand, liefst vierkant, van 1400 tot 3000 pixels breed. Alle geluidsbestanden behalve WAV bewaren ze; video's niet. Het project onthoudt waar de afbeelding staat, net als bij geluiden: verplaats ze samen met het project.
 
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
+
+## Lange projecten
+
+- Een bestand kan drie uur duren in stereo, zes in mono.
+- Het hele geluid blijft in het geheugen. Reken op ongeveer 3 GB vrij geheugen per uur met het sjabloon Podcast met één stem, 5 GB met Stem en muziek. Blijft er niet genoeg over, dan meldt een bericht het: sluit andere programma's, of werk in meerdere delen.
+- Een WAV-bestand van meer dan 4 GB wordt als RF64 geschreven, dat oude programma's niet lezen; een AIFF-bestand kan niet groter zijn dan 4 GB. FLAC bewaart dezelfde kwaliteit en neemt minder plaats in.
 
 ## Meerdere bestanden verwerken
 - Stel uw project in op één bestand en kies dan Bestand > Meerdere bestanden verwerken: elk gekozen bestand gaat om de beurt door het project en wordt onder zijn eigen naam geëxporteerd.
 - In plaats van: het bestand van het project dat elk ervan vervangt. Muziek of een jingle in andere knooppunten blijft gelijk. Lezen meerdere knooppunten dit bestand, dan veranderen ze allemaal.
 - Niets wordt overschreven: een naam die al bestaat, krijgt een nummer. Een onleesbaar bestand houdt de andere niet tegen; een overzicht meldt het aan het einde.
 - Instellingen in seconden, zoals Bijsnijden of de afdruk van een Ruisonderdrukking, zijn voor alle bestanden gelijk. Normaliseren meet elk bestand apart.
-- Auteur, album, jaar, genre en opmerking van het project komen in elk bestand, met de bestandsnaam als titel. De hoofdstukken niet.
+- Omslag, auteur, album, jaar, genre en opmerking van het project komen in elk bestand, met de bestandsnaam als titel. De hoofdstukken niet.
 - Video wordt zo niet verwerkt: alleen het geluid van de knooppunten Uitgang wordt geëxporteerd.
 
 ## Uiterlijk
 Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of donkere instelling van uw bureaublad. De keuze wordt onthouden.
+
+## NodeSound bijwerken
+- NodeSound maakt nooit verbinding met internet: het meldt geen nieuwe versies. Kijk op de pagina met versies van het project op GitHub.
+- Open de AppImage van NodeSound met het programma AppImageUpdate: het downloadt alleen wat veranderd is, en zet de nieuwe versie naast de oude. Of download de nieuwe versie zelf.
+- Uw projecten en instellingen zitten niet in de AppImage: ze blijven.
 
 ## Sneltoetsen
 - a: een knooppunt toevoegen onder de muis

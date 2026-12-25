@@ -6,7 +6,7 @@ Speelt een geluid achterstevoren af, van het einde naar het begin.
 
 Dit knooppunt heeft geen instellingen. Zet er Bijsnijden voor om maar een deel om te draaien.
 
-Het hele geluid wordt vooraf berekend: wacht na een wijziging zolang "Berekenen…" te zien is. Weergaven vóór dit knooppunt tonen geen weergavepositie.
+Het hele geluid wordt vooraf berekend: wacht na een wijziging zolang "Berekenen…" te zien is. Weergaven vóór dit knooppunt tonen geen afspeelpositie.
 
 In een video houdt het beeld zijn richting.
 

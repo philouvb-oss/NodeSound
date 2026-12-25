@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.11.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
@@ -15,3 +15,11 @@ unsafe_code = "forbid"
 # Unoptimized, Rubber Band is too slow to work with.
 [profile.dev.package.rubberband-sys]
 opt-level = 3
+
+# The reports of the error log tell the lines of our own code. Those of the
+# libraries would make the AppImage half as large again.
+[profile.release.package]
+ns-app = { debug = "line-tables-only" }
+ns-audio = { debug = "line-tables-only" }
+ns-core = { debug = "line-tables-only" }
+ns-media = { debug = "line-tables-only" }

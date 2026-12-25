@@ -1,6 +1,9 @@
-//! The window with the title, the author and the chapters of the project.
+//! The window with the title, the author, the cover and the chapters of the
+//! project.
 
-use eframe::egui::{self, Id, Ui};
+use std::path::Path;
+
+use eframe::egui::{self, Id, TextureHandle, Ui};
 use ns_core::{Chapter, Info};
 use rust_i18n::t;
 
@@ -8,18 +11,51 @@ use crate::{format::clock, playback::Playback};
 
 /// Longest time of a chapter, in seconds.
 const LONGEST: f64 = 360_000.0;
+/// Side of the cover in the window, in points.
+const COVER: f32 = 96.0;
+/// Largest side that podcast stores take, in pixels.
+const LARGEST: u32 = 3000;
+
+/// The cover as last read.
+struct Shown {
+    path: String,
+    /// The image with its real width and height, or why there is none.
+    image: Result<(TextureHandle, u32, u32), String>,
+}
+
+impl Shown {
+    fn read(path: &str, ctx: &egui::Context) -> Self {
+        let side = (COVER * ctx.pixels_per_point()).ceil() as u32;
+        let image = ns_media::cover_preview(path, side)
+            .map(|(picture, width, height)| {
+                let size = [picture.width, picture.height];
+                let image = egui::ColorImage::from_rgb(size, &picture.rgb);
+                let texture = ctx.load_texture("cover", image, egui::TextureOptions::LINEAR);
+                (texture, width, height)
+            })
+            .map_err(|error| error.to_string());
+        Self {
+            path: path.to_owned(),
+            image,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct InfoWindow {
     open: bool,
     /// The window must come in front of the others.
     raise: bool,
+    /// None until it is needed.
+    shown: Option<Shown>,
 }
 
 impl InfoWindow {
     pub fn open(&mut self) {
         self.open = true;
         self.raise = true;
+        // The file may have changed.
+        self.shown = None;
     }
 
     pub fn show(&mut self, ctx: &egui::Context, info: &mut Info, playback: &mut Playback) {
@@ -30,6 +66,8 @@ impl InfoWindow {
             .default_pos([360.0, 60.0])
             .show(ctx, |ui| {
                 texts(ui, info);
+                ui.separator();
+                cover(ui, &mut info.cover, &mut self.shown);
                 ui.separator();
                 chapters(ui, info, playback);
             });
@@ -70,6 +108,67 @@ fn texts(ui: &mut Ui, info: &mut Info) {
         ui.add(field).labelled_by(label.id);
         ui.end_row();
     });
+}
+
+fn cover(ui: &mut Ui, path: &mut String, shown: &mut Option<Shown>) {
+    ui.strong(t!("info.cover"));
+    if shown.as_ref().is_some_and(|shown| shown.path != *path) {
+        *shown = None;
+    }
+    if path.is_empty() {
+        ui.weak(t!("info.cover_hint"));
+    } else {
+        let shown = shown.get_or_insert_with(|| Shown::read(path, ui.ctx()));
+        ui.horizontal(|ui| {
+            if let Ok((texture, ..)) = &shown.image {
+                ui.add(egui::Image::new(texture).max_size([COVER; 2].into()));
+            }
+            ui.vertical(|ui| {
+                let name = Path::new(path.as_str()).file_name().unwrap_or_default();
+                ui.add(egui::Label::new(name.to_string_lossy()).truncate())
+                    .on_hover_text(path.as_str());
+                let warning = match &shown.image {
+                    Ok((_, width, height)) => {
+                        ui.weak(format!("{width} × {height}"));
+                        advice(*width, *height).map(|key| (t!(key), None))
+                    }
+                    Err(error) => Some((t!("info.cover_unreadable"), Some(error))),
+                };
+                if let Some((text, error)) = warning {
+                    let color = ui.visuals().warn_fg_color;
+                    let label = ui.colored_label(color, format!("⚠ {text}"));
+                    if let Some(error) = error {
+                        label.on_hover_text(error);
+                    }
+                }
+            });
+        });
+    }
+    ui.horizontal(|ui| {
+        if ui.button(t!("info.cover_choose")).clicked()
+            && let Some(chosen) = rfd::FileDialog::new()
+                .add_filter("JPEG, PNG", &["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"])
+                .pick_file()
+            && let Some(chosen) = chosen.to_str()
+        {
+            chosen.clone_into(path);
+            *shown = None;
+        }
+        if !path.is_empty() && ui.button(t!("info.cover_remove")).clicked() {
+            path.clear();
+        }
+    });
+}
+
+/// What podcast stores would say against an image of this size.
+fn advice(width: u32, height: u32) -> Option<&'static str> {
+    if width != height {
+        Some("info.cover_not_square")
+    } else if width > LARGEST {
+        Some("info.cover_large")
+    } else {
+        None
+    }
 }
 
 fn chapters(ui: &mut Ui, info: &mut Info, playback: &mut Playback) {
@@ -136,6 +235,13 @@ fn read_time(text: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn advises_on_covers() {
+        assert_eq!(advice(3000, 3000), None);
+        assert_eq!(advice(3000, 2000), Some("info.cover_not_square"));
+        assert_eq!(advice(4000, 4000), Some("info.cover_large"));
+    }
 
     #[test]
     fn reads_times() {

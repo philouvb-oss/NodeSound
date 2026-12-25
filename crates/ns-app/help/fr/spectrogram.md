@@ -11,7 +11,7 @@ Dessine les fréquences de tout le son au cours du temps. Le son passe sans chan
 - Boutons − et + : réduire ou agrandir autour de la position de lecture. Maj+Ctrl+molette : agrandir sous la souris. Maj+molette, ou Maj et deux doigts sur un pavé tactile : avancer ou reculer. Double-clic : tout revoir.
 - Agrandie, la vue suit la lecture ; le trait sous les temps montre quelle partie du son est affichée.
 
-Les sons de plus d'une heure ne sont pas affichés.
+Les sons de plus de trois heures en stéréo, ou six en mono, ne sont pas affichés.
 
 ## Exemple
 Fichier audio > Spectrogramme, pour repérer un sifflement avant de le retirer avec un Filtre coupe-bande.

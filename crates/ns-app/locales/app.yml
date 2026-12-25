@@ -10,6 +10,11 @@ menu.new:
   fr: "Nouveau"
   nl: "Nieuw"
 
+menu.template:
+  en: "New from a template"
+  fr: "Nouveau depuis un modèle"
+  nl: "Nieuw van een sjabloon"
+
 menu.open:
   en: "Open…"
   fr: "Ouvrir…"
@@ -150,13 +155,63 @@ pin.output:
   fr: "sortie"
   nl: "uit"
 
+template.title:
+  en: "Start from a template"
+  fr: "Partir d’un modèle"
+  nl: "Met een sjabloon beginnen"
+
+template.guide:
+  en: "New here? Follow the guide: My first episode"
+  fr: "Première fois ? Suivez le guide : Mon premier épisode"
+  nl: "Eerste keer? Volg de gids: Mijn eerste aflevering"
+
+template.podcast:
+  en: "Podcast with one voice"
+  fr: "Podcast à une voix"
+  nl: "Podcast met één stem"
+
+template.podcast_hint:
+  en: "Noise removed, even voice, podcast level"
+  fr: "Bruit retiré, voix régulière, niveau podcast"
+  nl: "Ruis weg, gelijkmatige stem, podcastniveau"
+
+template.music:
+  en: "Voice and music"
+  fr: "Voix et musique"
+  nl: "Stem en muziek"
+
+template.music_hint:
+  en: "The same, with music (the lower file) that goes down while somebody speaks"
+  fr: "La même chose, avec une musique (le fichier du bas) qui baisse sous la voix"
+  nl: "Hetzelfde, met muziek (het onderste bestand) die zachter wordt onder de stem"
+
+template.clean:
+  en: "Clean a recording"
+  fr: "Nettoyer une prise"
+  nl: "Een opname schoonmaken"
+
+template.clean_hint:
+  en: "A steady noise removed, seen before and after"
+  fr: "Un bruit constant retiré, avec la vue avant et après"
+  nl: "Een constante ruis weg, met het beeld ervoor en erna"
+
+template.video:
+  en: "Sound of a video"
+  fr: "Son d’une vidéo"
+  nl: "Geluid van een video"
+
+template.video_hint:
+  en: "The voice of a video made clean and even"
+  fr: "La voix d’une vidéo, nettoyée et régulière"
+  nl: "De stem van een video, schoon en gelijkmatig"
+
 editor.empty:
   en: "Right-click or type “a” to add a node"
   fr: "Clic droit ou touche « a » pour ajouter un nœud"
   nl: "Klik met de rechtermuisknop of typ “a” om een knooppunt toe te voegen"
 
 quick_add.search:
-  en: "Search a node…"
+  en: "Search for a node…"
   fr: "Chercher un nœud…"
   nl: "Zoek een knooppunt…"
 
@@ -505,6 +560,41 @@ info.comment:
   fr: "Commentaire"
   nl: "Opmerking"
 
+info.cover:
+  en: "Cover image"
+  fr: "Image de couverture"
+  nl: "Omslagafbeelding"
+
+info.cover_hint:
+  en: "None. Podcast apps want a square image, from 1400 to 3000 pixels wide."
+  fr: "Aucune. Les applications de podcast demandent une image carrée, de 1400 à 3000 pixels de côté."
+  nl: "Geen. Podcast-apps vragen een vierkante afbeelding van 1400 tot 3000 pixels breed."
+
+info.cover_choose:
+  en: "Choose…"
+  fr: "Choisir…"
+  nl: "Kiezen…"
+
+info.cover_remove:
+  en: "Remove the image"
+  fr: "Retirer l’image"
+  nl: "Afbeelding weghalen"
+
+info.cover_unreadable:
+  en: "This image cannot be used. Exporting will fail until it is replaced or removed."
+  fr: "Cette image est inutilisable. L’export échouera tant qu’elle n’est pas remplacée ou retirée."
+  nl: "Deze afbeelding is niet bruikbaar. Exporteren mislukt tot ze vervangen of weggehaald is."
+
+info.cover_not_square:
+  en: "The image is not square: some players will crop it or refuse it."
+  fr: "L’image n’est pas carrée : certains lecteurs la couperont ou la refuseront."
+  nl: "De afbeelding is niet vierkant: sommige spelers snijden ze bij of weigeren ze."
+
+info.cover_large:
+  en: "More than 3000 pixels wide: podcast stores may refuse it."
+  fr: "Plus de 3000 pixels de côté : les plateformes de podcast peuvent la refuser."
+  nl: "Meer dan 3000 pixels breed: podcastplatformen kunnen ze weigeren."
+
 info.chapters:
   en: "Chapters"
   fr: "Chapitres"
@@ -544,6 +634,21 @@ info.after_end:
   en: "Starts after the end of the sound: it will not be exported."
   fr: "Commence après la fin du son : il ne sera pas exporté."
   nl: "Begint na het einde van het geluid: het wordt niet geëxporteerd."
+
+export.no_cover:
+  en: "%{format} files do not keep the cover image."
+  fr: "Les fichiers %{format} ne gardent pas l’image de couverture."
+  nl: "%{format}-bestanden bewaren de omslagafbeelding niet."
+
+export.no_cover_video:
+  en: "The cover image is not written in videos."
+  fr: "L’image de couverture n’est pas écrite dans les vidéos."
+  nl: "De omslagafbeelding wordt niet in video’s geschreven."
+
+export.cover:
+  en: "The cover image %{path} cannot be used. Replace it or remove it in File > Information and chapters."
+  fr: "L’image de couverture %{path} est inutilisable. Remplacez-la ou retirez-la dans Fichier > Informations et chapitres."
+  nl: "De omslagafbeelding %{path} is niet bruikbaar. Vervang ze of haal ze weg in Bestand > Informatie en hoofdstukken."
 
 export.no_chapters:
   en: "%{format} files do not keep chapters."
@@ -599,6 +704,16 @@ export.done:
   en: "Exported to"
   fr: "Exporté vers"
   nl: "Geëxporteerd naar"
+
+export.huge:
+  en: "AIFF files hold 4 GB at most: choose WAV or FLAC."
+  fr: "Les fichiers AIFF ne dépassent pas 4 Go : choisissez WAV ou FLAC."
+  nl: "AIFF-bestanden zijn hoogstens 4 GB: kies WAV of FLAC."
+
+error.disk_full:
+  en: "The disk is full."
+  fr: "Le disque est plein."
+  nl: "De schijf is vol."
 
 export.failed:
   en: "The export failed"
@@ -1037,7 +1152,7 @@ normalize.limited:
 
 normalize.limited_hint:
   en: "The loudness asked for would clip. Put a Compressor or a Limiter before this node to reach it."
-  fr: "Le volume demandé ferait écrêter le son. Placez un Compresseur ou un Limiteur avant ce nœud pour l'atteindre."
+  fr: "Le volume demandé ferait écrêter le son. Placez un Compresseur ou un Limiteur avant ce nœud pour l’atteindre."
   nl: "De gevraagde luidheid zou oversturen. Zet een Compressor of Limiter vóór dit knooppunt om die te halen."
 
 delay.time:
@@ -1263,7 +1378,7 @@ video.selected:
 video.frame_rate:
   en: "%{n} fps"
   fr: "%{n} img/s"
-  nl: "%{n} bps"
+  nl: "%{n} fps"
 
 video.silent:
   en: "no sound"
@@ -1325,10 +1440,20 @@ menu.help:
   fr: "Aide"
   nl: "Help"
 
+menu.errors:
+  en: "Error log…"
+  fr: "Journal d’erreurs…"
+  nl: "Foutenlogboek…"
+
 help.title:
   en: "Help"
   fr: "Aide"
   nl: "Hulp"
+
+help.first:
+  en: "My first episode"
+  fr: "Mon premier épisode"
+  nl: "Mijn eerste aflevering"
 
 help.general:
   en: "General help"
@@ -1392,13 +1517,53 @@ stretch.duration:
 
 node.reverse:
   en: "Reverse"
-  fr: "Lecture à l'envers"
+  fr: "Lecture à l’envers"
   nl: "Achterstevoren"
 
 node.tempo:
   en: "Tempo"
   fr: "Tempo"
   nl: "Tempo"
+
+errors.title:
+  en: "Error log"
+  fr: "Journal d’erreurs"
+  nl: "Foutenlogboek"
+
+errors.stopped:
+  en: "NodeSound stopped because of an error the last time."
+  fr: "NodeSound s’est arrêté à cause d’une erreur la dernière fois."
+  nl: "NodeSound is de vorige keer door een fout gestopt."
+
+errors.none:
+  en: "No error was recorded."
+  fr: "Aucune erreur n’a été notée."
+  nl: "Er is geen fout genoteerd."
+
+errors.private:
+  en: "These reports stay on this computer: nothing is sent. To have a problem fixed, copy the report and paste it here, with what you were doing:"
+  fr: "Ces rapports restent sur cet ordinateur : rien n’est envoyé. Pour faire corriger un problème, copiez le rapport et collez-le ici, avec ce que vous faisiez :"
+  nl: "Deze rapporten blijven op deze computer: er wordt niets verstuurd. Kopieer het rapport en plak het hier om een probleem te laten verhelpen, met wat u aan het doen was:"
+
+errors.copy:
+  en: "Copy the report"
+  fr: "Copier le rapport"
+  nl: "Rapport kopiëren"
+
+errors.copied:
+  en: "Copied"
+  fr: "Copié"
+  nl: "Gekopieerd"
+
+errors.folder:
+  en: "Open the folder"
+  fr: "Ouvrir le dossier"
+  nl: "Map openen"
+
+errors.see:
+  en: "The details are in Help > Error log."
+  fr: "Les détails sont dans Aide > Journal d’erreurs."
+  nl: "De details staan in Help > Foutenlogboek."
 
 recovery.found:
   en: "NodeSound did not close properly. This work was not saved:"
@@ -1449,6 +1614,16 @@ error.recovery:
   en: "Unsaved changes could not be backed up: save your project often"
   fr: "Impossible de sauvegarder les modifications en cours : enregistrez souvent votre projet"
   nl: "Er kan geen reservekopie van de wijzigingen worden gemaakt: sla uw project vaak op"
+
+file.too_long:
+  en: "Too long: three hours at most in stereo, six in mono"
+  fr: "Trop long : trois heures au plus en stéréo, six en mono"
+  nl: "Te lang: hoogstens drie uur in stereo, zes in mono"
+
+error.memory:
+  en: "Not enough memory left for this sound: close other programs, or work in several parts"
+  fr: "Plus assez de mémoire pour ce son : fermez d’autres programmes, ou travaillez en plusieurs parties"
+  nl: "Niet genoeg geheugen voor dit geluid: sluit andere programma’s, of werk in meerdere delen"
 
 file.missing:
   en: "File not found"

@@ -1,10 +1,19 @@
 NodeSound edits sound and video with nodes. Each node does one thing; wires carry the sound from node to node. What reaches an Output node is what you hear and export.
 
 ## A first project
+- For a podcast, follow Help > My first episode: each step has a picture.
 - Add an Audio file node and choose a file.
 - Add an Output node.
 - Drag from the pin of the file to the pin of the output.
 - Press the space bar to listen.
+
+## Templates
+- File > New from a template, or the list in the middle of an empty editor, opens a project already wired and set: choose its files, listen, then adjust.
+- Podcast with one voice: the noise is removed, the voice made even, and the result brought to -16 LUFS. The first Normalize brings any recording to the same level, for which the next nodes are set.
+- Voice and music: the same, with music that goes down under the voice. The file wired to the Ducking through a Normalize is the music. The result lasts as long as the longest of the two: shorten the music with a Trim and a Fade.
+- Clean a recording: take a print of a steady noise (see Noise reduction) and compare the two spectrograms.
+- Sound of a video: the same as for a podcast, at -14 LUFS, for the sound of a video.
+- A setting that does not suit your voice? Disable a node (key m) to hear what it does.
 
 ## Adding nodes
 - Right-click an empty part of the editor and choose a node.
@@ -23,7 +32,7 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - Click Record, then Stop: the take becomes an Audio file node in the middle of the editor.
 - Takes are WAV files, in the Recordings folder beside the project, or in Music/NodeSound if the project is not saved yet. Removing the node does not remove the file.
 - The file is written as you speak: after a crash, you will find it in that folder.
-- A take lasts three hours at most in mono, an hour and a half in stereo.
+- A take lasts six hours at most in mono, three in stereo.
 
 ## Recording over the project
 - In the recording window, check Listen to the project while recording, and wear headphones. Recording starts from the playback position; a part to repeat is not repeated during the take.
@@ -73,6 +82,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A whole drag counts as one change.
 - Ctrl+N new project, Ctrl+O open, Ctrl+S save.
 - Changes not saved yet are copied aside every few seconds. If NodeSound or the computer stops suddenly, the next start offers to recover them.
+- If NodeSound stops because of an error, the next start shows a report of it. Help > Error log shows the last ten at any time, also for exports that failed. Nothing is sent: copy a report to hand it over. Your name is taken out of the paths, not the names of your files.
 - File > Open recent lists the last ten projects opened or saved. A greyed one has been moved or deleted, or its disk is not connected.
 - A project (.nsound) keeps the paths of your files, not the files. Move or copy them together with the project, in the same folders, and it finds them again.
 - If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
@@ -84,21 +94,33 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - The small flags above the playback bar show the chapters. Point at one to read its title, click it to go there.
 - Chapters follow the time of the result: if you cut or add sound before them, move them.
 - MP3, M4A, Ogg, Opus, AIFF and all videos keep the chapters. WAV and FLAC only keep the information.
+- Cover image: choose a JPEG or PNG file, square if possible, from 1400 to 3000 pixels wide. All audio files but WAV keep it; videos do not. The project remembers where the image is, as for sounds: move it with the project.
 
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
+
+## Long projects
+
+- A file can last three hours in stereo, six in mono.
+- The whole sound is kept in memory. Count about 3 GB of free memory per hour with the Podcast with one voice template, 5 GB with Voice and music. If not enough is left, a message says so: close other programs, or work in several parts.
+- A WAV file over 4 GB is written as RF64, which old programs do not read; an AIFF file cannot exceed 4 GB. FLAC keeps the same quality and takes less room.
 
 ## Processing several files
 - Set your project up on one file, then choose File > Process several files: each chosen file goes through the project in turn and is exported under its own name.
 - In place of: the file of the project that each one replaces. Music or a jingle read by other nodes stay the same. If several nodes read this file, they all change.
 - Nothing is overwritten: a number is added to a name already taken. A file that cannot be read does not stop the others; a summary tells you at the end.
 - Settings in seconds, such as a Trim or the print of a Noise reduction, are the same for all files. A Normalize measures each one separately.
-- The author, album, year, genre and comment of the project go into each file, with the name of the file as its title. The chapters do not.
+- The cover, author, album, year, genre and comment of the project go into each file, with the name of the file as its title. The chapters do not.
 - Video is not processed this way: only the sound of the Output nodes is exported.
 
 ## Appearance
 The Theme menu changes the colours of the interface. System follows the light or dark setting of your desktop. The choice is remembered.
+
+## Updating NodeSound
+- NodeSound never connects to the Internet: it does not tell when there is a new version. Look at the releases page of the project on GitHub.
+- Open the NodeSound AppImage with the AppImageUpdate program: it downloads only what changed, and puts the new version beside the old one. Or download the new version yourself.
+- Your projects and settings are not in the AppImage: they stay.
 
 ## Shortcuts
 - a: add a node under the pointer

@@ -21,6 +21,9 @@ pub struct Info {
     pub genre: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub comment: String,
+    /// The path of an image, empty if there is none.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub cover: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub chapters: Vec<Chapter>,
 }
