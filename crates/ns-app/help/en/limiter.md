@@ -7,6 +7,7 @@ Keeps the sound under a ceiling, whatever comes in, so that it never clips.
 ## Settings
 - Ceiling: -24 to 0 dB, the level that is never exceeded.
 - Release: 1 to 1000 ms, how fast the level comes back after a peak. Short is louder, but can distort bass; long is softer.
+- True peak: also holds what is between the samples, which players and lossy formats bring out. The ceiling is then in dBTP, the value that platforms ask for. On for a new node; projects made before version 0.9 keep it off.
 
 It listens 5 ms ahead, so the level is already down when a peak comes. What stays under the ceiling is not changed.
 

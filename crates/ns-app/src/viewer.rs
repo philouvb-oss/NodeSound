@@ -117,6 +117,25 @@ pub fn default_kinds() -> Vec<NodeKind> {
             mid_frequency: 1_000.0,
             high: 0.0,
         },
+        NodeKind::Gate {
+            threshold: -45.0,
+            reduction: 20.0,
+            attack: 2.0,
+            hold: 200.0,
+            release: 150.0,
+        },
+        NodeKind::Duck {
+            threshold: -35.0,
+            reduction: 12.0,
+            attack: 100.0,
+            hold: 500.0,
+            release: 800.0,
+        },
+        NodeKind::DeEsser {
+            frequency: 6_000.0,
+            threshold: -30.0,
+            reduction: 8.0,
+        },
         NodeKind::Compressor {
             threshold: -18.0,
             ratio: 4.0,
@@ -127,11 +146,13 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::Limiter {
             ceiling: -1.0,
             release: 100.0,
+            true_peak: true,
         },
         NodeKind::Normalize {
             measure: Measure::Peak,
             peak: -1.0,
-            lufs: -14.0,
+            lufs: -16.0,
+            ceiling: Some(-1.0),
         },
         NodeKind::Delay {
             time: 0.3,
@@ -152,6 +173,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::Tempo { tempo: 1.0 },
         NodeKind::Reverse,
         NodeKind::Meter,
+        NodeKind::Loudness,
         NodeKind::Waveform,
         NodeKind::Spectrum,
         NodeKind::Spectrogram,
@@ -159,6 +181,15 @@ pub fn default_kinds() -> Vec<NodeKind> {
         NodeKind::VideoOutput,
     ]
 }
+
+/// Names, explanations and LUFS of the usual levels.
+const LEVEL_PRESETS: [(&str, &str, f32); 3] = [
+    ("normalize.podcast", "normalize.podcast_hint", -16.0),
+    ("normalize.web", "normalize.web_hint", -14.0),
+    ("normalize.tv", "normalize.tv_hint", -23.0),
+];
+/// The true peak that goes with them.
+const PRESET_CEILING: f32 = -1.0;
 
 /// The "add a node" entries, shared by the menu bar and the right-click menu.
 pub fn add_node_menu(ui: &mut Ui) -> Option<NodeKind> {
@@ -203,6 +234,9 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Splitter => t!("node.splitter"),
         NodeKind::Filter { .. } => t!("node.filter"),
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
+        NodeKind::Gate { .. } => t!("node.gate"),
+        NodeKind::Duck { .. } => t!("node.duck"),
+        NodeKind::DeEsser { .. } => t!("node.de_esser"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Normalize { .. } => t!("node.normalize"),
@@ -213,6 +247,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Tempo { .. } => t!("node.tempo"),
         NodeKind::Reverse => t!("node.reverse"),
         NodeKind::Meter => t!("node.meter"),
+        NodeKind::Loudness => t!("node.loudness"),
         NodeKind::Waveform => t!("node.waveform"),
         NodeKind::Spectrum => t!("node.spectrum"),
         NodeKind::Spectrogram => t!("node.spectrogram"),
@@ -752,6 +787,11 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             PortKind::Audio if matches!(node, NodeKind::Concat { .. } | NodeKind::Mixer { .. }) => {
                 ui.label(t!("pin.input_n", n = port + 1))
             }
+            PortKind::Audio if matches!(node, NodeKind::Duck { .. }) => ui.label(if port == 0 {
+                t!("pin.music")
+            } else {
+                t!("pin.voice")
+            }),
             PortKind::Audio => ui.label(t!("pin.input")),
         };
         splitter::watch_pin(ui, Pulled::FromInput);
@@ -974,9 +1014,23 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 measure,
                 peak,
                 lufs,
+                ceiling,
             } => {
                 ui.vertical(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        for (label, hint, level) in LEVEL_PRESETS {
+                            let chosen = *measure == Measure::Loudness
+                                && *lufs == level
+                                && *ceiling == Some(PRESET_CEILING);
+                            let button = ui.selectable_label(chosen, t!(label));
+                            if button.on_hover_text(t!(hint)).clicked() {
+                                *measure = Measure::Loudness;
+                                *lufs = level;
+                                *ceiling = Some(PRESET_CEILING);
+                            }
+                        }
+                    });
                     ui.horizontal(|ui| {
                         ui.selectable_value(measure, Measure::Peak, t!("normalize.peak"));
                         ui.selectable_value(measure, Measure::Loudness, t!("normalize.loudness"));
@@ -986,21 +1040,51 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                         Measure::Loudness => egui::Slider::new(lufs, -40.0..=-5.0).suffix(" LUFS"),
                     };
                     ui.add(slider.max_decimals(1));
+                    if *measure == Measure::Loudness {
+                        ui.horizontal(|ui| {
+                            let mut held = ceiling.is_some();
+                            let hold = ui.checkbox(&mut held, t!("normalize.hold"));
+                            if hold.on_hover_text(t!("normalize.hold_hint")).changed() {
+                                *ceiling = held.then_some(PRESET_CEILING);
+                            }
+                            if let Some(ceiling) = ceiling {
+                                let value = egui::DragValue::new(ceiling)
+                                    .range(-24.0..=0.0)
+                                    .speed(0.1)
+                                    .max_decimals(1)
+                                    .suffix(" dBTP");
+                                ui.add(value);
+                            }
+                        });
+                    }
                     if disabled {
                         return;
                     }
                     if let Some(applied) = self.stretches.normalization(id) {
                         let gain = format!("{:+.1}", analysis::decibels(applied.gain));
                         ui.weak(t!("normalize.gain", n = gain));
+                        if applied.reduction > 0.0 {
+                            let held = format!("{:.1}", applied.reduction);
+                            ui.weak(t!("normalize.held", n = held));
+                        }
                         if applied.limited {
+                            let hint = if ceiling.is_some() {
+                                t!("normalize.crushed_hint")
+                            } else {
+                                t!("normalize.limited_hint")
+                            };
                             ui.colored_label(ui.visuals().warn_fg_color, t!("normalize.limited"))
-                                .on_hover_text(t!("normalize.limited_hint"));
+                                .on_hover_text(hint);
                         }
                     }
                     rendering_state(ui, self.stretches.state(id));
                 });
             }
-            NodeKind::Limiter { ceiling, release } => settings(ui, id, |ui| {
+            NodeKind::Limiter {
+                ceiling,
+                release,
+                true_peak,
+            } => settings(ui, id, |ui| {
                 let slider = egui::Slider::new(ceiling, -24.0..=0.0)
                     .max_decimals(1)
                     .suffix(" dB");
@@ -1010,6 +1094,55 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     .max_decimals(1)
                     .suffix(" ms");
                 row(ui, "compressor.release", slider);
+                ui.label(t!("loudness.true_peak"));
+                ui.checkbox(true_peak, "")
+                    .on_hover_text(t!("limiter.true_peak_hint"));
+                ui.end_row();
+            }),
+            NodeKind::Gate {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            }
+            | NodeKind::Duck {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(threshold, -80.0..=0.0).suffix(" dB");
+                row(ui, "compressor.threshold", slider);
+                let slider = egui::Slider::new(reduction, 0.0..=80.0).suffix(" dB");
+                row(ui, "gate.reduction", slider);
+                row(ui, "compressor.attack", milliseconds_slider(attack, 200.0));
+                let slider = egui::Slider::new(hold, 10.0..=2_000.0)
+                    .logarithmic(true)
+                    .max_decimals(1)
+                    .suffix(" ms");
+                row(ui, "gate.hold", slider);
+                row(
+                    ui,
+                    "compressor.release",
+                    milliseconds_slider(release, 2_000.0),
+                );
+            }),
+            NodeKind::DeEsser {
+                frequency,
+                threshold,
+                reduction,
+            } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(frequency, 2_000.0..=12_000.0)
+                    .logarithmic(true)
+                    .max_decimals(0)
+                    .suffix(" Hz");
+                row(ui, "filter.frequency", slider);
+                let slider = egui::Slider::new(threshold, -80.0..=0.0).suffix(" dB");
+                row(ui, "compressor.threshold", slider);
+                let slider = egui::Slider::new(reduction, 0.0..=24.0).suffix(" dB");
+                row(ui, "gate.reduction", slider);
             }),
             NodeKind::Compressor {
                 threshold,
@@ -1138,6 +1271,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
             // Nothing is computed for it.
             kind if disabled && is_view(kind) => show_disabled(ui, kind, self.colors),
             kind @ (NodeKind::Meter
+            | NodeKind::Loudness
             | NodeKind::Waveform
             | NodeKind::Spectrum
             | NodeKind::Spectrogram) => {

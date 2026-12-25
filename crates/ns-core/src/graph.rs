@@ -156,6 +156,31 @@ pub enum NodeKind {
         mid_frequency: f32,
         high: f32,
     },
+    /// Turns down by `reduction` dB what stays under the threshold. Attack, hold
+    /// and release in milliseconds.
+    Gate {
+        threshold: f32,
+        reduction: f32,
+        attack: f32,
+        hold: f32,
+        release: f32,
+    },
+    /// Turns down its first input by `reduction` dB while its second one, a
+    /// voice, is over the threshold. Attack, hold and release in milliseconds.
+    Duck {
+        threshold: f32,
+        reduction: f32,
+        attack: f32,
+        hold: f32,
+        release: f32,
+    },
+    /// Turns down the highs, from `frequency`, by up to `reduction` dB while
+    /// they exceed the threshold.
+    DeEsser {
+        frequency: f32,
+        threshold: f32,
+        reduction: f32,
+    },
     /// Turns down what exceeds the threshold. Attack and release in
     /// milliseconds.
     Compressor {
@@ -165,16 +190,24 @@ pub enum NodeKind {
         release: f32,
         makeup: f32,
     },
-    /// Never lets a sample exceed the ceiling. Release in milliseconds.
+    /// Never lets a sample exceed the ceiling, nor what is between samples if
+    /// `true_peak`. Release in milliseconds.
     Limiter {
         ceiling: f32,
         release: f32,
+        /// Projects made before it keep their sound.
+        #[serde(default)]
+        true_peak: bool,
     },
-    /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`.
+    /// Brings the whole sound to a `peak` in dB or to a loudness in `lufs`, in
+    /// which case a limiter can hold the true peak under `ceiling`, in dB.
     Normalize {
         measure: Measure,
         peak: f32,
         lufs: f32,
+        /// Projects made before it keep their sound.
+        #[serde(default)]
+        ceiling: Option<f32>,
     },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
@@ -239,8 +272,9 @@ pub enum NodeKind {
         hold: f32,
         release: f32,
     },
-    /// The next four pass the sound through and show it.
+    /// The next five pass the sound through and show it.
     Meter,
+    Loudness,
     Waveform,
     Spectrum,
     Spectrogram,
@@ -280,12 +314,15 @@ impl NodeKind {
             | Self::Invert { .. }
             | Self::Splitter
             | Self::Equalizer { .. }
+            | Self::Gate { .. }
+            | Self::DeEsser { .. }
             | Self::Compressor { .. }
             | Self::Limiter { .. }
             | Self::Normalize { .. }
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter
+            | Self::Loudness
             | Self::Waveform
             | Self::Spectrum
             | Self::Spectrogram
@@ -297,6 +334,8 @@ impl NodeKind {
             | Self::Output => 1,
             // Sound and control.
             Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => 2,
+            // Music and voice.
+            Self::Duck { .. } => 2,
             // Pitch and volume controls.
             Self::Oscillator { .. } => 2,
             Self::VideoOutput => 2,
@@ -335,12 +374,14 @@ impl NodeKind {
         }
     }
 
-    /// The place of input `port` among the controls of the node, or none for
-    /// a sound input.
+    /// The place of input `port` among those that drive the node, or none for
+    /// a sound that goes through it.
     pub fn control(&self, port: usize) -> Option<usize> {
         match self {
             Self::Oscillator { .. } => Some(port),
-            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } => port.checked_sub(1),
+            Self::Gain { .. } | Self::Pan { .. } | Self::Filter { .. } | Self::Duck { .. } => {
+                port.checked_sub(1)
+            }
             _ => None,
         }
     }
@@ -348,6 +389,10 @@ impl NodeKind {
     pub fn input_kind(&self, port: usize) -> PortKind {
         if *self == Self::VideoOutput && port == 0 {
             return PortKind::Video;
+        }
+        // Driven by a sound.
+        if matches!(self, Self::Duck { .. }) {
+            return PortKind::Audio;
         }
         match self.control(port) {
             Some(_) => PortKind::Control,
@@ -457,6 +502,7 @@ impl Graph {
                     .iter()
                     .filter(|wire| wire.to.node == from.node)
                     .filter(|wire| kind.input_kind(wire.to.port) == PortKind::Audio)
+                    .filter(|wire| kind.control(wire.to.port).is_none())
                     .min_by_key(|wire| wire.to.port)?
                     .from;
             }
@@ -613,6 +659,25 @@ mod tests {
             })
             .collect();
         Graph { nodes, connections }
+    }
+
+    #[test]
+    fn a_disabled_duck_lets_the_music_through_and_never_the_voice() {
+        let duck = NodeKind::Duck {
+            threshold: -35.0,
+            reduction: 12.0,
+            attack: 100.0,
+            hold: 500.0,
+            release: 800.0,
+        };
+        // 0 is the music, 1 the voice.
+        let mut graph = gains(vec![wire(0, 3, 0), wire(1, 3, 1), wire(3, 2, 0)]);
+        graph.nodes.push(node(3, duck));
+        assert_eq!(graph.validate(), Ok(()));
+        graph.nodes[3].disabled = true;
+        assert_eq!(graph.active().connections, [wire(0, 2, 0)]);
+        graph.connections.remove(0);
+        assert_eq!(graph.active().connections, []);
     }
 
     #[test]

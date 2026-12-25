@@ -1,20 +1,27 @@
-//! Processors that remember what they heard: filters, equalizer, compressor,
-//! limiter, delay and reverberation.
+//! Processors that remember what they heard: filters, equalizer, gate,
+//! ducking, de-esser, compressor, limiter, delay and reverberation.
 
 use std::{
     collections::VecDeque,
     f32::consts::{FRAC_1_SQRT_2, TAU},
 };
 
-use crate::{FilterMode, NodeKind, synth::MAX_OCTAVES};
+use crate::{FilterMode, NodeKind, loudness::Interpolator, synth::MAX_OCTAVES};
 
 /// Longest delay between two echoes, in seconds.
 pub const MAX_DELAY: f32 = 5.0;
 /// Longest decay of the reverberation, in seconds.
 pub const MAX_DECAY: f32 = 10.0;
 pub const MAX_FEEDBACK: f32 = 0.95;
-/// How far ahead a limiter listens, in seconds.
+/// How far ahead a limiter or a gate listens, in seconds.
 const LOOKAHEAD: f64 = 0.005;
+/// How far ahead a ducking listens to the voice, in seconds.
+const DUCK_LOOKAHEAD: f64 = 0.1;
+/// How far under the threshold a voice has to fall to be over, in dB: a level
+/// around the threshold does not make a gate flutter.
+const HYSTERESIS: f32 = 6.0;
+/// In milliseconds. Shorter, a low voice would be over within one of its waves.
+const SHORTEST_HOLD: f32 = 10.0;
 /// Longest tail kept after the end of a sound, in seconds.
 const MAX_TAIL: f32 = 20.0;
 
@@ -84,10 +91,10 @@ impl Biquad {
                 let (plus, minus) = (a + 1.0, sign * (a - 1.0));
                 [
                     a * (plus - minus * cos + root),
-                    sign * 2.0 * a * (sign * (a - 1.0) - plus * cos),
+                    2.0 * a * (sign * (a - 1.0) - plus * cos),
                     a * (plus - minus * cos - root),
                     plus + minus * cos + root,
-                    sign * -2.0 * (sign * (a - 1.0) + plus * cos),
+                    -2.0 * (sign * (a - 1.0) + plus * cos),
                     plus + minus * cos - root,
                 ]
             }
@@ -146,10 +153,247 @@ impl Compressor {
     }
 }
 
+/// Tells whether somebody speaks.
+struct Detector {
+    /// Levels from which there is a sound, and under which it is over.
+    starts: f32,
+    ends: f32,
+    /// How many samples it lasts once the sound is too low.
+    hold: u32,
+    /// Samples left of them.
+    left: u32,
+}
+
+impl Detector {
+    fn new(threshold: f32, hold: u32) -> Self {
+        let threshold = threshold.clamp(-80.0, 0.0);
+        Self {
+            starts: from_decibels(threshold),
+            ends: from_decibels(threshold - HYSTERESIS),
+            hold,
+            left: 0,
+        }
+    }
+
+    fn hears(&mut self, level: f32) -> bool {
+        if level >= self.starts || (self.left > 0 && level >= self.ends) {
+            self.left = self.hold;
+        } else {
+            self.left = self.left.saturating_sub(1);
+        }
+        self.left > 0
+    }
+
+    fn take_memory(&mut self, old: &Self) {
+        self.left = old.left.min(self.hold);
+    }
+}
+
+/// A level that goes from one value to another at a steady pace, in dB.
+struct Ramp {
+    /// Largest changes from one sample to the next.
+    rise: f32,
+    fall: f32,
+    level: f32,
+    /// The same as a factor.
+    gain: f32,
+}
+
+impl Ramp {
+    /// Covers `range` dB in `rise` or `fall` samples.
+    fn new(range: f32, rise: f32, fall: f32, level: f32) -> Self {
+        Self {
+            rise: range.max(1.0) / rise,
+            fall: range.max(1.0) / fall,
+            level,
+            gain: from_decibels(level),
+        }
+    }
+
+    fn towards(&mut self, target: f32) -> f32 {
+        if self.level != target {
+            self.level += (target - self.level).clamp(-self.fall, self.rise);
+            self.gain = from_decibels(self.level);
+        }
+        self.gain
+    }
+
+    fn set(&mut self, level: f32) {
+        self.level = level;
+        self.gain = from_decibels(level);
+    }
+
+    fn take_memory(&mut self, old: &Self) {
+        (self.level, self.gain) = (old.level, old.gain);
+    }
+}
+
+/// Listens ahead, so that it is already open when a word starts.
+pub struct Gate {
+    detector: Detector,
+    ramp: Ramp,
+    /// Level when closed, in dB.
+    floor: f32,
+    lines: [Line; 2],
+}
+
+impl Gate {
+    /// Both channels are turned down together, to keep the stereo image. What
+    /// comes out is what came in a lookahead earlier.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        for (a, b) in left.iter_mut().zip(right) {
+            let open = self.detector.hears(a.abs().max(b.abs()));
+            let gain = self.ramp.towards(if open { 0.0 } else { self.floor });
+            for (line, sample) in self.lines.iter_mut().zip([a, b]) {
+                let passed = line.read();
+                line.write(*sample);
+                *sample = passed * gain;
+            }
+        }
+    }
+
+    /// Closed.
+    fn reset(&mut self) {
+        self.lines.iter_mut().for_each(Line::reset);
+        self.detector.left = 0;
+        self.ramp.set(self.floor);
+    }
+
+    fn take_memory(&mut self, old: &mut Gate) {
+        for (new, old) in self.lines.iter_mut().zip(&mut old.lines) {
+            new.take_memory(old);
+        }
+        self.detector.take_memory(&old.detector);
+        self.ramp.take_memory(&old.ramp);
+    }
+}
+
+/// Turns music down while a voice speaks. The voice is given a
+/// [`duck_lookahead`] early.
+pub struct Duck {
+    detector: Detector,
+    ramp: Ramp,
+    /// Level under the voice, in dB.
+    floor: f32,
+    /// Holds the voice back, so that the music starts to go down only as early
+    /// as the attack needs.
+    voice: Line,
+}
+
+impl Duck {
+    fn process(&mut self, left: &mut [f32], right: &mut [f32], voice: Option<[&[f32]; 2]>) {
+        for (index, (a, b)) in left.iter_mut().zip(right).enumerate() {
+            let level = voice.map_or(0.0, |[a, b]| a[index].abs().max(b[index].abs()));
+            let heard = self.voice.read();
+            self.voice.write(level);
+            let speaks = self.detector.hears(heard);
+            let gain = self.ramp.towards(if speaks { self.floor } else { 0.0 });
+            *a *= gain;
+            *b *= gain;
+        }
+    }
+
+    fn reset(&mut self) {
+        self.voice.reset();
+        self.detector.left = 0;
+        self.ramp.set(0.0);
+    }
+
+    fn take_memory(&mut self, old: &mut Duck) {
+        self.voice.take_memory(&mut old.voice);
+        self.detector.take_memory(&old.detector);
+        self.ramp.take_memory(&old.ramp);
+    }
+}
+
+/// How many samples early a ducking hears the voice.
+pub fn duck_lookahead(sample_rate: u32) -> usize {
+    (DUCK_LOOKAHEAD * f64::from(sample_rate)).round() as usize
+}
+
+/// Turns the highs down while there are too many of them.
+pub struct DeEsser {
+    /// Keeps only the highs, to measure them.
+    highs: Biquad,
+    /// Turns them down in the sound.
+    shelf: Biquad,
+    hertz: f32,
+    threshold: f32,
+    reduction: f32,
+    attack: f32,
+    release: f32,
+    /// Level of the highs, linear.
+    envelope: f32,
+    sample_rate: u32,
+}
+
+impl DeEsser {
+    /// Samples between two changes of level.
+    const STEP: usize = 16;
+    /// The shelf starts lower than what is measured, to be down there.
+    const SHELF: f32 = 0.7;
+    /// In milliseconds.
+    const ATTACK: f32 = 1.0;
+    const RELEASE: f32 = 60.0;
+
+    /// Both channels are turned down together, to keep the stereo image.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        let blocks = left
+            .chunks_mut(Self::STEP)
+            .zip(right.chunks_mut(Self::STEP));
+        for (left, right) in blocks {
+            let mut highs = [[0.0; Self::STEP]; 2];
+            let length = left.len();
+            for (channel, sound) in [&*left, &*right].into_iter().enumerate() {
+                highs[channel][..length].copy_from_slice(sound);
+                self.highs.process(channel, &mut highs[channel][..length]);
+            }
+            for (a, b) in highs[0][..length].iter().zip(&highs[1]) {
+                let level = a.abs().max(b.abs());
+                let speed = if level > self.envelope {
+                    self.attack
+                } else {
+                    self.release
+                };
+                self.envelope = flush(level + speed * (self.envelope - level));
+            }
+            let over = 20.0 * self.envelope.log10() - self.threshold;
+            let band = Band::HighShelf(-over.clamp(0.0, self.reduction));
+            let shelf = Biquad::new(
+                band,
+                self.hertz * Self::SHELF,
+                FRAC_1_SQRT_2,
+                self.sample_rate,
+            );
+            self.shelf.coefficients = shelf.coefficients;
+            self.shelf.process(0, left);
+            self.shelf.process(1, right);
+        }
+    }
+
+    fn reset(&mut self) {
+        self.highs.state = [[0.0; 2]; 2];
+        self.shelf.state = [[0.0; 2]; 2];
+        self.envelope = 0.0;
+    }
+
+    fn take_memory(&mut self, old: &DeEsser) {
+        self.highs.state = old.highs.state;
+        self.shelf.state = old.shelf.state;
+        self.envelope = old.envelope;
+    }
+}
+
 /// Listens ahead, so that the level is already down when a peak comes.
 pub struct Limiter {
     ceiling: f32,
     release: f64,
+    /// Computes the levels between samples, if they count.
+    interpolator: Option<Interpolator>,
+    /// The last samples of each side.
+    recent: [Recent; 2],
+    /// Samples left during which something between them may exceed the ceiling.
+    loud: usize,
     /// The sound, waiting for what comes after it to be heard.
     lines: [Line; 2],
     /// Peaks heard ahead that no later one exceeds, with their times, the
@@ -166,14 +410,18 @@ pub struct Limiter {
 }
 
 impl Limiter {
-    fn new(ceiling: f32, release: f32, sample_rate: u32) -> Self {
+    pub(crate) fn new(ceiling: f32, release: f32, true_peak: bool, sample_rate: u32) -> Self {
         let window = lookahead(sample_rate) + 1;
+        let held = limiter_lookahead(sample_rate) + 1;
         let release = f64::from(release.clamp(1.0, 5_000.0)) * 0.001 * f64::from(sample_rate);
         Self {
             ceiling: from_decibels(ceiling.clamp(-60.0, 0.0)),
             release: (-1.0 / release).exp(),
-            lines: [Line::new(window, window), Line::new(window, window)],
-            peaks: VecDeque::with_capacity(window + 1),
+            interpolator: true_peak.then(Interpolator::new),
+            recent: [Recent::default(), Recent::default()],
+            loud: 0,
+            lines: [Line::new(held, held), Line::new(held, held)],
+            peaks: VecDeque::with_capacity(window + 2),
             time: 0,
             gain: 1.0,
             gains: vec![1.0; window],
@@ -181,21 +429,43 @@ impl Limiter {
         }
     }
 
+    /// Takes the next samples. Gives the level of the ones [`Recent::LATE`]
+    /// earlier and of what follows them, up to the next ones.
+    fn level(&mut self, a: f32, b: f32) -> f32 {
+        self.recent[0].push(a);
+        self.recent[1].push(b);
+        let [first, second] = self.recent.each_ref().map(Recent::samples);
+        let middle = Interpolator::MIDDLE;
+        let level = first[middle].abs().max(second[middle].abs());
+        let Some(interpolator) = &self.interpolator else {
+            return level;
+        };
+        if a.abs().max(b.abs()) * interpolator.most > self.ceiling {
+            self.loud = Interpolator::TAPS;
+        }
+        if self.loud == 0 {
+            return level;
+        }
+        self.loud -= 1;
+        let between = interpolator
+            .highest(first)
+            .max(interpolator.highest(second));
+        level.max(between)
+    }
+
     /// What comes out is what came in a lookahead earlier. Both channels are
     /// turned down together, to keep the stereo image.
-    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    pub(crate) fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let window = self.gains.len() as u64;
+        // What is between two samples holds for both: one sample more.
+        let held = window + u64::from(self.interpolator.is_some());
         for (a, b) in left.iter_mut().zip(right) {
-            let level = a.abs().max(b.abs());
+            let level = self.level(*a, *b);
             while self.peaks.back().is_some_and(|peak| peak.1 <= level) {
                 self.peaks.pop_back();
             }
             self.peaks.push_back((self.time, level));
-            while self
-                .peaks
-                .front()
-                .is_some_and(|p| p.0 + window <= self.time)
-            {
+            while self.peaks.front().is_some_and(|p| p.0 + held <= self.time) {
                 self.peaks.pop_front();
             }
             let highest = self.peaks.front().map_or(0.0, |peak| peak.1);
@@ -224,6 +494,8 @@ impl Limiter {
 
     fn reset(&mut self) {
         self.lines.iter_mut().for_each(Line::reset);
+        self.recent = [Recent::default(), Recent::default()];
+        self.loud = 0;
         self.peaks.clear();
         self.time = 0;
         self.gain = 1.0;
@@ -238,13 +510,54 @@ impl Limiter {
         for (new, old) in self.lines.iter_mut().zip(&mut old.lines) {
             new.take_memory(old);
         }
+        std::mem::swap(&mut self.recent, &mut old.recent);
+        // The ceiling may be lower now.
+        self.loud = Interpolator::TAPS;
         std::mem::swap(&mut self.peaks, &mut old.peaks);
         std::mem::swap(&mut self.gains, &mut old.gains);
         (self.time, self.gain, self.sum) = (old.time, old.gain, old.sum);
     }
 }
 
-/// How many samples later a limiter gives what it hears.
+/// The last samples of a side, in one piece.
+struct Recent {
+    /// Each is written twice, so that they follow each other from any place.
+    samples: [f32; 2 * Interpolator::TAPS],
+    cursor: usize,
+}
+
+impl Default for Recent {
+    fn default() -> Self {
+        Self {
+            samples: [0.0; 2 * Interpolator::TAPS],
+            cursor: 0,
+        }
+    }
+}
+
+impl Recent {
+    /// How long ago the sample in the middle came.
+    const LATE: usize = Interpolator::TAPS - 1 - Interpolator::MIDDLE;
+
+    fn push(&mut self, sample: f32) {
+        self.samples[self.cursor] = sample;
+        self.samples[self.cursor + Interpolator::TAPS] = sample;
+        self.cursor = (self.cursor + 1) % Interpolator::TAPS;
+    }
+
+    /// The oldest first.
+    fn samples(&self) -> &[f32] {
+        &self.samples[self.cursor..self.cursor + Interpolator::TAPS]
+    }
+}
+
+/// How many samples later a limiter gives what it hears: it needs the next
+/// samples to know what is between two of them.
+pub fn limiter_lookahead(sample_rate: u32) -> usize {
+    lookahead(sample_rate) + Recent::LATE
+}
+
+/// How many samples later a gate gives what it hears.
 pub fn lookahead(sample_rate: u32) -> usize {
     (LOOKAHEAD * f64::from(sample_rate)).round() as usize
 }
@@ -402,8 +715,11 @@ pub enum Effect {
     Bands(Vec<Biquad>),
     /// A filter and how its control moves it.
     Filter(Biquad, Sweep),
+    Gate(Gate),
+    Duck(Duck),
+    DeEsser(DeEsser),
     Compressor(Compressor),
-    Limiter(Limiter),
+    Limiter(Box<Limiter>),
     Delay(Delay),
     Reverb(Box<Reverb>),
 }
@@ -412,6 +728,7 @@ impl Effect {
     /// The processor of an effect node.
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = sample_rate as f32;
+        let samples = |milliseconds: f32| milliseconds.clamp(0.1, 5_000.0) * 0.001 * rate;
         Some(match *kind {
             NodeKind::Filter {
                 mode,
@@ -442,6 +759,62 @@ impl Effect {
                     band(Band::HighShelf(db(high)), 4_000.0, FRAC_1_SQRT_2),
                 ])
             }
+            NodeKind::Gate {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            } => {
+                let reduction = reduction.clamp(0.0, 80.0);
+                let line = || Line::new(lookahead(sample_rate), lookahead(sample_rate));
+                Self::Gate(Gate {
+                    detector: Detector::new(threshold, samples(hold.max(SHORTEST_HOLD)) as u32),
+                    ramp: Ramp::new(reduction, samples(attack), samples(release), -reduction),
+                    floor: -reduction,
+                    lines: [line(), line()],
+                })
+            }
+            NodeKind::Duck {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            } => {
+                let reduction = reduction.clamp(0.0, 80.0);
+                let ahead = duck_lookahead(sample_rate);
+                // Down when the voice starts, if the attack is short enough.
+                let early = (samples(attack) as usize).min(ahead);
+                let hold = samples(hold.max(SHORTEST_HOLD)) as usize + early;
+                Self::Duck(Duck {
+                    detector: Detector::new(threshold, hold as u32),
+                    ramp: Ramp::new(reduction, samples(release), samples(attack), 0.0),
+                    floor: -reduction,
+                    voice: Line::new(ahead, ahead - early),
+                })
+            }
+            NodeKind::DeEsser {
+                frequency,
+                threshold,
+                reduction,
+            } => {
+                let hertz = frequency.clamp(1_000.0, 16_000.0);
+                let highs = Band::Filter(FilterMode::HighPass);
+                let speed = |milliseconds: f32| (-1.0 / samples(milliseconds)).exp();
+                Self::DeEsser(DeEsser {
+                    highs: Biquad::new(highs, hertz, FRAC_1_SQRT_2, sample_rate),
+                    // Its shape is set as the sound goes.
+                    shelf: Biquad::new(Band::HighShelf(0.0), hertz, FRAC_1_SQRT_2, sample_rate),
+                    hertz,
+                    threshold: threshold.clamp(-80.0, 0.0),
+                    reduction: reduction.clamp(0.0, 24.0),
+                    attack: speed(DeEsser::ATTACK),
+                    release: speed(DeEsser::RELEASE),
+                    envelope: 0.0,
+                    sample_rate,
+                })
+            }
             NodeKind::Compressor {
                 threshold,
                 ratio,
@@ -450,9 +823,7 @@ impl Effect {
                 makeup,
             } => {
                 // How much of the old level remains after each sample.
-                let speed = |milliseconds: f32| {
-                    (-1.0 / (milliseconds.clamp(0.1, 5_000.0) * 0.001 * rate)).exp()
-                };
+                let speed = |milliseconds: f32| (-1.0 / samples(milliseconds)).exp();
                 Self::Compressor(Compressor {
                     threshold: threshold.clamp(-60.0, 0.0),
                     slope: 1.0 - 1.0 / ratio.clamp(1.0, 100.0),
@@ -462,9 +833,16 @@ impl Effect {
                     envelope: 0.0,
                 })
             }
-            NodeKind::Limiter { ceiling, release } => {
-                Self::Limiter(Limiter::new(ceiling, release, sample_rate))
-            }
+            NodeKind::Limiter {
+                ceiling,
+                release,
+                true_peak,
+            } => Self::Limiter(Box::new(Limiter::new(
+                ceiling,
+                release,
+                true_peak,
+                sample_rate,
+            ))),
             NodeKind::Delay {
                 time,
                 feedback,
@@ -487,12 +865,12 @@ impl Effect {
         })
     }
 
-    /// Processes the next samples of both channels. `control` moves the
-    /// frequency of a filter.
-    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], control: Option<&[f32]>) {
+    /// Processes the next samples of both channels. Both sides of `control`
+    /// drive the effect: the frequency of a filter, or the voice of a ducking.
+    pub fn process(&mut self, left: &mut [f32], right: &mut [f32], control: Option<[&[f32]; 2]>) {
         match self {
             Self::Filter(band, sweep) => {
-                let Some(control) = control else {
+                let Some([control, _]) = control else {
                     band.process(0, left);
                     band.process(1, right);
                     return;
@@ -516,6 +894,9 @@ impl Effect {
                     band.process(1, right);
                 }
             }
+            Self::Gate(gate) => gate.process(left, right),
+            Self::Duck(duck) => duck.process(left, right, control),
+            Self::DeEsser(de_esser) => de_esser.process(left, right),
             Self::Compressor(compressor) => compressor.process(left, right),
             Self::Limiter(limiter) => limiter.process(left, right),
             Self::Delay(delay) => {
@@ -534,6 +915,9 @@ impl Effect {
         match self {
             Self::Bands(bands) => bands.iter_mut().for_each(|b| b.state = [[0.0; 2]; 2]),
             Self::Filter(band, _) => band.state = [[0.0; 2]; 2],
+            Self::Gate(gate) => gate.reset(),
+            Self::Duck(duck) => duck.reset(),
+            Self::DeEsser(de_esser) => de_esser.reset(),
             Self::Compressor(compressor) => compressor.envelope = 0.0,
             Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
@@ -559,6 +943,9 @@ impl Effect {
                 }
             }
             (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
+            (Self::Gate(new), Self::Gate(old)) => new.take_memory(old),
+            (Self::Duck(new), Self::Duck(old)) => new.take_memory(old),
+            (Self::DeEsser(new), Self::DeEsser(old)) => new.take_memory(old),
             (Self::Compressor(new), Self::Compressor(old)) => new.envelope = old.envelope,
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
@@ -674,6 +1061,7 @@ mod tests {
         let limiter = NodeKind::Limiter {
             ceiling: -12.0,
             release: 1_000.0,
+            true_peak: true,
         };
         let mut input = vec![0.1; 14 * RATE as usize];
         input[0] = 1.0;
@@ -683,10 +1071,47 @@ mod tests {
     }
 
     #[test]
+    fn the_limiter_holds_what_is_between_samples() {
+        // Tones whose crests fall between samples, noise, and lone peaks.
+        let mut seed = 1u32;
+        let sound: Vec<f32> = (0..3 * RATE)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                let turn = f64::from(i) / f64::from(RATE);
+                let tone = |hertz: f64| (std::f64::consts::TAU * (hertz * turn + 0.125)).sin();
+                match i / RATE {
+                    0 => 1.5 * tone(12_000.0) as f32,
+                    1 => 2.0 * noise,
+                    _ if i % 5_000 < 2 => 1.4,
+                    _ => 0.3 * tone(7_000.0) as f32,
+                }
+            })
+            .collect();
+        let true_peak = |true_peak: bool| {
+            let limiter = NodeKind::Limiter {
+                ceiling: -1.0,
+                release: 50.0,
+                true_peak,
+            };
+            let output = run(&limiter, &sound);
+            assert!(peak(&output) <= from_decibels(-1.0));
+            let mut meter = crate::loudness::Meter::new(RATE);
+            meter.push(&output, &output);
+            20.0 * meter.finish().true_peak.log10()
+        };
+        assert!(true_peak(false) > 0.5, "{}", true_peak(false));
+        assert!(true_peak(true) <= -0.95, "{}", true_peak(true));
+        // Not lower than needed.
+        assert!(true_peak(true) > -1.1, "{}", true_peak(true));
+    }
+
+    #[test]
     fn a_new_ceiling_holds_at_once() {
         let limiter = |ceiling| NodeKind::Limiter {
             ceiling,
             release: 100.0,
+            true_peak: false,
         };
         let mut old = Effect::new(&limiter(0.0), RATE).unwrap();
         let input = tone(440.0, 3.0);
@@ -700,6 +1125,103 @@ mod tests {
         assert!(peak(&left) <= from_decibels(-12.0));
         // It went on from what was waiting.
         assert!(peak(&left[..lookahead(RATE)]) > 0.1);
+    }
+
+    fn gate(threshold: f32, reduction: f32) -> NodeKind {
+        NodeKind::Gate {
+            threshold,
+            reduction,
+            attack: 1.0,
+            hold: 100.0,
+            release: 100.0,
+        }
+    }
+
+    #[test]
+    fn the_gate_turns_down_what_is_quiet() {
+        // 0.25 is -12 dB.
+        assert!(response(&gate(-20.0, 30.0), 1_000.0).abs() < 1e-3);
+        assert!((response(&gate(-6.0, 30.0), 1_000.0) + 30.0).abs() < 1e-3);
+        assert!(response(&gate(-6.0, 0.0), 1_000.0).abs() < 1e-3);
+        // A low voice does not close it between its waves.
+        assert!(response(&gate(-13.0, 30.0), 50.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_gate_waits_then_closes_gradually() {
+        let mut input = vec![0.01; RATE as usize];
+        // Opens it, then stays just under the threshold, then well under.
+        input[0] = 0.2;
+        input[1..10_000].fill(0.08);
+        let output = run(&gate(-20.0, 20.0), &input);
+        let late = lookahead(RATE);
+        let level = |at: usize| output[at + late] / input[at];
+        assert!((level(9_000) - 1.0).abs() < 1e-3, "{}", level(9_000));
+        // Held 100 ms from there, less what was heard ahead.
+        let end = 10_000 + 4_800 - late;
+        assert!((level(end - 10) - 1.0).abs() < 1e-3);
+        // Half of the way, in dB, after half of the release.
+        assert!((level(end + 2_400) - from_decibels(-10.0)).abs() < 0.01);
+        assert!((level(end + 5_000) - 0.1).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_gate_changed_while_open_goes_on() {
+        let mut old = Effect::new(&gate(-20.0, 80.0), RATE).unwrap();
+        let input = tone(440.0, 0.5);
+        old.process(&mut input.clone(), &mut input.clone(), None);
+        let mut new = Effect::new(&gate(-30.0, 40.0), RATE).unwrap();
+        new.take_memory(&mut old);
+        let (mut left, mut right) = (input.clone(), input.clone());
+        new.process(&mut left, &mut right, None);
+        let late = lookahead(RATE);
+        assert_eq!(left[..late], input[input.len() - late..]);
+        assert_eq!(left[late..], input[..input.len() - late]);
+    }
+
+    fn de_esser(threshold: f32, reduction: f32) -> NodeKind {
+        NodeKind::DeEsser {
+            frequency: 6_000.0,
+            threshold,
+            reduction,
+        }
+    }
+
+    #[test]
+    fn the_de_esser_turns_down_loud_highs_only() {
+        // Tones at -12 dB.
+        let high = response(&de_esser(-30.0, 8.0), 9_000.0);
+        assert!((high + 8.0).abs() < 0.7, "{high}");
+        // No more than what is over the threshold.
+        let little = response(&de_esser(-15.0, 8.0), 9_000.0);
+        assert!((-4.0..-1.5).contains(&little), "{little}");
+        assert!(response(&de_esser(-30.0, 8.0), 300.0).abs() < 0.05);
+        // Quiet highs are as they were, to the last bit.
+        let quiet = tone(9_000.0, 0.02);
+        assert_eq!(run(&de_esser(-30.0, 8.0), &quiet), quiet);
+    }
+
+    #[test]
+    fn the_de_esser_leaves_the_low_part_of_a_hiss() {
+        // Both at once: the voice under the hiss keeps its level.
+        let voice = tone(300.0, 0.25);
+        let hiss = tone(9_000.0, 0.25);
+        let both: Vec<f32> = voice.iter().zip(&hiss).map(|(a, b)| a + b).collect();
+        let output = run(&de_esser(-30.0, 12.0), &both);
+        // How much there is of a tone.
+        let amount = |samples: &[f32], tone: &[f32]| {
+            let half = RATE as usize / 2..;
+            let product = samples[half.clone()].iter().zip(&tone[half.clone()]);
+            let square: f32 = tone[half].iter().map(|s| s * s).sum();
+            product.map(|(a, b)| a * b).sum::<f32>() / square
+        };
+        assert!((amount(&output, &voice) - 1.0).abs() < 0.02);
+        assert!(amount(&output, &hiss).abs() < 0.35);
+        // Once the hiss is over, the highs come back.
+        let mut stops = both.clone();
+        stops[24_000..].copy_from_slice(&tone(9_000.0, 0.02)[24_000..]);
+        let output = run(&de_esser(-30.0, 12.0), &stops);
+        assert!((peak(&output[40_000..]) - 0.02).abs() < 1e-3);
     }
 
     #[test]
@@ -720,6 +1242,16 @@ mod tests {
         }
         assert!(response(&equalizer(-12.0, 0.0, 0.0), 30.0) < -11.0);
         assert!(response(&equalizer(-12.0, 0.0, 0.0), 8_000.0).abs() < 0.2);
+        // Each shelf leaves the other side alone, and is half way at its edge.
+        for db in [-12.0, 12.0] {
+            let treble = equalizer(0.0, 0.0, db);
+            for hertz in [50.0, 300.0, 1_000.0] {
+                assert!(response(&treble, hertz).abs() < 0.2, "{hertz} Hz");
+            }
+            assert!((response(&treble, 4_000.0) - db / 2.0).abs() < 0.2);
+            assert!((response(&treble, 12_000.0) - db).abs() < 0.2);
+            assert!((response(&equalizer(db, 0.0, 0.0), 200.0) - db / 2.0).abs() < 0.2);
+        }
     }
 
     #[test]

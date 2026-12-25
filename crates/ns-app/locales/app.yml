@@ -505,6 +505,31 @@ node.equalizer:
   fr: "Égaliseur"
   nl: "Equalizer"
 
+node.gate:
+  en: "Noise gate"
+  fr: "Noise gate"
+  nl: "Noise gate"
+
+node.duck:
+  en: "Ducking"
+  fr: "Ducking"
+  nl: "Ducking"
+
+pin.music:
+  en: "music"
+  fr: "musique"
+  nl: "muziek"
+
+pin.voice:
+  en: "voice"
+  fr: "voix"
+  nl: "stem"
+
+node.de_esser:
+  en: "De-esser"
+  fr: "De-esser"
+  nl: "De-esser"
+
 node.compressor:
   en: "Compressor"
   fr: "Compresseur"
@@ -579,6 +604,16 @@ eq.high:
   en: "Treble"
   fr: "Aigus"
   nl: "Hoge tonen"
+
+gate.reduction:
+  en: "Reduction"
+  fr: "Réduction"
+  nl: "Verzwakking"
+
+gate.hold:
+  en: "Hold"
+  fr: "Maintien"
+  nl: "Aanhoudtijd"
 
 compressor.threshold:
   en: "Threshold"
@@ -1089,3 +1124,88 @@ error.collect:
   en: "Could not collect the project"
   fr: "Impossible de rassembler le projet"
   nl: "Kan het project niet verzamelen"
+
+node.loudness:
+  en: "Loudness (LUFS)"
+  fr: "Volume perçu (LUFS)"
+  nl: "Luidheid (LUFS)"
+
+loudness.integrated:
+  en: "Whole sound"
+  fr: "Tout le son"
+  nl: "Hele geluid"
+
+loudness.range:
+  en: "Range (LRA)"
+  fr: "Plage (LRA)"
+  nl: "Bereik (LRA)"
+
+loudness.true_peak:
+  en: "True peak"
+  fr: "Crête vraie"
+  nl: "Ware piek"
+
+loudness.short_term:
+  en: "Short-term (3 s)"
+  fr: "Court terme (3 s)"
+  nl: "Korte termijn (3 s)"
+
+loudness.momentary:
+  en: "Momentary (0.4 s)"
+  fr: "Momentané (0,4 s)"
+  nl: "Momentaan (0,4 s)"
+
+limiter.true_peak_hint:
+  en: "Holds what is between the samples too, as platforms ask"
+  fr: "Retient aussi ce qui dépasse entre les échantillons, comme le demandent les plateformes"
+  nl: "Houdt ook tegen wat tussen de samples zit, zoals platforms vragen"
+
+normalize.podcast:
+  en: "Podcast"
+  fr: "Podcast"
+  nl: "Podcast"
+
+normalize.podcast_hint:
+  en: "-16 LUFS, true peak at -1 dBTP or less"
+  fr: "-16 LUFS, crête vraie à -1 dBTP au plus"
+  nl: "-16 LUFS, ware piek hoogstens -1 dBTP"
+
+normalize.web:
+  en: "Web"
+  fr: "Web"
+  nl: "Web"
+
+normalize.web_hint:
+  en: "Music and video online: -14 LUFS, true peak at -1 dBTP or less"
+  fr: "Musique et vidéo en ligne : -14 LUFS, crête vraie à -1 dBTP au plus"
+  nl: "Muziek en video online: -14 LUFS, ware piek hoogstens -1 dBTP"
+
+normalize.tv:
+  en: "TV"
+  fr: "TV"
+  nl: "TV"
+
+normalize.tv_hint:
+  en: "European television (EBU R 128): -23 LUFS, true peak at -1 dBTP or less"
+  fr: "Télévision européenne (EBU R 128) : -23 LUFS, crête vraie à -1 dBTP au plus"
+  nl: "Europese televisie (EBU R 128): -23 LUFS, ware piek hoogstens -1 dBTP"
+
+normalize.hold:
+  en: "Hold the peaks"
+  fr: "Retenir les crêtes"
+  nl: "Pieken tegenhouden"
+
+normalize.hold_hint:
+  en: "A limiter lowers the peaks to reach the loudness, without exceeding this true peak"
+  fr: "Un limiteur baisse les crêtes pour atteindre le volume, sans dépasser cette crête vraie"
+  nl: "Een limiter verlaagt de pieken om de luidheid te halen, zonder deze ware piek te overschrijden"
+
+normalize.held:
+  en: "Highest peak lowered by %{n} dB"
+  fr: "Plus haute crête baissée de %{n} dB"
+  nl: "Hoogste piek %{n} dB verlaagd"
+
+normalize.crushed_hint:
+  en: "The loudness asked for would crush the sound. Choose a lower one, or put a Compressor before this node."
+  fr: "Le volume demandé écraserait le son. Choisissez-en un plus bas, ou placez un Compresseur avant ce nœud."
+  nl: "De gevraagde luidheid zou het geluid platdrukken. Kies een lagere, of zet een Compressor vóór dit knooppunt."

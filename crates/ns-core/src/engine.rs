@@ -80,7 +80,7 @@ struct Step {
     operation: Operation,
     /// Earlier steps giving the sound.
     inputs: Vec<usize>,
-    /// Earlier steps giving the controls.
+    /// Earlier steps giving the controls, or the voice that ducks music.
     controls: [Option<usize>; 2],
 }
 
@@ -93,7 +93,7 @@ pub struct Plan {
     /// Largest level change from one sample to the next.
     ramp: f32,
     /// How long before a position rendering has to start after a jump, for the
-    /// limiters to have heard what comes.
+    /// limiters and gates to have heard what comes.
     lead: usize,
     /// Where the next block is expected. Effects forget after a jump.
     next: Option<u64>,
@@ -260,9 +260,14 @@ impl Plan {
                 .iter()
                 .map(|&(port, source)| {
                     let shift = match kinds[&node] {
+                        // The music keeps its time; the voice is heard ahead.
+                        kind @ NodeKind::Duck { .. } if kind.control(port).is_some() => {
+                            effects::duck_lookahead(sample_rate) as i64
+                        }
                         NodeKind::Trim { head, .. } => frames_in(*head) as i64,
                         // It gives later what it hears.
-                        NodeKind::Limiter { .. } => effects::lookahead(sample_rate) as i64,
+                        NodeKind::Gate { .. } => effects::lookahead(sample_rate) as i64,
+                        NodeKind::Limiter { .. } => effects::limiter_lookahead(sample_rate) as i64,
                         NodeKind::Offset { before, .. } => -(frames_in(*before) as i64),
                         NodeKind::Concat { .. } => {
                             let shift = -(before as i64);
@@ -280,7 +285,7 @@ impl Plan {
         let mut steps: Vec<Step> = Vec::new();
         let mut indices: HashMap<(u32, i64), usize> = HashMap::new();
         let mut outputs = Vec::new();
-        // For each step, the lookaheads of the limiters up to it.
+        // For each step, the lookaheads of the limiters and gates up to it.
         let mut leads: Vec<usize> = Vec::new();
         let mut frames = 0;
         let mut stack: Vec<(u32, i64, bool)> = roots.iter().map(|&n| (n, 0, false)).collect();
@@ -373,12 +378,16 @@ impl Plan {
                 | NodeKind::Mixer { .. }
                 | NodeKind::Splitter
                 | NodeKind::Meter
+                | NodeKind::Loudness
                 | NodeKind::Waveform
                 | NodeKind::Spectrum
                 | NodeKind::Spectrogram
                 | NodeKind::Output => Operation::Sum,
                 NodeKind::Filter { .. }
                 | NodeKind::Equalizer { .. }
+                | NodeKind::Gate { .. }
+                | NodeKind::Duck { .. }
+                | NodeKind::DeEsser { .. }
                 | NodeKind::Compressor { .. }
                 | NodeKind::Limiter { .. }
                 | NodeKind::Delay { .. }
@@ -407,7 +416,9 @@ impl Plan {
             }
             let before = inputs.iter().chain(controls.iter().flatten());
             let own = match kinds[&node] {
-                NodeKind::Limiter { .. } => effects::lookahead(sample_rate),
+                NodeKind::Gate { .. } => effects::lookahead(sample_rate),
+                NodeKind::Limiter { .. } => effects::limiter_lookahead(sample_rate),
+                NodeKind::Duck { .. } => effects::duck_lookahead(sample_rate),
                 _ => 0,
             };
             leads.push(own + before.map(|&index| leads[index]).max().unwrap_or(0));
@@ -516,7 +527,7 @@ impl Plan {
                     _ => {}
                 }
             }
-            // Heard by the limiters, but by nobody else.
+            // Heard by the limiters and gates, but by nobody else.
             let mut start = position as i64 - self.lead as i64;
             while start < position as i64 {
                 let block = (position as i64 - start).min(MAX_BLOCK as i64);
@@ -558,9 +569,14 @@ impl Plan {
             // The time of this node at the first sample of the block.
             let start = position + step.offset;
             let [first, second] = output;
-            let [control, other] = step
-                .controls
-                .map(|c| c.map(|index| &earlier[index][0][..length]));
+            let driving = step.controls.map(|c| {
+                c.map(|index| {
+                    let [left, right] = &earlier[index];
+                    [&left[..length], &right[..length]]
+                })
+            });
+            // Both sides of a control are the same.
+            let [control, other] = driving.map(|c| c.map(|[left, _]| left));
             if let Operation::Generator(generator) = &mut step.operation {
                 generator.render(start, &mut first[..length], control, other);
                 second[..length].copy_from_slice(&first[..length]);
@@ -572,7 +588,7 @@ impl Plan {
             } = &mut step.operation
             {
                 let (first, second) = (&mut first[..length], &mut second[..length]);
-                effect.process(first, second, control);
+                effect.process(first, second, driving[0]);
                 for ((a, b), time) in first.iter_mut().zip(second).zip(start..) {
                     if u64::try_from(time).map_or(true, |time| time >= *sounding) {
                         *a = 0.0;
@@ -1019,11 +1035,12 @@ pub(crate) mod tests {
     }
 
     /// A mono clip through `limiters` limiters at -6 dB, releasing in 20 ms.
-    fn limited(samples: &[f32], limiters: u32) -> Plan {
+    fn limited(samples: &[f32], limiters: u32, true_peak: bool) -> Plan {
         let mut kinds = vec![file()];
         let limiter = NodeKind::Limiter {
             ceiling: -6.0,
             release: 20.0,
+            true_peak,
         };
         kinds.extend((0..limiters).map(|_| limiter.clone()));
         kinds.push(NodeKind::Output);
@@ -1048,10 +1065,14 @@ pub(crate) mod tests {
 
     #[test]
     fn a_limiter_leaves_what_is_under_its_ceiling() {
-        let sound = noise(0.5, 5000);
-        for limiters in 1..=3 {
-            // From the first sample to the last, at the same time.
-            assert_eq!(whole(&mut limited(&sound, limiters)), sound);
+        // Noise goes much higher between its samples.
+        for (level, true_peak) in [(0.5, false), (0.15, true)] {
+            let sound = noise(level, 5000);
+            for limiters in 1..=3 {
+                // From the first sample to the last, at the same time.
+                let limited = whole(&mut limited(&sound, limiters, true_peak));
+                assert!(limited == sound, "{limiters}, {true_peak}");
+            }
         }
     }
 
@@ -1064,8 +1085,8 @@ pub(crate) mod tests {
         for at in [0, 6000, 7167, 7168, 19_999] {
             sound[at] = -20.0;
         }
-        for limiters in 1..=2 {
-            let limited = whole(&mut limited(&sound, limiters));
+        for (limiters, true_peak) in [(1, false), (2, false), (1, true), (2, true)] {
+            let limited = whole(&mut limited(&sound, limiters, true_peak));
             assert_eq!(limited.len(), sound.len());
             for (at, (out, before)) in limited.iter().zip(&sound).enumerate() {
                 assert!(out.abs() <= ceiling, "{at}: {out}");
@@ -1082,17 +1103,111 @@ pub(crate) mod tests {
 
     #[test]
     fn a_limiter_can_be_entered_anywhere() {
-        let mut sound = noise(0.4, 20_000);
-        sound[9_004] = 3.0;
-        let expected = whole(&mut limited(&sound, 2));
-        let mut plan = limited(&sound, 2);
-        for start in [9_000usize, 12, 15_000] {
-            let (left, _) = render(&mut plan, start as u64);
-            for (at, sample) in left.iter().enumerate() {
-                let expected = expected[start + at];
-                assert!((sample - expected).abs() < 1e-3, "{start} + {at}");
+        // Under the ceiling but for the peak, between samples too.
+        for (level, true_peak) in [(0.4, false), (0.15, true)] {
+            let mut sound = noise(level, 20_000);
+            sound[9_004] = 3.0;
+            let expected = whole(&mut limited(&sound, 2, true_peak));
+            let mut plan = limited(&sound, 2, true_peak);
+            for start in [9_000usize, 12, 15_000] {
+                let (left, _) = render(&mut plan, start as u64);
+                for (at, sample) in left.iter().enumerate() {
+                    let expected = expected[start + at];
+                    assert!(
+                        (sample - expected).abs() < 1e-3,
+                        "{start} + {at}, {true_peak}"
+                    );
+                }
             }
         }
+    }
+
+    #[test]
+    fn a_gate_keeps_the_start_of_words_and_the_time() {
+        let gate = NodeKind::Gate {
+            threshold: -40.0,
+            reduction: 20.0,
+            attack: 2.0,
+            hold: 50.0,
+            release: 20.0,
+        };
+        let graph = graph(&[file(), gate, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+        // Breath, a word, breath.
+        let mut sound = noise(0.002, 30_000);
+        sound[10_000..15_000].copy_from_slice(&noise(0.5, 5_000));
+        let clip = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![sound.clone()],
+        };
+        let clips = HashMap::from([(0, Arc::new(clip))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        let gated = whole(&mut plan);
+        assert_eq!(gated.len(), sound.len());
+        // The word is whole, from its first sample.
+        assert_eq!(gated[10_000..15_000], sound[10_000..15_000]);
+        for at in (0..9_000).chain(20_000..30_000) {
+            assert!((gated[at] - 0.1 * sound[at]).abs() < 1e-6, "{at}");
+        }
+        // Playback can start on the word.
+        assert_eq!(render(&mut plan, 10_000).0, sound[10_000..10_008]);
+    }
+
+    #[test]
+    fn a_voice_on_either_side_ducks_the_music_before_it_starts() {
+        let duck = NodeKind::Duck {
+            threshold: -40.0,
+            reduction: 20.0,
+            attack: 50.0,
+            hold: 100.0,
+            release: 50.0,
+        };
+        let graph = graph(
+            &[file(), file(), duck, NodeKind::Output],
+            &[(0, 2, 0), (1, 2, 1), (2, 3, 0)],
+        );
+        let mut voice = vec![0.0; 60_000];
+        voice[20_000..30_000].fill(0.5);
+        for right in [false, true] {
+            let mut channels = vec![vec![0.0; 60_000]; 2];
+            channels[usize::from(right)] = voice.clone();
+            let voice = Arc::new(AudioBuffer {
+                sample_rate: RATE,
+                channels,
+            });
+            let clips = HashMap::from([(0, constant(0.5, 50_000)), (1, voice)]);
+            let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+            // As long as the music, without the voice.
+            assert_eq!(plan.frames(), 50_000);
+            let music = whole(&mut plan);
+            let near = |at: usize, level: f32| {
+                assert!((music[at] - level).abs() < 1e-3, "{at}: {}", music[at]);
+            };
+            assert_eq!(music[17_500], 0.5);
+            // Half of the way, in dB.
+            near(18_800, 0.5 * 10f32.powf(-0.5));
+            near(20_000, 0.05);
+            near(34_700, 0.05);
+            assert_eq!(music[37_300], 0.5);
+            // Playback can start in the middle of the voice.
+            for (at, sample) in render(&mut plan, 25_000).0.iter().enumerate() {
+                assert!((sample - 0.05).abs() < 1e-3, "{at}: {sample}");
+            }
+        }
+    }
+
+    #[test]
+    fn music_is_left_alone_without_a_voice() {
+        let duck = NodeKind::Duck {
+            threshold: -40.0,
+            reduction: 20.0,
+            attack: 50.0,
+            hold: 100.0,
+            release: 50.0,
+        };
+        let graph = graph(&[file(), duck, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+        let clips = HashMap::from([(0, constant(0.5, 9_000))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        assert_eq!(whole(&mut plan), vec![0.5; 9_000]);
     }
 
     #[test]

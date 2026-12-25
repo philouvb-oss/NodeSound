@@ -84,9 +84,12 @@ Solarized light or high contrast.
 | Splitter | A dot that hands one sound to several nodes, to keep wires tidy |
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
+| Noise gate | Turns down what is quiet, such as the noise between sentences |
+| Ducking | Turns music down while a voice speaks |
+| De-esser | Softens the hissing "s" of a voice |
 | Compressor | Turns down what is loud |
 | Limiter | Keeps the sound under a ceiling, so that it never clips |
-| Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice |
+| Normalize | Brings a whole sound to a peak or loudness (LUFS) of your choice, with presets for podcasts, the web and television |
 | Delay | Echoes |
 | Reverb | The reverberation of a room |
 | Pitch | Raises or lowers the pitch, keeping the duration |
@@ -97,6 +100,7 @@ Solarized light or high contrast.
 | Noise | White or pink noise |
 | LFO | A slow wave that drives a setting |
 | Envelope | Attack, decay, sustain and release, to drive a setting |
+| Loudness (LUFS) | Measures the loudness, its range and the true peak, as platforms do |
 | Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
 | Output | What is heard and exported as audio |
 | Video output | A video and its mixed sound: heard instead of the outputs, and as long as the pictures |

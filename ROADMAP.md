@@ -37,3 +37,9 @@
 - [x] 34. Projects that can be moved with their files
 - [x] 35. Find the missing files of a project
 - [x] 36. Collect a project and its files in one folder (v0.8.0)
+- [x] 37. Noise gate node
+- [x] 38. Ducking node
+- [x] 39. De-esser node
+- [x] 40. Loudness node: LUFS, range and true peak
+- [x] 41. True peak limiter
+- [x] 42. Level presets: podcast, web and television (v0.9.0)

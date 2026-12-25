@@ -7,6 +7,7 @@ Houdt het geluid onder een plafond, wat er ook binnenkomt, zodat het nooit overs
 ## Instellingen
 - Plafond: -24 tot 0 dB, het niveau dat nooit wordt overschreden.
 - Hersteltijd: 1 tot 1000 ms, hoe snel het niveau na een piek terugkomt. Kort klinkt luider, maar kan lage tonen vervormen; lang is zachter.
+- Ware piek: houdt ook tegen wat tussen de samples zit, dat spelers en gecomprimeerde formaten naar boven halen. Het plafond is dan in dBTP, de waarde die platforms vragen. Aan voor een nieuw knooppunt; projecten van voor versie 0.9 laten het uit en behouden hun geluid.
 
 Hij luistert 5 ms vooruit: het niveau is al lager als een piek komt. Wat onder het plafond blijft, verandert niet.
 
