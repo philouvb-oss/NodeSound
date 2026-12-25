@@ -77,6 +77,8 @@ pub struct Playback {
     looping: bool,
     /// What the player repeats.
     sent: Option<(u64, u64)>,
+    /// The button that records was clicked.
+    record: bool,
     /// While the part is drawn or changed by the mouse, its other end.
     anchor: Option<u64>,
 }
@@ -279,6 +281,17 @@ impl Playback {
         Ok(())
     }
 
+    pub fn pause(&mut self) {
+        if let Some(player) = &mut self.player {
+            player.pause();
+        }
+    }
+
+    /// Whether the button that records was clicked, and forgets it.
+    pub fn take_record(&mut self) -> bool {
+        std::mem::take(&mut self.record)
+    }
+
     /// Back to the start, silent.
     pub fn stop(&mut self) {
         self.position = 0;
@@ -326,6 +339,8 @@ impl Playback {
                     self.toggle_loop();
                 }
             });
+            let record = ui.button("🎤").on_hover_text(t!("transport.record"));
+            self.record |= record.clicked();
             let rate = f64::from(DEFAULT_SAMPLE_RATE);
             let mut position = self.position();
             ui.monospace(format!(

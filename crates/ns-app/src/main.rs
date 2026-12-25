@@ -12,6 +12,7 @@ mod library;
 mod playback;
 mod quick_add;
 mod recent;
+mod record;
 mod recovery;
 mod relink;
 mod splitter;

@@ -25,7 +25,7 @@ use ffmpeg_next::{
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 
 /// About 2 GiB of decoded audio, since files are held in memory.
-const MAX_SAMPLES: usize = 1 << 29;
+pub const MAX_SAMPLES: usize = 1 << 29;
 
 const PLANAR_F32: Sample = Sample::F32(Type::Planar);
 

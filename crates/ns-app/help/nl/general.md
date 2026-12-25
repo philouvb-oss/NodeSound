@@ -17,6 +17,14 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Een project (.nsound) dat alleen wordt geplakt, wordt geopend.
 - Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
 
+## Je stem opnemen
+- Klik op 🎤 in de balk onderaan. Kies de microfoon; één stem neem je op in mono.
+- Spreek: het niveau moet de twee streepjes bereiken zonder in het rood te komen.
+- Klik op Opnemen en daarna op Stoppen: de opname wordt een knooppunt Audiobestand midden in de editor.
+- Opnames zijn WAV-bestanden, in de map Opnames naast het project, of in Muziek/NodeSound als het project nog niet is opgeslagen. Het knooppunt verwijderen verwijdert het bestand niet.
+- Het bestand wordt tijdens het spreken geschreven: na een crash vind je het in die map.
+- Een opname duurt hoogstens drie uur in mono, anderhalf uur in stereo.
+
 ## Knooppunten kopiëren
 - Een klik op een knooppunt, naast de instellingen, selecteert het; Shift en een klik voegen er nog een toe. Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Een klik op de achtergrond heft de selectie op.
 - Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.

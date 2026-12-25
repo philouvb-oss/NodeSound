@@ -265,6 +265,86 @@ transport.region:
   fr: "Glissez pour choisir la partie à répéter, ou déplacez ses bords. Double-cliquez pour l’oublier."
   nl: "Sleep om het te herhalen deel te kiezen, of versleep de randen. Dubbelklik om het te vergeten."
 
+transport.record:
+  en: "Record from a microphone"
+  fr: "Enregistrer au micro"
+  nl: "Opnemen met een microfoon"
+
+record.title:
+  en: "Record from a microphone"
+  fr: "Enregistrer au micro"
+  nl: "Opnemen met een microfoon"
+
+record.microphone:
+  en: "Microphone"
+  fr: "Micro"
+  nl: "Microfoon"
+
+record.start:
+  en: "Record"
+  fr: "Enregistrer"
+  nl: "Opnemen"
+
+record.stop:
+  en: "Stop"
+  fr: "Arrêter"
+  nl: "Stoppen"
+
+record.advice:
+  en: "Speak normally: the level should reach the two marks."
+  fr: "Parlez normalement : le niveau doit atteindre les deux repères."
+  nl: "Spreek normaal: het niveau moet de twee streepjes bereiken."
+
+record.too_loud:
+  en: "Too loud: lower the level of the microphone or move back."
+  fr: "Trop fort : baissez le niveau du micro ou reculez."
+  nl: "Te luid: verlaag het niveau van de microfoon of ga verder weg."
+
+record.place:
+  en: "Saved in %{folder}"
+  fr: "Enregistré dans %{folder}"
+  nl: "Opgeslagen in %{folder}"
+
+record.folder:
+  en: "Recordings"
+  fr: "Enregistrements"
+  nl: "Opnames"
+
+record.take:
+  en: "Take"
+  fr: "Prise"
+  nl: "Opname"
+
+record.none:
+  en: "No microphone was found."
+  fr: "Aucun micro n’a été trouvé."
+  nl: "Geen microfoon gevonden."
+
+record.no_access:
+  en: "The microphone cannot be opened."
+  fr: "Le micro ne peut pas être ouvert."
+  nl: "De microfoon kan niet worden geopend."
+
+record.unplugged:
+  en: "The microphone is gone. What was recorded before is kept."
+  fr: "Le micro a disparu. Ce qui a été enregistré avant est gardé."
+  nl: "De microfoon is weg. Wat ervoor is opgenomen, blijft bewaard."
+
+record.write:
+  en: "The recording cannot be written."
+  fr: "L’enregistrement ne peut pas être écrit."
+  nl: "De opname kan niet worden geschreven."
+
+record.lost:
+  en: "The computer was too busy: a few moments are missing."
+  fr: "L’ordinateur était trop occupé : il manque quelques instants."
+  nl: "De computer was te druk: er ontbreken enkele momenten."
+
+record.longest:
+  en: "The recording reached the longest duration and was stopped."
+  fr: "L’enregistrement a atteint la durée maximale et s’est arrêté."
+  nl: "De opname bereikte de maximale duur en is gestopt."
+
 transport.nothing:
   en: "Wire an audio file to an output node"
   fr: "Reliez un fichier audio à un nœud Sortie"
