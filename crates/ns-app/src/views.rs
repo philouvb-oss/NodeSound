@@ -297,6 +297,7 @@ impl Views {
         id: u32,
         (frames, shortest): (usize, f64),
         now: Option<usize>,
+        colors: Colors,
     ) -> Span {
         let whole = Span::whole(frames);
         let zoom = self.zooms.get(&id).copied();
@@ -327,6 +328,13 @@ impl Views {
                     .scrolled(f64::from(-scroll), frames);
                 moved = true;
             }
+        }
+        if let Some(factor) = timeline::buttons(ui, response, span, shortest, frames, colors) {
+            // Around the playback position if it is shown, else the middle.
+            let position = now.map(|now| (now as f64 - span.start) / span.length);
+            let fraction = position.filter(|f| (0.0..=1.0).contains(f)).unwrap_or(0.5);
+            span = span.zoomed(factor, fraction, shortest, frames);
+            moved = true;
         }
         if response.double_clicked() {
             span = whole;
@@ -370,7 +378,7 @@ impl Views {
             None => now,
         };
         let looked = timeline.map(|timeline| {
-            let span = self.look(ui, &response, id, timeline, now);
+            let span = self.look(ui, &response, id, timeline, now, colors);
             (timeline.0, span)
         });
         // Where the sound is shown over the width, in most views.

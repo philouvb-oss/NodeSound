@@ -8,7 +8,7 @@ Tekent het hele geluid in de tijd. Het geluid gaat er onveranderd doorheen.
 - Eén lijn per kant; rood waar het geluid te luid is.
 - De witte streep is de weergavepositie.
 - Klik of sleep om daarheen te gaan.
-- Shift+Ctrl+muiswiel: inzoomen onder de muis. Shift+muiswiel: vooruit of achteruit. Dubbelklik: alles weer tonen.
+- Knoppen − en +: uit- of inzoomen rond de weergavepositie. Shift+Ctrl+muiswiel: inzoomen onder de muis. Shift+muiswiel, of Shift en twee vingers op een touchpad: vooruit of achteruit. Dubbelklik: alles weer tonen.
 - Ingezoomd volgt de weergave het afspelen; de lijn onder de tijden toont welk deel van het geluid zichtbaar is.
 
 Geluiden langer dan een uur worden niet getoond.

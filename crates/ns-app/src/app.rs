@@ -1862,6 +1862,15 @@ mod tests {
         assert!(!turn(&mut app, Modifiers::SHIFT, -2.0));
         let later = click_at(&mut app, at);
         assert!((0.3..0.6).contains(&(later - zoomed)), "{later} {zoomed}");
+        // The buttons do the same around the playback position.
+        let shown = app.playback.position();
+        click_on(&mut app, &ctx, "+");
+        click_on(&mut app, &ctx, "−");
+        assert_eq!(app.playback.position(), shown, "a button does not seek");
+        assert!((click_at(&mut app, at) - later).abs() < 0.05);
+        click_on(&mut app, &ctx, "+");
+        let near = click_at(&mut app, at + egui::vec2(32.0, 0.0));
+        assert!((0.05..0.15).contains(&(near - later)), "{near} {later}");
         // Without Shift, the wheel is for the editor.
         assert!(turn(&mut app, Modifiers::NONE, 1.0));
         assert!(turn(&mut app, Modifiers::NONE, -1.0));
