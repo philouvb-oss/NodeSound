@@ -41,7 +41,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - Ctrl+N nouveau projet, Ctrl+O ouvrir, Ctrl+S enregistrer.
 - Les modifications pas encore enregistrées sont copiées à part toutes les quelques secondes. Si NodeSound ou l'ordinateur s'arrête brutalement, le démarrage suivant propose de les récupérer.
 - Fichier > Ouvrir un projet récent liste les dix derniers projets ouverts ou enregistrés. Un projet grisé a été déplacé ou supprimé, ou son disque n'est pas branché.
-- Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers : ne les déplacez pas et ne les supprimez pas.
+- Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers. Déplacez-les ou copiez-les avec le projet, dans les mêmes dossiers, et il les retrouve.
 
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.

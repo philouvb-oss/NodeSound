@@ -34,3 +34,4 @@
 - [x] 31. Recent projects in the File menu (v0.7.2)
 - [x] 32. Save before closing a modified project
 - [x] 33. Automatic backup and recovery after a crash
+- [x] 34. Projects that can be moved with their files
