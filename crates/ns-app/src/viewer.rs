@@ -117,6 +117,13 @@ pub fn default_kinds() -> Vec<NodeKind> {
             mid_frequency: 1_000.0,
             high: 0.0,
         },
+        NodeKind::Gate {
+            threshold: -45.0,
+            reduction: 20.0,
+            attack: 2.0,
+            hold: 200.0,
+            release: 150.0,
+        },
         NodeKind::Compressor {
             threshold: -18.0,
             ratio: 4.0,
@@ -203,6 +210,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Splitter => t!("node.splitter"),
         NodeKind::Filter { .. } => t!("node.filter"),
         NodeKind::Equalizer { .. } => t!("node.equalizer"),
+        NodeKind::Gate { .. } => t!("node.gate"),
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Normalize { .. } => t!("node.normalize"),
@@ -1010,6 +1018,29 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     .max_decimals(1)
                     .suffix(" ms");
                 row(ui, "compressor.release", slider);
+            }),
+            NodeKind::Gate {
+                threshold,
+                reduction,
+                attack,
+                hold,
+                release,
+            } => settings(ui, id, |ui| {
+                let slider = egui::Slider::new(threshold, -80.0..=0.0).suffix(" dB");
+                row(ui, "compressor.threshold", slider);
+                let slider = egui::Slider::new(reduction, 0.0..=80.0).suffix(" dB");
+                row(ui, "gate.reduction", slider);
+                row(ui, "compressor.attack", milliseconds_slider(attack, 200.0));
+                let slider = egui::Slider::new(hold, 10.0..=2_000.0)
+                    .logarithmic(true)
+                    .max_decimals(1)
+                    .suffix(" ms");
+                row(ui, "gate.hold", slider);
+                row(
+                    ui,
+                    "compressor.release",
+                    milliseconds_slider(release, 2_000.0),
+                );
             }),
             NodeKind::Compressor {
                 threshold,

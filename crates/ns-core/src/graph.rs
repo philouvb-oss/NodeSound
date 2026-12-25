@@ -156,6 +156,15 @@ pub enum NodeKind {
         mid_frequency: f32,
         high: f32,
     },
+    /// Turns down by `reduction` dB what stays under the threshold. Attack, hold
+    /// and release in milliseconds.
+    Gate {
+        threshold: f32,
+        reduction: f32,
+        attack: f32,
+        hold: f32,
+        release: f32,
+    },
     /// Turns down what exceeds the threshold. Attack and release in
     /// milliseconds.
     Compressor {
@@ -280,6 +289,7 @@ impl NodeKind {
             | Self::Invert { .. }
             | Self::Splitter
             | Self::Equalizer { .. }
+            | Self::Gate { .. }
             | Self::Compressor { .. }
             | Self::Limiter { .. }
             | Self::Normalize { .. }

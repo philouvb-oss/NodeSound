@@ -505,6 +505,11 @@ node.equalizer:
   fr: "Égaliseur"
   nl: "Equalizer"
 
+node.gate:
+  en: "Noise gate"
+  fr: "Noise gate"
+  nl: "Noise gate"
+
 node.compressor:
   en: "Compressor"
   fr: "Compresseur"
@@ -579,6 +584,16 @@ eq.high:
   en: "Treble"
   fr: "Aigus"
   nl: "Hoge tonen"
+
+gate.reduction:
+  en: "Reduction"
+  fr: "Réduction"
+  nl: "Verzwakking"
+
+gate.hold:
+  en: "Hold"
+  fr: "Maintien"
+  nl: "Aanhoudtijd"
 
 compressor.threshold:
   en: "Threshold"
