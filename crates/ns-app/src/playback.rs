@@ -502,6 +502,7 @@ mod tests {
             length: LoopLength::Times,
             times: 2,
             seconds: 0.0,
+            crossfade: 0.0,
         };
         for changing in [NodeKind::Speed { speed: 2.0 }, NodeKind::Reverse, repeat] {
             let kinds = [NodeKind::Meter, changing, NodeKind::Output];

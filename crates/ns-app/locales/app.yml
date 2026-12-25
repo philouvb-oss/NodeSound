@@ -685,6 +685,21 @@ node.limiter:
   fr: "Limiteur"
   nl: "Limiter"
 
+node.crossfade:
+  en: "Crossfade"
+  fr: "Fondu enchaîné"
+  nl: "Kruisovergang"
+
+concat.crossfade_hint:
+  en: "Each sound fades out while the next one fades in. Up to half of the shorter one."
+  fr: "Chaque son baisse pendant que le suivant monte. Au plus la moitié du plus court."
+  nl: "Elk geluid wordt zachter terwijl het volgende opkomt. Hoogstens de helft van het kortste."
+
+loop.crossfade_hint:
+  en: "The end fades out while the start fades in again, so that the join does not click. Up to half of the sound."
+  fr: "La fin baisse pendant que le début remonte, pour que le raccord ne claque pas. Au plus la moitié du son."
+  nl: "Het einde wordt zachter terwijl het begin weer opkomt, zodat de overgang niet klikt. Hoogstens de helft van het geluid."
+
 node.denoise:
   en: "Noise reduction"
   fr: "Réduction de bruit"

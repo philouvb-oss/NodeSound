@@ -36,6 +36,8 @@ use crate::{
 
 /// Longest fade or cut, in seconds.
 const MAX_TIME: f64 = 36_000.0;
+/// Longest crossfade, in seconds.
+const MAX_CROSSFADE: f64 = 60.0;
 /// Longest silence added.
 const MAX_OFFSET: f64 = 3_600.0;
 /// Most repetitions, and longest loop in seconds.
@@ -102,6 +104,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
             length: LoopLength::Times,
             times: 2,
             seconds: 30.0,
+            crossfade: 0.01,
         },
         NodeKind::Pan {
             pan: 0.0,
@@ -112,7 +115,10 @@ pub fn default_kinds() -> Vec<NodeKind> {
             right: true,
         },
         NodeKind::Mixer { inputs: 2 },
-        NodeKind::Concat { inputs: 2 },
+        NodeKind::Concat {
+            inputs: 2,
+            crossfade: 0.0,
+        },
         NodeKind::Splitter,
         NodeKind::Filter {
             mode: FilterMode::LowPass,
@@ -568,6 +574,19 @@ fn input_count(ui: &mut Ui, inputs: &mut usize) {
         if more.on_hover_text(t!("node.add_input")).clicked() {
             *inputs += 1;
         }
+    });
+}
+
+/// How long two sounds that follow each other are heard together.
+fn crossfade_form(ui: &mut Ui, crossfade: &mut f64, hint: &str) {
+    ui.horizontal(|ui| {
+        ui.label(t!("node.crossfade"));
+        let value = egui::DragValue::new(crossfade)
+            .range(0.0..=MAX_CROSSFADE)
+            .speed(0.01)
+            .max_decimals(3)
+            .suffix(" s");
+        ui.add(value).on_hover_text(t!(hint));
     });
 }
 
@@ -1078,7 +1097,14 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     ui.checkbox(right, t!("invert.right"));
                 });
             }
-            NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
+            NodeKind::Mixer { inputs } => input_count(ui, inputs),
+            NodeKind::Concat { inputs, crossfade } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    input_count(ui, inputs);
+                    crossfade_form(ui, crossfade, "concat.crossfade_hint");
+                });
+            }
             NodeKind::Filter {
                 mode,
                 frequency,
@@ -1350,6 +1376,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 length,
                 times,
                 seconds,
+                crossfade,
             } => {
                 ui.vertical(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -1367,6 +1394,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                             ui.add(value.speed(0.1).max_decimals(3).suffix(" s"));
                         }
                     }
+                    crossfade_form(ui, crossfade, "loop.crossfade_hint");
                     if disabled {
                         return;
                     }
@@ -1374,7 +1402,10 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     if let Some(once) = self.stretches.seconds(id) {
                         let whole = match length {
                             _ if once == 0.0 => 0.0,
-                            LoopLength::Times => once * f64::from(*times),
+                            LoopLength::Times => {
+                                let shared = crossfade.min(once / 2.0);
+                                (once - shared) * f64::from(*times) + shared
+                            }
                             LoopLength::Seconds => *seconds,
                         };
                         ui.weak(t!("stretch.duration", n = duration(whole)));

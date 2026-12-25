@@ -137,6 +137,9 @@ pub enum NodeKind {
         length: LoopLength,
         times: u32,
         seconds: f64,
+        /// How long the end is still heard under the start, in seconds.
+        #[serde(default)]
+        crossfade: f64,
     },
     /// Moves the sound to the left (-1) or to the right (1).
     Pan {
@@ -153,6 +156,9 @@ pub enum NodeKind {
     Concat {
         #[serde(default = "two")]
         inputs: usize,
+        /// How long each sound is still heard under the next, in seconds.
+        #[serde(default)]
+        crossfade: f64,
     },
     /// Adds its inputs together.
     Mixer {
@@ -376,7 +382,7 @@ impl NodeKind {
             // Pitch and volume controls.
             Self::Oscillator { .. } => 2,
             Self::VideoOutput => 2,
-            Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
+            Self::Concat { inputs, .. } | Self::Mixer { inputs } => *inputs,
         }
     }
 
@@ -607,7 +613,7 @@ impl Graph {
             if kinds.insert(node.id, &node.kind).is_some() {
                 return Err(GraphError::DuplicateNode(node.id));
             }
-            if let NodeKind::Concat { inputs } | NodeKind::Mixer { inputs } = node.kind
+            if let NodeKind::Concat { inputs, .. } | NodeKind::Mixer { inputs } = node.kind
                 && !(2..=MAX_INPUTS).contains(&inputs)
             {
                 return Err(GraphError::InputCount(node.id));
@@ -883,6 +889,14 @@ mod tests {
             NodeKind::Gain {
                 db: -3.0,
                 depth: 1.0
+            }
+        );
+        let concat: NodeKind = serde_json::from_str(r#"{"type": "concat"}"#).unwrap();
+        assert_eq!(
+            concat,
+            NodeKind::Concat {
+                inputs: 2,
+                crossfade: 0.0
             }
         );
     }

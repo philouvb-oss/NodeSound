@@ -403,7 +403,13 @@ mod tests {
 
     #[test]
     fn a_reversed_sound_can_be_followed_by_another() {
-        let mut graph = chain(&[NodeKind::Reverse, NodeKind::Concat { inputs: 2 }]);
+        let mut graph = chain(&[
+            NodeKind::Reverse,
+            NodeKind::Concat {
+                inputs: 2,
+                crossfade: 0.0,
+            },
+        ]);
         // The tone itself after its reverse.
         graph.connections.push(Connection {
             from: Port { node: 0, port: 0 },
@@ -428,6 +434,7 @@ mod tests {
             length: LoopLength::Times,
             times: 2,
             seconds: 0.0,
+            crossfade: 0.0,
         }
     }
 
