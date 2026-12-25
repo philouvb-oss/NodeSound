@@ -8,6 +8,7 @@ mod files;
 mod format;
 mod help;
 mod history;
+mod info;
 mod library;
 mod playback;
 mod quick_add;

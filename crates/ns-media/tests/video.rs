@@ -207,6 +207,7 @@ fn project(path: &Path, start: f64, end: Option<f64>) -> Graph {
     Graph {
         nodes: vec![node(0, video), node(1, NodeKind::VideoOutput)],
         connections: vec![wire(0), wire(1)],
+        ..Graph::default()
     }
 }
 
@@ -473,4 +474,49 @@ fn a_copy_keeps_sound_in_step_and_the_rotation() {
         .unwrap();
     let seconds = first_loud as f64 / f64::from(RATE);
     assert!((seconds - 0.5).abs() < 0.06, "{seconds} s");
+}
+
+#[test]
+fn videos_keep_information_and_chapters() {
+    let directory = Directory::new("videoinfo");
+    // Key pictures every second.
+    let source = directory.generate(
+        "colours.mp4",
+        &[
+            "-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE, "-g", "10",
+        ],
+    );
+    let mut graph = project(&source, 1.5, None);
+    graph.info.title = "Un été".into();
+    graph.info.add_chapter(0.0, "Début".into());
+    graph.info.add_chapter(0.7, "Suite".into());
+    // A copy starts half a second earlier: the chapters stay on their pictures.
+    for (name, settings, times) in [
+        ("a.mp4", settings(VideoFormat::Mp4), [0.0, 0.7]),
+        ("a.webm", settings(VideoFormat::Webm), [0.0, 0.7]),
+        // The first chapter of this format always starts with the video.
+        ("b.mp4", copy_to(VideoFormat::Mp4), [0.0, 1.2]),
+        ("b.mkv", copy_to(VideoFormat::Mkv), [0.5, 1.2]),
+    ] {
+        let path = directory.0.join(name);
+        export_video(&mut job(&graph), settings, &path, &mut |_| true).unwrap();
+        let output = Command::new("ffprobe")
+            .args(["-v", "error", "-show_entries"])
+            .args(["format_tags=title:chapter=start_time:chapter_tags=title"])
+            .args(["-of", "csv=p=0"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        let found = String::from_utf8_lossy(&output.stdout);
+        let lines: Vec<_> = found.lines().filter(|line| !line.is_empty()).collect();
+        assert_eq!(lines.len(), 3, "{name}: {found}");
+        for ((line, time), title) in lines.iter().zip(times).zip(["Début", "Suite"]) {
+            let (start, name_found) = line.split_once(',').unwrap();
+            let start: f64 = start.parse().unwrap();
+            assert!((start - time).abs() < 0.002, "{name}: {found}");
+            assert_eq!(name_found, title, "{name}: {found}");
+        }
+        assert_eq!(lines[2], "Un été", "{name}");
+        assert!(load_video(&path, RATE).is_ok(), "{name}");
+    }
 }

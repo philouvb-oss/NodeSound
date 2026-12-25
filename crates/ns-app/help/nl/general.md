@@ -78,6 +78,13 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Als er bij het openen van een project bestanden ontbreken, kies dan een map: NodeSound zoekt ze daar op naam, ook in de mappen erin. Bestand > Ontbrekende bestanden zoeken doet dat op elk moment opnieuw.
 - Bestand > Project verzamelen kopieert het project en al zijn bestanden naar een nieuwe map, om het te archiveren of door te geven. U werkt daarna in die kopie; de originelen blijven zoals ze zijn.
 
+## Informatie en hoofdstukken
+- Bestand > Informatie en hoofdstukken: een titel, een auteur, een album of programma, een jaar, een genre en een opmerking. Spelers tonen ze; wat leeg is, wordt niet geschreven.
+- Typ c waar een hoofdstuk begint, tijdens het luisteren of in pauze. Het komt in de lijst, waar u het een naam geeft, de tijd verbetert of het verwijdert. Zet het eerste op 0:00: sommige spelers hebben dat nodig.
+- De vlaggetjes boven de afspeelbalk tonen de hoofdstukken. Wijs er een aan om de titel te lezen, klik erop om erheen te gaan.
+- Hoofdstukken volgen de tijd van het resultaat: als u er geluid vóór wegknipt of toevoegt, verplaats ze dan.
+- MP3, M4A, Ogg, Opus, AIFF en alle video's bewaren de hoofdstukken. WAV en FLAC bewaren alleen de informatie.
+
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
@@ -96,4 +103,5 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 - Spatie: afspelen of pauzeren
 - i en o: begin en einde van het te herhalen deel
 - b: het deel wel of niet herhalen
+- c: een hoofdstuk toevoegen op de afspeelpositie
 - F1: deze hulp

@@ -873,6 +873,7 @@ mod tests {
                 from: Port { node: 0, port: 0 },
                 to: Port { node: 1, port: 0 },
             }],
+            ..Graph::default()
         };
         let clip = Arc::new(AudioBuffer {
             sample_rate: DEFAULT_SAMPLE_RATE,

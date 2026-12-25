@@ -225,6 +225,7 @@ mod tests {
                 disabled: false,
             }],
             connections: vec![],
+            ..Graph::default()
         };
         let path = temporary("round-trip.nsound");
         save(&path, &graph).unwrap();
@@ -242,6 +243,7 @@ mod tests {
         let graph = Graph {
             nodes: vec![node],
             connections: vec![],
+            ..Graph::default()
         };
         let path = temporary("disabled.nsound");
         save(&path, &graph).unwrap();
@@ -307,6 +309,7 @@ mod tests {
             })
             .collect(),
             connections: vec![],
+            ..Graph::default()
         };
         let project = old.join("show/p.nsound");
         save(&project, &graph(&old)).unwrap();

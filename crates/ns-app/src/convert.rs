@@ -58,7 +58,11 @@ pub fn to_graph(snarl: &Snarl<EditorNode>) -> Graph {
         .collect();
     // Wires are unordered in the editor: sort them so graphs can be compared.
     connections.sort_unstable();
-    Graph { nodes, connections }
+    Graph {
+        nodes,
+        connections,
+        ..Graph::default()
+    }
 }
 
 /// Rebuilds a graph that came from the editor, keeping the numbers of its
@@ -170,6 +174,7 @@ mod tests {
                 from: Port { node: 0, port: 0 },
                 to: Port { node: 1, port: 0 },
             }],
+            ..Graph::default()
         };
         assert_eq!(to_graph(&from_graph(&graph)), graph);
     }

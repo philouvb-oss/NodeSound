@@ -123,9 +123,16 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
         &mut plan,
         DEFAULT_SAMPLE_RATE,
         settings,
+        &graph.info,
         &arguments.output,
         &mut |_| true,
     )?;
+    if !graph.info.chapters.is_empty() && !settings.format.keeps_chapters() {
+        eprintln!(
+            "warning: {} files do not keep chapters",
+            settings.format.extension()
+        );
+    }
     Ok(report)
 }
 

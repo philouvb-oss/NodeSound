@@ -400,6 +400,91 @@ error.device_lost:
   fr: "La sortie audio a été déconnectée"
   nl: "De verbinding met de audio-uitgang is verbroken"
 
+menu.info:
+  en: "Information and chapters…"
+  fr: "Informations et chapitres…"
+  nl: "Informatie en hoofdstukken…"
+
+info.title:
+  en: "Information and chapters"
+  fr: "Informations et chapitres"
+  nl: "Informatie en hoofdstukken"
+
+info.name:
+  en: "Title"
+  fr: "Titre"
+  nl: "Titel"
+
+info.artist:
+  en: "Author"
+  fr: "Auteur"
+  nl: "Auteur"
+
+info.album:
+  en: "Album or show"
+  fr: "Album ou émission"
+  nl: "Album of programma"
+
+info.year:
+  en: "Year"
+  fr: "Année"
+  nl: "Jaar"
+
+info.genre:
+  en: "Genre"
+  fr: "Genre"
+  nl: "Genre"
+
+info.comment:
+  en: "Comment"
+  fr: "Commentaire"
+  nl: "Opmerking"
+
+info.chapters:
+  en: "Chapters"
+  fr: "Chapitres"
+  nl: "Hoofdstukken"
+
+info.no_chapters:
+  en: "None yet. Type c where one starts, while listening or paused."
+  fr: "Aucun pour l’instant. Tapez c là où un chapitre commence, pendant l’écoute ou en pause."
+  nl: "Nog geen. Typ c waar er een begint, tijdens het luisteren of in pauze."
+
+info.chapter:
+  en: "Chapter %{n}"
+  fr: "Chapitre %{n}"
+  nl: "Hoofdstuk %{n}"
+
+info.add:
+  en: "Add at the playback position"
+  fr: "Ajouter à la position de lecture"
+  nl: "Toevoegen op de afspeelpositie"
+
+info.go:
+  en: "Go there"
+  fr: "Y aller"
+  nl: "Ga erheen"
+
+info.time_hint:
+  en: "Drag to move it, or click to type a time such as 1:30."
+  fr: "Glissez pour le déplacer, ou cliquez pour taper un temps comme 1:30."
+  nl: "Sleep om het te verplaatsen, of klik om een tijd zoals 1:30 te typen."
+
+info.remove:
+  en: "Remove this chapter"
+  fr: "Supprimer ce chapitre"
+  nl: "Dit hoofdstuk verwijderen"
+
+info.after_end:
+  en: "Starts after the end of the sound: it will not be exported."
+  fr: "Commence après la fin du son : il ne sera pas exporté."
+  nl: "Begint na het einde van het geluid: het wordt niet geëxporteerd."
+
+export.no_chapters:
+  en: "%{format} files do not keep chapters."
+  fr: "Les fichiers %{format} ne gardent pas les chapitres."
+  nl: "%{format}-bestanden bewaren geen hoofdstukken."
+
 menu.export:
   en: "Export…"
   fr: "Exporter…"

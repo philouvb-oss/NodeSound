@@ -78,6 +78,13 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - S'il manque des fichiers à l'ouverture d'un projet, choisissez un dossier : NodeSound les y cherche par leur nom, sous-dossiers compris. Fichier > Retrouver les fichiers manquants le refait à tout moment.
 - Fichier > Rassembler le projet copie le projet et tous ses fichiers dans un nouveau dossier, pour l'archiver ou le transmettre. Vous travaillez ensuite dans cette copie ; les originaux restent tels quels.
 
+## Informations et chapitres
+- Fichier > Informations et chapitres : un titre, un auteur, un album ou une émission, une année, un genre et un commentaire. Les lecteurs les affichent ; ce qui est vide n'est pas écrit.
+- Tapez c là où un chapitre commence, pendant l'écoute ou en pause. Il s'ajoute à la liste, où vous pouvez le nommer, corriger son temps ou le supprimer. Mettez le premier à 0:00 : certains lecteurs l'exigent.
+- Les petits drapeaux au-dessus de la barre de lecture montrent les chapitres. Placez la souris dessus pour lire le titre, cliquez pour y aller.
+- Les chapitres suivent le temps du résultat : si vous coupez ou ajoutez du son avant eux, déplacez-les.
+- MP3, M4A, Ogg, Opus, AIFF et toutes les vidéos gardent les chapitres. WAV et FLAC ne gardent que les informations.
+
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
@@ -96,4 +103,5 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 - Espace : lecture ou pause
 - i et o : début et fin du passage à répéter
 - b : répéter le passage ou non
+- c : ajouter un chapitre à la position de lecture
 - F1 : cette aide

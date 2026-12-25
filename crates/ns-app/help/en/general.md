@@ -78,6 +78,13 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
 - File > Collect the project copies the project and all its files into a new folder, to archive it or hand it over. You then work in that copy; the originals stay as they are.
 
+## Information and chapters
+- File > Information and chapters: a title, an author, an album or show, a year, a genre and a comment. Players show them; what is empty is not written.
+- Type c where a chapter starts, while listening or paused. It is added to the list, where you can name it, correct its time or remove it. Put the first one at 0:00: some players need it.
+- The small flags above the playback bar show the chapters. Point at one to read its title, click it to go there.
+- Chapters follow the time of the result: if you cut or add sound before them, move them.
+- MP3, M4A, Ogg, Opus, AIFF and all videos keep the chapters. WAV and FLAC only keep the information.
+
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
@@ -96,4 +103,5 @@ The Theme menu changes the colours of the interface. System follows the light or
 - Space: play or pause
 - i and o: start and end of the part to repeat
 - b: repeat the part or not
+- c: add a chapter at the playback position
 - F1: this help

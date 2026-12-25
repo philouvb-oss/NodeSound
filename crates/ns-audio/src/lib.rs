@@ -234,6 +234,7 @@ mod tests {
                 from: Port { node: 0, port: 0 },
                 to: Port { node: 1, port: 0 },
             }],
+            ..Graph::default()
         };
         let silence = Arc::new(AudioBuffer {
             sample_rate: RATE,

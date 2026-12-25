@@ -163,6 +163,7 @@ mod tests {
                 disabled: false,
             }],
             connections: vec![],
+            ..Graph::default()
         };
         let mut stretches = Stretches::default();
         let wait = |graph: &Graph, stretches: &mut Stretches| {
