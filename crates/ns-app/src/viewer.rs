@@ -3,11 +3,12 @@
 use std::path::Path;
 
 use eframe::egui::{
-    self, Frame, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Style, Ui, emath::TSTransform,
+    self, CornerRadius, Frame, Key, KeyboardShortcut, Margin, Modifiers, Pos2, Rect, Stroke, Style,
+    Ui, emath::TSTransform,
 };
 use egui_snarl::{
     InPin, InPinId, NodeId, OutPin, Snarl,
-    ui::{AnyPins, PinInfo, SnarlPin, SnarlViewer},
+    ui::{AnyPins, PinInfo, SelectionStyle, SnarlPin, SnarlStyle, SnarlViewer},
 };
 use ns_core::{
     DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind, NoiseColor,
@@ -40,6 +41,8 @@ const MAX_OFFSET: f64 = 3_600.0;
 const MAX_LOOPS: u32 = 1_000;
 const MAX_LOOP: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
+/// Around the selected nodes, in points.
+const SELECTION_WIDTH: f32 = 3.0;
 /// What a menu needs around the list of nodes.
 const MENU_MARGIN: f32 = 130.0;
 
@@ -618,6 +621,26 @@ pub const COPY: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key
 pub const PASTE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::V);
 pub const DUPLICATE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
 pub const REMOVE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::NONE, Key::Delete);
+
+/// How the editor looks at this zoom. The selected nodes get a thick frame, as
+/// wide on screen in a view from afar.
+pub fn editor_style(style: &Style, zoom: f32) -> SnarlStyle {
+    let accent = style.visuals.hyperlink_color;
+    let width = SELECTION_WIDTH / zoom.clamp(0.1, 1.0);
+    let fill = accent.gamma_multiply(0.2);
+    SnarlStyle {
+        select_style: Some(SelectionStyle {
+            // The frame does not touch the node.
+            margin: Margin::same((width * 1.7) as i8),
+            rounding: CornerRadius::same(8),
+            fill,
+            stroke: Stroke::new(width, accent),
+        }),
+        select_stoke: Some(Stroke::new(width / 2.0, accent)),
+        select_fill: Some(fill),
+        ..SnarlStyle::new()
+    }
+}
 
 /// What can be done with nodes. Returns what was chosen.
 pub fn edit_menu(ui: &mut Ui, enabled: bool) -> Option<Edit> {

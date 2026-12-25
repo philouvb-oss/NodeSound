@@ -31,7 +31,7 @@ use crate::{
     theme::Theme,
     tidy::{self, tidy},
     videos::Videos,
-    viewer::{DUPLICATE, PASTE, REMOVE, Viewer, add_node_menu, edit_menu},
+    viewer::{DUPLICATE, PASTE, REMOVE, Viewer, add_node_menu, edit_menu, editor_style},
     views::Views,
 };
 
@@ -113,6 +113,8 @@ pub struct App {
     collect: Collect,
     /// The nodes selected when last drawn.
     selected: Vec<NodeId>,
+    /// The zoom of the editor when last drawn, 0 before.
+    zoom: f32,
     /// Selected nodes to copy, remove... once drawn, asked by the menu.
     edit: Option<Edit>,
     /// The clipboard has been asked for, at which pass: where its nodes go, or
@@ -1087,7 +1089,10 @@ impl App {
                 pointer: None,
             };
             let area = ui.available_rect_before_wrap();
-            let widget = SnarlWidget::new().id_salt(("editor", self.editor));
+            let zoom = if self.zoom > 0.0 { self.zoom } else { 1.0 };
+            let widget = SnarlWidget::new()
+                .id_salt(("editor", self.editor))
+                .style(editor_style(ui.style(), zoom));
             widget.show(&mut self.snarl, &mut viewer, ui);
             self.selected = widget.get_selected_nodes(ui);
             self.selected
@@ -1097,6 +1102,7 @@ impl App {
                 rects: viewer.node_rects,
             };
             let (wire, pointer) = (viewer.wire, viewer.pointer);
+            self.zoom = nodes.to_global.scaling;
             let (edit, paste) = (viewer.edit, viewer.paste);
             self.tidy |= viewer.tidy;
             if let Some(page) = viewer.help {
@@ -1768,6 +1774,41 @@ mod tests {
 
     fn duplicate_key() -> egui::Event {
         with(Modifiers::COMMAND, press(Key::D))
+    }
+
+    #[test]
+    fn selected_nodes_have_a_thick_frame() {
+        fn frames(shape: &egui::Shape, color: egui::Color32) -> usize {
+            match shape {
+                egui::Shape::Rect(rect) => {
+                    usize::from(rect.stroke.color == color && rect.stroke.width >= 2.9)
+                }
+                egui::Shape::Vec(shapes) => shapes.iter().map(|s| frames(s, color)).sum(),
+                _ => 0,
+            }
+        }
+        let (mut app, ctx, centers) = two_splitters(true);
+        let drawn = |app: &mut App| -> usize {
+            let color = ctx.global_style().visuals.hyperlink_color;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1200.0, 760.0))),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| app.show(ui));
+            output.textures_delta.clear();
+            let shapes = output.shapes.iter();
+            shapes.map(|clipped| frames(&clipped.shape, color)).sum()
+        };
+        assert_eq!(drawn(&mut app), 0);
+        for (index, center) in centers.into_iter().enumerate() {
+            select(&mut app, &ctx, center + RING);
+            assert_eq!(drawn(&mut app), index + 1);
+        }
+        // Also from afar.
+        app.look_at = Some(TSTransform::from_scaling(MIN_ZOOM));
+        drawn(&mut app);
+        drawn(&mut app);
+        assert_eq!(drawn(&mut app), 2);
     }
 
     #[test]
