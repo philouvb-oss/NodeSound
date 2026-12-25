@@ -51,3 +51,4 @@
 - [x] 48. Recording from a microphone
 - [x] 49. Recording over the project, in step with it
 - [x] 50. Noise reduction for voices
+- [x] 51. Noise reduction from a print of the noise

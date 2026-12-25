@@ -1971,6 +1971,77 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_part_becomes_the_print_of_a_noise() {
+        let mut app = App::default();
+        let kinds = [
+            NodeKind::Noise {
+                color: ns_core::NoiseColor::White,
+                level: -18.0,
+                duration: 5.0,
+            },
+            NodeKind::Denoise {
+                mode: ns_core::DenoiseMode::Print,
+                strength: 1.0,
+                reduction: 15.0,
+                sensitivity: 3.0,
+                from: 0.0,
+                to: 0.0,
+            },
+            // What is heard is a second ahead of the noise reduction.
+            NodeKind::Trim {
+                head: 1.0,
+                tail: 0.0,
+            },
+            NodeKind::Output,
+        ];
+        let ids: Vec<_> = (0u8..)
+            .zip(kinds)
+            .map(|(at, kind)| {
+                let place = pos2(20.0 + 290.0 * f32::from(at), 100.0);
+                app.snarl.insert_node(place, kind.into())
+            })
+            .collect();
+        for pair in ids.windows(2) {
+            let from = egui_snarl::OutPinId {
+                node: pair[0],
+                output: 0,
+            };
+            let to = egui_snarl::InPinId {
+                node: pair[1],
+                input: 0,
+            };
+            app.snarl.connect(from, to);
+        }
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        let start = std::time::Instant::now();
+        while find(&mut app, &ctx, &t!("denoise.no_print")).is_none() {
+            assert!(start.elapsed().as_secs() < 20, "never computed");
+            std::thread::yield_now();
+        }
+        // Nothing chosen yet.
+        let print = |app: &App| match app.snarl[ids[1]].kind {
+            NodeKind::Denoise { from, to, .. } => (from, to),
+            _ => panic!("another node"),
+        };
+        click_on(&mut app, &ctx, &t!("denoise.take"));
+        assert_eq!(print(&app), (0.0, 0.0));
+        app.playback.seek(24_000);
+        app.playback.start_region();
+        app.playback.seek(48_000);
+        app.playback.end_region();
+        for _ in 0..60 {
+            window(&mut app, &ctx, vec![]);
+        }
+        click_on(&mut app, &ctx, &t!("denoise.take"));
+        assert_eq!(print(&app), (1.5, 2.0));
+        while find(&mut app, &ctx, &t!("denoise.no_print")).is_some() {
+            assert!(start.elapsed().as_secs() < 40, "never computed");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
     fn double_clicking_a_wire_puts_a_splitter_in_it() {
         let (mut app, ctx, [a, b]) = two_splitters(true);
         let middle = a + (b - a) / 2.0;

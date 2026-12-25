@@ -163,7 +163,7 @@ impl Playback {
     }
 
     /// The part to repeat, within the sound.
-    fn region(&self) -> Option<(u64, u64)> {
+    pub fn region(&self) -> Option<(u64, u64)> {
         let (start, end) = self.region?;
         let end = end.min(self.frames);
         (end >= start + SHORTEST).then_some((start, end))

@@ -4,7 +4,12 @@
 use std::{collections::HashMap, sync::Arc};
 
 use ffmpeg_next::{ChannelLayout, frame, software::resampling};
-use ns_core::{AudioBuffer, Graph, NodeKind, Plan, analysis::Normalization, normalize::normalize};
+use ns_core::{
+    AudioBuffer, DenoiseMode, Graph, NodeKind, Plan,
+    analysis::Normalization,
+    denoise::{Print, reduce},
+    normalize::normalize,
+};
 use rubberband::{Options, Stretcher};
 
 use crate::{MAX_SAMPLES, MediaError, PLANAR_F32, denoise};
@@ -90,7 +95,28 @@ pub fn render_ahead(
             applied = Some(normalize(&mut input, measure, peak, lufs, ceiling));
             input
         }
-        NodeKind::Denoise { strength } => denoise::voice(input, strength)?,
+        NodeKind::Denoise {
+            mode: DenoiseMode::Voice,
+            strength,
+            ..
+        } => denoise::voice(input, strength)?,
+        NodeKind::Denoise {
+            mode: DenoiseMode::Print,
+            reduction,
+            sensitivity,
+            from,
+            to,
+            ..
+        } => {
+            let print = Print {
+                from,
+                to,
+                reduction,
+                sensitivity,
+            };
+            reduce(&mut input, print);
+            input
+        }
         // The engine repeats it: once is enough in memory.
         NodeKind::Loop { .. } => input,
         _ => input,
@@ -439,13 +465,21 @@ mod tests {
 
     #[test]
     fn an_unwired_node_gives_nothing() {
-        let denoise = NodeKind::Denoise { strength: 1.0 };
+        let denoise = |mode| NodeKind::Denoise {
+            mode,
+            strength: 1.0,
+            reduction: 15.0,
+            sensitivity: 6.0,
+            from: 0.0,
+            to: 1.0,
+        };
         for kind in [
             pitch(3.0),
             NodeKind::Reverse,
             twice(),
             normalize(0.0),
-            denoise,
+            denoise(DenoiseMode::Voice),
+            denoise(DenoiseMode::Print),
         ] {
             let mut graph = chain(&[kind]);
             graph.connections.clear();

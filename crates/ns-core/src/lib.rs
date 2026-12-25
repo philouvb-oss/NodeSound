@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod audio;
+pub mod denoise;
 pub mod effects;
 pub mod engine;
 pub mod graph;
@@ -14,8 +15,8 @@ pub mod transport;
 pub use audio::{AudioBuffer, DEFAULT_SAMPLE_RATE};
 pub use engine::Plan;
 pub use graph::{
-    Connection, FilterMode, Graph, GraphError, LoopLength, MAX_INPUTS, Measure, Node, NodeKind,
-    NoiseColor, Port, PortKind, Waveshape, creates_cycle,
+    Connection, DenoiseMode, FilterMode, Graph, GraphError, LoopLength, MAX_INPUTS, Measure, Node,
+    NodeKind, NoiseColor, Port, PortKind, Waveshape, creates_cycle,
 };
 pub use project::{ProjectError, from_text, load, load_backup, save, save_backup, to_text};
 pub use transport::Transport;

@@ -690,6 +690,56 @@ node.denoise:
   fr: "Réduction de bruit"
   nl: "Ruisonderdrukking"
 
+denoise.voice:
+  en: "Voice"
+  fr: "Voix"
+  nl: "Stem"
+
+denoise.voice_hint:
+  en: "Keeps the voice and removes everything else."
+  fr: "Garde la voix et retire tout le reste."
+  nl: "Behoudt de stem en verwijdert al het andere."
+
+denoise.print:
+  en: "Print"
+  fr: "Empreinte"
+  nl: "Afdruk"
+
+denoise.print_hint:
+  en: "Removes a steady noise, learned from a part where it is alone."
+  fr: "Retire un bruit régulier, appris dans un passage où il est seul."
+  nl: "Verwijdert een gelijkmatige ruis, geleerd uit een deel waar ze alleen klinkt."
+
+denoise.sensitivity:
+  en: "Sensitivity"
+  fr: "Sensibilité"
+  nl: "Gevoeligheid"
+
+denoise.take:
+  en: "Take the chosen part"
+  fr: "Prendre le passage choisi"
+  nl: "Het gekozen deel nemen"
+
+denoise.take_hint:
+  en: "While listening, type i where the noise is alone and o where it ends, then click here."
+  fr: "Pendant l’écoute, tapez i là où le bruit est seul et o là où il finit, puis cliquez ici."
+  nl: "Typ tijdens het luisteren i waar de ruis alleen klinkt en o waar dat eindigt, en klik dan hier."
+
+denoise.from:
+  en: "Noise alone from"
+  fr: "Bruit seul de"
+  nl: "Alleen ruis van"
+
+denoise.to:
+  en: "to"
+  fr: "à"
+  nl: "tot"
+
+denoise.no_print:
+  en: "No print yet: the sound does not change."
+  fr: "Pas encore d’empreinte : le son ne change pas."
+  nl: "Nog geen afdruk: het geluid verandert niet."
+
 denoise.strength:
   en: "Strength"
   fr: "Force"
