@@ -37,7 +37,8 @@ Right-click on the canvas to add a node, or type `a` over an empty part of it
 to search for one by name. Drag between pins to wire them,
 right-click a node to remove it, right-click a pin to unplug it.
 What reaches an output node is heard: the space bar plays and pauses. Type `i`
-and `o` where a part starts and ends, then `b` to repeat it.
+and `o` where a part starts and ends, then `b` to repeat it. The 🎤 button records from a
+microphone, over the project if you like.
 
 Type `m` over a node, tick its *Disabled* box or use its right-click menu to
 leave it out: sound goes through it unchanged. Do the same to enable it again.
@@ -77,14 +78,15 @@ Solarized light or high contrast.
 | Fade | Fades in at the start and out at the end |
 | Trim | Cuts off the start and the end |
 | Offset | Adds silence before and after, to place a sound in a mix |
-| Loop | Repeats a sound, a number of times or for a duration |
+| Loop | Repeats a sound, a number of times or for a duration, with a crossfade at the join |
 | Pan | Moves the sound to the left or right |
 | Invert phase | Turns the wave upside down, on both sides or one |
 | Mixer | Plays up to 16 inputs together |
-| Concatenate | Plays up to 16 inputs one after the other |
+| Concatenate | Plays up to 16 inputs one after the other, with crossfades if you like |
 | Splitter | A dot that hands one sound to several nodes, to keep wires tidy |
 | Filter | Low-pass, high-pass, band-pass or notch |
 | Equalizer | Bass, middle and treble |
+| Noise reduction | Removes the noise under a voice, or a steady noise learned from a part where it is alone |
 | Noise gate | Turns down what is quiet, such as the noise between sentences |
 | Ducking | Turns music down while a voice speaks |
 | De-esser | Softens the hissing "s" of a voice |
@@ -137,6 +139,26 @@ or AIFF. A project can also be rendered without the editor:
 nodesound render project.nsound -o song.flac
 nodesound render --help
 ```
+
+## Several files at once
+
+*File > Process several files…* passes each chosen file through the project, in
+place of one of its own, and exports it under its name. Without the editor:
+
+```sh
+nodesound batch project.nsound takes/*.wav --output cleaned --format mp3
+```
+
+If the project plays several files, `--replace voice.wav` tells which one gives
+its place. Nothing is overwritten, and a file that fails does not stop the
+others.
+
+## Information and chapters
+
+*File > Information and chapters…* gives the result a title, an author, an
+album, a year, a genre and a comment. Type `c` while listening to start a
+chapter there. They are stored in the project and written in the exported files;
+WAV and FLAC files have no chapters.
 
 ## Video export
 

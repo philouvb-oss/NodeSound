@@ -10,7 +10,7 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::{DEFAULT_SAMPLE_RATE, Plan};
+use ns_core::{DEFAULT_SAMPLE_RATE, Info, Plan};
 use ns_media::{
     Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
 };
@@ -94,7 +94,7 @@ impl Drop for Job {
 }
 
 enum Window {
-    Settings(Plan),
+    Settings(Plan, Info),
     /// The job, and where a copy of the pictures would start, once asked:
     /// none inside if it cannot be found.
     Video(VideoJob, Option<Option<f64>>),
@@ -116,8 +116,8 @@ impl Export {
     }
 
     /// Opens the settings for the sound as it is now.
-    pub fn open(&mut self, plan: Plan) {
-        self.window = Some(Window::Settings(plan));
+    pub fn open(&mut self, plan: Plan, info: Info) {
+        self.window = Some(Window::Settings(plan, info));
     }
 
     /// Opens the settings for the video as it is now.
@@ -137,8 +137,10 @@ impl Export {
         let settings = self.settings.get_or_insert(Settings::new(Format::Flac));
         let id = egui::Id::unique("export");
         self.window = match window {
-            Window::Settings(plan) => {
-                let response = egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings));
+            Window::Settings(plan, info) => {
+                let chapters = !info.chapters.is_empty();
+                let response =
+                    egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings, chapters));
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
@@ -150,17 +152,19 @@ impl Export {
                                     ctx.clone(),
                                     move |path, progress| {
                                         let rate = DEFAULT_SAMPLE_RATE;
-                                        ns_media::export(&mut plan, rate, settings, path, progress)
+                                        ns_media::export(
+                                            &mut plan, rate, settings, &info, path, progress,
+                                        )
                                     },
                                 )))
                             }
                             Some(Err(message)) => Some(Window::Message(message)),
-                            None => Some(Window::Settings(plan)),
+                            None => Some(Window::Settings(plan, info)),
                         }
                     }
                     Some(false) => None,
                     None if response.should_close() => None,
-                    None => Some(Window::Settings(plan)),
+                    None => Some(Window::Settings(plan, info)),
                 }
             }
             Window::Video(mut job, mut key) => {
@@ -226,9 +230,22 @@ impl Export {
     }
 }
 
-/// Returns true to export, false to cancel.
-fn settings_form(ui: &mut egui::Ui, settings: &mut Settings) -> Option<bool> {
+/// Returns true to export, false to cancel. `chapters` tells whether there are
+/// some to write.
+fn settings_form(ui: &mut egui::Ui, settings: &mut Settings, chapters: bool) -> Option<bool> {
     ui.heading(t!("export.title"));
+    settings_grid(ui, settings);
+    if chapters && !settings.format.keeps_chapters() {
+        ui.label(t!(
+            "export.no_chapters",
+            format = settings.format.extension()
+        ));
+    }
+    buttons(ui, true)
+}
+
+/// How to write the sound.
+pub fn settings_grid(ui: &mut egui::Ui, settings: &mut Settings) {
     egui::Grid::new("export_settings")
         .num_columns(2)
         .show(ui, |ui| {
@@ -282,7 +299,6 @@ fn settings_form(ui: &mut egui::Ui, settings: &mut Settings) -> Option<bool> {
             ui.end_row();
         });
     adjust(settings);
-    buttons(ui)
 }
 
 /// Returns true to export, false to cancel.
@@ -330,7 +346,7 @@ fn video_form(
         ui.label(t!("export.copy_start", time = duration(time)));
     }
     keep_format_possible(settings, copy_formats);
-    buttons(ui)
+    buttons(ui, true)
 }
 
 /// Keeps the container valid for the way pictures are written.
@@ -345,10 +361,12 @@ fn keep_format_possible(settings: &mut VideoSettings, copy_formats: &[VideoForma
     }
 }
 
-fn buttons(ui: &mut egui::Ui) -> Option<bool> {
+/// Returns true to export, if that is `possible`, and false to cancel.
+pub fn buttons(ui: &mut egui::Ui, possible: bool) -> Option<bool> {
     let mut chosen = None;
     ui.horizontal(|ui| {
-        if ui.button(t!("export.start")).clicked() {
+        let start = egui::Button::new(t!("export.start"));
+        if ui.add_enabled(possible, start).clicked() {
             chosen = Some(true);
         }
         if ui.button(t!("dialog.cancel")).clicked() {

@@ -29,13 +29,13 @@ type Block = [Vec<f32>; 2];
 
 /// Times and lengths are in frames.
 enum Operation {
-    /// Plays `length` frames of a clip, from its frame `from`. It starts
-    /// again every `period` frames.
+    /// Plays `length` frames of a clip, from its frame `from`, as told by
+    /// `repeat`.
     Source {
         clip: Option<Arc<AudioBuffer>>,
         from: u64,
         length: u64,
-        period: u64,
+        repeat: Repeat,
     },
     /// Multiplies each side by a level: gain, pan and phase inversion.
     Level {
@@ -54,9 +54,111 @@ enum Operation {
     Trim { length: u64 },
     /// An effect with a memory, silent outside of `0..length`.
     Effect { effect: Effect, length: u64 },
-    /// Adds the inputs together: mixer, output, and concatenation, whose
-    /// inputs never overlap. Also what only moves its input in time.
+    /// Adds the inputs together: mixer, output, and concatenation whose inputs
+    /// do not overlap. Also what only moves its input in time.
     Sum,
+    /// A concatenation with crossfades: where each input is heard.
+    Join(Vec<Part>),
+}
+
+/// A clip that starts again every `period` frames.
+#[derive(Clone, Copy, PartialEq)]
+struct Repeat {
+    period: u64,
+    /// Its last frames, after the period, are heard under the next start.
+    fade: u64,
+    /// How many times it is played.
+    times: u64,
+}
+
+impl Repeat {
+    /// Never starts again before `length`.
+    fn once(length: u64) -> Self {
+        Self {
+            period: length.max(1),
+            fade: 0,
+            times: u64::MAX,
+        }
+    }
+
+    /// The frames of the clip heard at `time`, with their levels.
+    fn at(&self, time: u64) -> [(u64, f32); 2] {
+        let (turn, frame) = (time / self.period, time % self.period);
+        if turn >= self.times {
+            // The end of the last time, alone.
+            [(self.period + frame, 1.0), (0, 0.0)]
+        } else if turn > 0 && frame < self.fade {
+            let [down, up] = crossfade(frame, self.fade);
+            [(frame, up), (self.period + frame, down)]
+        } else {
+            [(frame, 1.0), (0, 0.0)]
+        }
+    }
+}
+
+/// Where an input of a concatenation is heard.
+struct Part {
+    start: u64,
+    length: u64,
+    fade_in: u64,
+    fade_out: u64,
+}
+
+impl Part {
+    fn level(&self, time: i64) -> f32 {
+        let time = u64::try_from(time)
+            .ok()
+            .and_then(|time| time.checked_sub(self.start))
+            .filter(|&time| time < self.length);
+        let Some(time) = time else {
+            return 0.0;
+        };
+        let left = self.length - time;
+        if time < self.fade_in {
+            crossfade(time, self.fade_in)[1]
+        } else if left <= self.fade_out {
+            crossfade(self.fade_out - left, self.fade_out)[0]
+        } else {
+            1.0
+        }
+    }
+}
+
+/// The levels of what ends and of what starts, at a frame of a crossfade. Their
+/// powers add up to 1.
+fn crossfade(frame: u64, fade: u64) -> [f32; 2] {
+    let angle = (frame as f32 + 0.5) / fade as f32 * std::f32::consts::FRAC_PI_2;
+    [angle.cos(), angle.sin()]
+}
+
+/// Puts sounds one after the other, each starting `fade` frames before the end
+/// of the last one, but no more than half of either. Those that are empty do not
+/// count.
+fn join(lengths: impl Iterator<Item = u64>, fade: u64) -> Vec<Part> {
+    let mut parts: Vec<Part> = Vec::new();
+    let mut end = 0u64;
+    let mut last = None;
+    for length in lengths {
+        let mut part = Part {
+            start: end,
+            length,
+            fade_in: 0,
+            fade_out: 0,
+        };
+        if length > 0 {
+            if let Some(last) = last {
+                let before: &mut Part = &mut parts[last];
+                let fade = fade.min(before.length / 2).min(length / 2);
+                before.fade_out = fade;
+                part.fade_in = fade;
+                part.start -= fade;
+            }
+            last = Some(parts.len());
+            end = part.start.saturating_add(length);
+        }
+        parts.push(part);
+    }
+    parts
 }
 
 /// The level of a fade at `time`.
@@ -88,13 +190,13 @@ impl Operation {
                     clip,
                     from,
                     length,
-                    period,
+                    repeat,
                 },
                 Self::Source {
                     clip: old_clip,
                     from: old_from,
                     length: old_length,
-                    period: old_period,
+                    repeat: old_repeat,
                 },
             ) => {
                 let same_clip = match (clip, old_clip) {
@@ -102,11 +204,16 @@ impl Operation {
                     (None, None) => true,
                     _ => false,
                 };
-                let shorter = u64::try_from(time).is_ok_and(|t| t < *period.min(old_period));
-                same_clip
-                    && from == old_from
-                    && (period == old_period || shorter)
-                    && agree(*length, *old_length)
+                let before = |end: u64| i64::try_from(end).map_or(true, |end| time < end);
+                // The first time through is the same whatever comes next, and
+                // so is each one before the last.
+                let spacing = |repeat: &Repeat| (repeat.period, repeat.fade);
+                let full = repeat.times.min(old_repeat.times);
+                let alike = before(repeat.period.min(old_repeat.period))
+                    || spacing(repeat) == spacing(old_repeat)
+                        && (repeat.times == old_repeat.times
+                            || before(repeat.period.saturating_mul(full)));
+                same_clip && from == old_from && alike && agree(*length, *old_length)
             }
             (
                 Self::Fade {
@@ -124,6 +231,11 @@ impl Operation {
                 let old = fade_level(*old_in, *old_out, *old_length, time);
                 (new - old).abs() < 0.001
             }),
+            (Self::Join(new), Self::Join(old)) => {
+                let same =
+                    |(new, old): (&Part, &Part)| (new.level(time) - old.level(time)).abs() < 0.001;
+                new.len() == old.len() && new.iter().zip(old).all(same)
+            }
             (Self::Trim { length }, Self::Trim { length: old }) => agree(*length, *old),
             (Self::Generator(new), Self::Generator(old)) => {
                 new.continues(old) && agree(new.length(), old.length())
@@ -294,15 +406,24 @@ impl Plan {
                 | NodeKind::Speed { .. }
                 | NodeKind::Tempo { .. }
                 | NodeKind::Reverse
-                | NodeKind::Normalize { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
+                | NodeKind::Normalize { .. }
+                | NodeKind::Denoise { .. } => clips.get(&node).map_or(0, |c| c.frames() as u64),
                 // Its clip is what it repeats.
                 NodeKind::Loop {
                     length,
                     times,
                     seconds,
+                    crossfade,
                 } => match (clips.get(&node).map_or(0, |c| c.frames() as u64), length) {
                     (0, _) => 0,
-                    (period, LoopLength::Times) => period.saturating_mul(u64::from(*times)),
+                    (once, LoopLength::Times) => {
+                        let fade = frames_in(*crossfade).min(once / 2);
+                        let period = once - fade;
+                        match u64::from(*times) {
+                            0 => 0,
+                            times => period.saturating_mul(times).saturating_add(fade),
+                        }
+                    }
                     (_, LoopLength::Seconds) => frames_in(*seconds),
                 },
                 NodeKind::Video { start, end, .. } => part(node, *start, *end).1,
@@ -320,7 +441,11 @@ impl Plan {
                     0 => 0,
                     length => length + frames_in(*before) + frames_in(*after),
                 },
-                NodeKind::Concat { .. } => inputs.fold(0, u64::saturating_add),
+                NodeKind::Concat { crossfade, .. } => join(inputs, frames_in(*crossfade))
+                    .iter()
+                    .map(|part| part.start.saturating_add(part.length))
+                    .max()
+                    .unwrap_or(0),
                 kind @ (NodeKind::Oscillator { .. }
                 | NodeKind::Noise { .. }
                 | NodeKind::Lfo { .. }
@@ -336,11 +461,19 @@ impl Plan {
 
         // Where each input of a node is read, relative to the node itself,
         // with the port it goes to.
+        let parts = |node: u32| match kinds[&node] {
+            NodeKind::Concat { crossfade, .. } => {
+                let inputs = feeding(node).iter().map(|f| lengths[&f.1]);
+                join(inputs, frames_in(*crossfade))
+            }
+            _ => Vec::new(),
+        };
         let read = |node: u32| -> Vec<(usize, u32, i64)> {
-            let mut before = 0;
+            let parts = parts(node);
             feeding(node)
                 .iter()
-                .map(|&(port, source)| {
+                .enumerate()
+                .map(|(input, &(port, source))| {
                     let shift = match kinds[&node] {
                         // The music keeps its time; the voice is heard ahead.
                         kind @ NodeKind::Duck { .. } if kind.control(port).is_some() => {
@@ -351,11 +484,7 @@ impl Plan {
                         NodeKind::Gate { .. } => effects::lookahead(sample_rate) as i64,
                         NodeKind::Limiter { .. } => effects::limiter_lookahead(sample_rate) as i64,
                         NodeKind::Offset { before, .. } => -(frames_in(*before) as i64),
-                        NodeKind::Concat { .. } => {
-                            let shift = -(before as i64);
-                            before += lengths[&source];
-                            shift
-                        }
+                        NodeKind::Concat { .. } => -(parts[input].start as i64),
                         _ => 0,
                     };
                     (port, source, shift)
@@ -397,18 +526,39 @@ impl Plan {
                 | NodeKind::Tempo { .. }
                 | NodeKind::Reverse
                 | NodeKind::Normalize { .. }
-                | NodeKind::Loop { .. } => Operation::Source {
+                | NodeKind::Denoise { .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: 0,
                     length: lengths[&node],
-                    // Only a loop is longer than its clip.
-                    period: clips.get(&node).map_or(1, |c| c.frames().max(1) as u64),
+                    repeat: Repeat::once(lengths[&node]),
                 },
+                NodeKind::Loop {
+                    length,
+                    times,
+                    crossfade,
+                    ..
+                } => {
+                    let once = clips.get(&node).map_or(0, |c| c.frames() as u64);
+                    let fade = frames_in(crossfade).min(once / 2);
+                    Operation::Source {
+                        clip: clips.get(&node).cloned(),
+                        from: 0,
+                        length: lengths[&node],
+                        repeat: Repeat {
+                            period: (once - fade).max(1),
+                            fade,
+                            times: match length {
+                                LoopLength::Times => u64::from(times),
+                                LoopLength::Seconds => u64::MAX,
+                            },
+                        },
+                    }
+                }
                 NodeKind::Video { start, end, .. } => Operation::Source {
                     clip: clips.get(&node).cloned(),
                     from: part(node, start, end).0,
                     length: lengths[&node],
-                    period: lengths[&node].max(1),
+                    repeat: Repeat::once(lengths[&node]),
                 },
                 NodeKind::Gain { db, depth } => {
                     let level = [10f32.powf(db / 20.0); 2];
@@ -455,6 +605,9 @@ impl Plan {
                 NodeKind::Trim { .. } | NodeKind::VideoOutput => Operation::Trim {
                     length: lengths[&node],
                 },
+                NodeKind::Concat { crossfade, .. } if frames_in(crossfade) > 0 => {
+                    Operation::Join(parts(node))
+                }
                 NodeKind::Concat { .. }
                 | NodeKind::Offset { .. }
                 | NodeKind::Mixer { .. }
@@ -687,6 +840,25 @@ impl Plan {
         for (index, step) in self.steps.iter_mut().enumerate() {
             let (earlier, rest) = self.buffers.split_at_mut(index);
             let output = &mut rest[0];
+            if let Operation::Join(parts) = &step.operation {
+                let [first, second] = output;
+                let (first, second) = (&mut first[..length], &mut second[..length]);
+                first.fill(0.0);
+                second.fill(0.0);
+                for (part, &input) in parts.iter().zip(&step.inputs) {
+                    let [left, right] = &earlier[input];
+                    let sums = first.iter_mut().zip(&mut *second);
+                    let values = left.iter().zip(right);
+                    for (((a, b), (left, right)), time) in
+                        sums.zip(values).zip(position + step.offset..)
+                    {
+                        let level = part.level(time);
+                        *a += left * level;
+                        *b += right * level;
+                    }
+                }
+                continue;
+            }
             for (channel, samples) in output.iter_mut().enumerate() {
                 let samples = &mut samples[..length];
                 samples.fill(0.0);
@@ -736,16 +908,21 @@ impl Plan {
                     clip: Some(clip),
                     from,
                     length,
-                    period,
+                    repeat,
                 } => {
                     for ((a, b), time) in frames {
                         let Some(time) = u64::try_from(time).ok().filter(|t| t < length) else {
                             continue;
                         };
-                        let time = (*from + time % *period) as usize;
                         // A mono clip feeds both sides.
-                        *a = clip.channels[0][time];
-                        *b = clip.channels[1.min(clip.channels.len() - 1)][time];
+                        let sides = [0, 1.min(clip.channels.len() - 1)];
+                        for (frame, level) in repeat.at(time) {
+                            if level > 0.0 {
+                                let frame = (*from + frame) as usize;
+                                *a += clip.channels[sides[0]][frame] * level;
+                                *b += clip.channels[sides[1]][frame] * level;
+                            }
+                        }
                     }
                 }
                 Operation::Level {
@@ -793,9 +970,10 @@ impl Plan {
                         }
                     }
                 }
-                // Effects are handled above.
+                // Effects and joins are handled above.
                 Operation::Source { clip: None, .. }
                 | Operation::Sum
+                | Operation::Join(_)
                 | Operation::Effect { .. }
                 | Operation::Generator(_) => {}
             }
@@ -832,6 +1010,7 @@ pub(crate) mod tests {
                     to: Port { node: to, port },
                 })
                 .collect(),
+            ..Graph::default()
         }
     }
 
@@ -966,7 +1145,7 @@ pub(crate) mod tests {
                 db: -6.0,
                 depth: 1.0,
             },
-            NodeKind::Concat { inputs: 2 },
+            CONCAT,
             NodeKind::Output,
         ];
         let after = [(1, 3, 0), (2, 3, 1), (3, 4, 0)];
@@ -1016,7 +1195,10 @@ pub(crate) mod tests {
         }
     }
 
-    const CONCAT: NodeKind = NodeKind::Concat { inputs: 2 };
+    const CONCAT: NodeKind = NodeKind::Concat {
+        inputs: 2,
+        crossfade: 0.0,
+    };
 
     #[test]
     fn trim_removes_both_ends() {
@@ -1129,6 +1311,7 @@ pub(crate) mod tests {
             length,
             times,
             seconds: seconds(frames),
+            crossfade: 0.0,
         };
         let graph = graph(&[file(), repeat, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
         // What feeds a node rendered ahead is its clip.
@@ -1154,6 +1337,157 @@ pub(crate) mod tests {
         assert_eq!(plan.steps.len(), 2);
         let expected = [3.0, 1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0];
         assert_eq!(render(&mut plan, 2996).0, expected);
+    }
+
+    /// The levels of a crossfade of `fade` frames, down then up.
+    fn levels(fade: u64) -> Vec<[f32; 2]> {
+        (0..fade).map(|frame| crossfade(frame, fade)).collect()
+    }
+
+    fn assert_close(found: &[f32], expected: &[f32]) {
+        assert_eq!(found.len(), expected.len());
+        let mut pairs = found.iter().zip(expected);
+        assert!(
+            pairs.all(|(a, b)| (a - b).abs() < 1e-5),
+            "{found:?} for {expected:?}"
+        );
+    }
+
+    fn concat(inputs: usize, crossfade: u32) -> NodeKind {
+        NodeKind::Concat {
+            inputs,
+            crossfade: seconds(crossfade),
+        }
+    }
+
+    #[test]
+    fn a_concatenation_can_overlap_its_sounds() {
+        let fade = levels(2);
+        for [down, up] in &fade {
+            assert!((down * down + up * up - 1.0).abs() < 1e-6);
+        }
+        assert!(fade[0][0] > fade[0][1] && fade[1][0] < fade[1][1]);
+        // An input that is not wired and an empty one do not count.
+        let graph = graph(
+            &[file(), file(), file(), concat(4, 2), NodeKind::Output],
+            &[(0, 3, 0), (1, 3, 1), (2, 3, 3), (3, 4, 0)],
+        );
+        let clips = HashMap::from([(0, counting(10, 5)), (2, counting(20, 4))]);
+        let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+        let both = |at: usize, a: f32, b: f32| a * fade[at][0] + b * fade[at][1];
+        let expected = [
+            10.0,
+            11.0,
+            12.0,
+            both(0, 13.0, 20.0),
+            both(1, 14.0, 21.0),
+            22.0,
+            23.0,
+        ];
+        assert_close(&whole(&mut plan), &expected);
+    }
+
+    #[test]
+    fn a_crossfade_takes_half_of_the_shortest_at_most() {
+        let graph = graph(
+            &[file(), file(), file(), concat(3, 1000), NodeKind::Output],
+            &[(0, 3, 0), (1, 3, 1), (2, 3, 2), (3, 4, 0)],
+        );
+        let clips = HashMap::from([
+            (0, counting(1, 100)),
+            (1, counting(1, 7)),
+            (2, counting(1, 1)),
+        ]);
+        let plan = Plan::new(&graph, &clips, RATE).unwrap();
+        // 3 frames shared with the middle one, which shares none with the last.
+        assert_eq!(plan.frames(), 100 + 7 + 1 - 3);
+    }
+
+    #[test]
+    fn a_loop_can_overlap_its_end_and_its_start() {
+        let clips = HashMap::from([(1, counting(1, 6))]);
+        let looped = |length, times, frames, crossfade| {
+            let repeat = NodeKind::Loop {
+                length,
+                times,
+                seconds: seconds(frames),
+                crossfade: seconds(crossfade),
+            };
+            let graph = graph(&[file(), repeat, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+            Plan::new(&graph, &clips, RATE).unwrap()
+        };
+        let fade = levels(2);
+        let join = [0, 1].map(|at| {
+            let [down, up] = fade[at];
+            (5 + at) as f32 * down + (1 + at) as f32 * up
+        });
+        let [a, b] = join;
+        // The last time ends as the sound does.
+        let expected = [1.0, 2.0, 3.0, 4.0, a, b, 3.0, 4.0, a, b, 3.0, 4.0, 5.0, 6.0];
+        let mut plan = looped(LoopLength::Times, 3, 0, 2);
+        assert_close(&whole(&mut plan), &expected);
+        // From anywhere.
+        let found = render(&mut plan, 9).0;
+        assert_close(&found, &[&expected[9..], &[0.0; 3][..]].concat());
+        let mut plan = looped(LoopLength::Seconds, 0, 9, 2);
+        assert_close(&whole(&mut plan), &expected[..9]);
+        // Once: nothing to join. And half of the sound at most.
+        let mut plan = looped(LoopLength::Times, 1, 0, 2);
+        assert_eq!(whole(&mut plan), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        assert_eq!(looped(LoopLength::Times, 2, 0, 50).frames(), 9);
+
+        // Changing it goes on without a jump only where both sound the same.
+        let (short, long) = (
+            looped(LoopLength::Times, 3, 0, 1),
+            looped(LoopLength::Times, 3, 0, 2),
+        );
+        assert!(long.continues(&short, 3));
+        assert!(!long.continues(&short, 4));
+        let more = looped(LoopLength::Times, 5, 0, 2);
+        assert!(more.continues(&long, 11));
+        assert!(!more.continues(&long, 12));
+    }
+
+    #[test]
+    fn changing_a_crossfade_goes_on_away_from_it() {
+        let clips = HashMap::from([(0, counting(1, 40)), (1, counting(1, 40))]);
+        let plan = |crossfade| {
+            let graph = graph(
+                &[file(), file(), concat(2, crossfade), NodeKind::Output],
+                &[(0, 2, 0), (1, 2, 1), (2, 3, 0)],
+            );
+            Plan::new(&graph, &clips, RATE).unwrap()
+        };
+        // The second sound moved, which the transport hides by a fade.
+        assert!(!plan(10).continues(&plan(4), 5));
+        assert!(plan(10).continues(&plan(10), 35));
+    }
+
+    #[test]
+    fn a_joined_loop_does_not_click() {
+        // A tone cut anywhere in its wave.
+        let tone: Vec<f32> = (0..10_010).map(|i| (i as f32 * 0.05).sin()).collect();
+        let step = |crossfade| {
+            let repeat = NodeKind::Loop {
+                length: LoopLength::Times,
+                times: 3,
+                seconds: 0.0,
+                crossfade,
+            };
+            let graph = graph(&[file(), repeat, NodeKind::Output], &[(0, 1, 0), (1, 2, 0)]);
+            let clip = AudioBuffer {
+                sample_rate: RATE,
+                channels: vec![tone.clone()],
+            };
+            let clips = HashMap::from([(1, Arc::new(clip))]);
+            let mut plan = Plan::new(&graph, &clips, RATE).unwrap();
+            let sound = plan.render_all(RATE, u64::MAX).unwrap().channels.remove(0);
+            let steps = sound.windows(2).map(|w| (w[1] - w[0]).abs());
+            steps.fold(0.0, f32::max)
+        };
+        assert!(step(0.0) > 0.3, "{}", step(0.0));
+        // Hardly more than the tone itself.
+        assert!(step(0.01) < 0.08, "{}", step(0.01));
     }
 
     /// A mono clip through `limiters` limiters at -6 dB, releasing in 20 ms.

@@ -1,5 +1,7 @@
 //! Audio decoding and encoding through FFmpeg.
 
+mod batch;
+mod denoise;
 mod export;
 mod stretch;
 mod video;
@@ -11,6 +13,7 @@ use std::{
     sync::Arc,
 };
 
+pub use batch::{Batch, Outcome, replaceable, run_batch};
 pub use export::{Format, Report, Settings, export};
 pub use stretch::{Rendered, prepare, render_ahead};
 pub use video::{Picture, Reader, VideoInfo};
@@ -25,7 +28,7 @@ use ffmpeg_next::{
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 
 /// About 2 GiB of decoded audio, since files are held in memory.
-const MAX_SAMPLES: usize = 1 << 29;
+pub const MAX_SAMPLES: usize = 1 << 29;
 
 const PLANAR_F32: Sample = Sample::F32(Type::Planar);
 
@@ -109,7 +112,7 @@ pub fn load_sources(
     graph: &Graph,
     sample_rate: u32,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
-    load_heard(graph, sample_rate, Plan::audio)
+    load_heard(graph, sample_rate, Plan::audio, HashMap::new())
 }
 
 /// Decodes the files needed to export the video of a graph, by node id.
@@ -117,13 +120,15 @@ pub fn load_video_sources(
     graph: &Graph,
     sample_rate: u32,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
-    load_heard(graph, sample_rate, Plan::new)
+    load_heard(graph, sample_rate, Plan::new, HashMap::new())
 }
 
+/// `clips` are those already known.
 fn load_heard(
     graph: &Graph,
     sample_rate: u32,
     compile: Compile,
+    mut clips: HashMap<u32, Arc<AudioBuffer>>,
 ) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
     // With what is upstream of the sources rendered ahead.
     let heard: HashSet<u32> = match compile(graph, &HashMap::new(), sample_rate) {
@@ -135,7 +140,6 @@ fn load_heard(
         // An invalid graph has nothing to load; building the plan reports it.
         Err(_) => HashSet::new(),
     };
-    let mut clips = HashMap::new();
     let mut loaded: HashMap<(&str, bool), Arc<AudioBuffer>> = HashMap::new();
     for node in &graph.nodes {
         let (path, video) = match &node.kind {
@@ -143,7 +147,7 @@ fn load_heard(
             NodeKind::Video { path, .. } => (path, true),
             _ => continue,
         };
-        if path.is_empty() || !heard.contains(&node.id) {
+        if path.is_empty() || !heard.contains(&node.id) || clips.contains_key(&node.id) {
             continue;
         }
         let audio = match loaded.get(&(path.as_str(), video)) {
@@ -166,7 +170,7 @@ fn load_heard(
         clips.insert(node.id, audio);
     }
     for node in graph.rendered_ahead() {
-        if heard.contains(&node) {
+        if heard.contains(&node) && !clips.contains_key(&node) {
             let rendered =
                 render_ahead(graph, node, &clips, sample_rate).map_err(|error| SourceError {
                     path: format!("node {node}"),

@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::Info;
+
 /// Most inputs a mixer or a concatenation can have.
 pub const MAX_INPUTS: usize = 16;
 
@@ -44,6 +46,26 @@ pub enum Measure {
     Peak,
     /// How loud it seems, in LUFS.
     Loudness,
+}
+
+/// The settings of a noise reduction that has no print yet, in dB.
+fn print_reduction() -> f32 {
+    15.0
+}
+
+fn print_sensitivity() -> f32 {
+    3.0
+}
+
+/// How a noise is told from the rest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DenoiseMode {
+    /// Everything but a voice is noise.
+    #[default]
+    Voice,
+    /// The noise is steady, and learned from a part of the sound.
+    Print,
 }
 
 /// What says how long a loop lasts.
@@ -117,6 +139,9 @@ pub enum NodeKind {
         length: LoopLength,
         times: u32,
         seconds: f64,
+        /// How long the end is still heard under the start, in seconds.
+        #[serde(default)]
+        crossfade: f64,
     },
     /// Moves the sound to the left (-1) or to the right (1).
     Pan {
@@ -133,6 +158,9 @@ pub enum NodeKind {
     Concat {
         #[serde(default = "two")]
         inputs: usize,
+        /// How long each sound is still heard under the next, in seconds.
+        #[serde(default)]
+        crossfade: f64,
     },
     /// Adds its inputs together.
     Mixer {
@@ -208,6 +236,22 @@ pub enum NodeKind {
         /// Projects made before it keep their sound.
         #[serde(default)]
         ceiling: Option<f32>,
+    },
+    /// Removes a noise. `strength`, from 0 to 1, is for the voice mode. The rest
+    /// is for the print: how much it lowers the noise and how far above the print
+    /// it does, in dB, and where only the noise is heard, in seconds.
+    Denoise {
+        #[serde(default)]
+        mode: DenoiseMode,
+        strength: f32,
+        #[serde(default = "print_reduction")]
+        reduction: f32,
+        #[serde(default = "print_sensitivity")]
+        sensitivity: f32,
+        #[serde(default)]
+        from: f64,
+        #[serde(default)]
+        to: f64,
     },
     /// Echoes. `mix` and `feedback` go from 0 to 1.
     Delay {
@@ -319,6 +363,7 @@ impl NodeKind {
             | Self::Compressor { .. }
             | Self::Limiter { .. }
             | Self::Normalize { .. }
+            | Self::Denoise { .. }
             | Self::Delay { .. }
             | Self::Reverb { .. }
             | Self::Meter
@@ -339,7 +384,7 @@ impl NodeKind {
             // Pitch and volume controls.
             Self::Oscillator { .. } => 2,
             Self::VideoOutput => 2,
-            Self::Concat { inputs } | Self::Mixer { inputs } => *inputs,
+            Self::Concat { inputs, .. } | Self::Mixer { inputs } => *inputs,
         }
     }
 
@@ -355,6 +400,7 @@ impl NodeKind {
                 | Self::Reverse
                 | Self::Loop { .. }
                 | Self::Normalize { .. }
+                | Self::Denoise { .. }
         )
     }
 
@@ -438,6 +484,9 @@ pub struct Connection {
 pub struct Graph {
     pub nodes: Vec<Node>,
     pub connections: Vec<Connection>,
+    /// About the result, for the exported files.
+    #[serde(default, skip_serializing_if = "Info::is_empty")]
+    pub info: Info,
 }
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -516,6 +565,7 @@ impl Graph {
                 .filter(|wire| !disabled.contains_key(&wire.to.node))
                 .filter_map(|wire| origin(wire.from).map(|from| Connection { from, to: wire.to }))
                 .collect(),
+            info: self.info.clone(),
         }
     }
 
@@ -543,6 +593,7 @@ impl Graph {
                 .filter(|w| kept.contains(&w.to.node))
                 .copied()
                 .collect(),
+            ..Graph::default()
         }
     }
 
@@ -569,7 +620,7 @@ impl Graph {
             if kinds.insert(node.id, &node.kind).is_some() {
                 return Err(GraphError::DuplicateNode(node.id));
             }
-            if let NodeKind::Concat { inputs } | NodeKind::Mixer { inputs } = node.kind
+            if let NodeKind::Concat { inputs, .. } | NodeKind::Mixer { inputs } = node.kind
                 && !(2..=MAX_INPUTS).contains(&inputs)
             {
                 return Err(GraphError::InputCount(node.id));
@@ -658,7 +709,11 @@ mod tests {
                 )
             })
             .collect();
-        Graph { nodes, connections }
+        Graph {
+            nodes,
+            connections,
+            ..Graph::default()
+        }
     }
 
     #[test]
@@ -738,6 +793,7 @@ mod tests {
         let graph = Graph {
             nodes: vec![node(0, NodeKind::Mixer { inputs: 1000 })],
             connections: vec![],
+            ..Graph::default()
         };
         assert_eq!(graph.validate(), Err(GraphError::InputCount(0)));
     }
@@ -761,6 +817,7 @@ mod tests {
                 from: Port { node: 0, port },
                 to: Port { node: 1, port: 0 },
             }],
+            ..Graph::default()
         };
         assert_eq!(wired(0).validate(), Err(GraphError::PortKind));
         let mut shown = wired(0);
@@ -828,6 +885,7 @@ mod tests {
         let mut graph = Graph {
             nodes: vec![node(0, video), node(1, NodeKind::VideoOutput)],
             connections: vec![wire(0, 1, 0)],
+            ..Graph::default()
         };
         assert_eq!(graph.active().video_output(), Some((1, 0)));
         for id in 0..2 {
@@ -847,6 +905,14 @@ mod tests {
                 depth: 1.0
             }
         );
+        let concat: NodeKind = serde_json::from_str(r#"{"type": "concat"}"#).unwrap();
+        assert_eq!(
+            concat,
+            NodeKind::Concat {
+                inputs: 2,
+                crossfade: 0.0
+            }
+        );
     }
 
     #[test]
@@ -854,6 +920,7 @@ mod tests {
         let graph = Graph {
             nodes: vec![node(1, NodeKind::Output), node(1, NodeKind::Output)],
             connections: vec![],
+            ..Graph::default()
         };
         assert_eq!(graph.validate(), Err(GraphError::DuplicateNode(1)));
     }

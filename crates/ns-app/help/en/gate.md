@@ -15,7 +15,7 @@ It listens 5 ms ahead: with an attack of 5 ms or less, the start of words is who
 
 To set it, raise the threshold until the noise goes down between sentences, then lower it a little if the ends of words are cut. About 20 dB of reduction sounds more natural on a voice than silence.
 
-The noise under the voice stays: a gate only acts when nobody speaks. Put it before a Compressor, which would raise the noise.
+The noise under the voice stays: a gate only acts when nobody speaks. A Noise reduction before it takes care of that. Put it before a Compressor, which would raise the noise.
 
 ## Example
 Audio file of a voice > Noise gate (threshold -45 dB, reduction 20 dB) > Compressor > Output.

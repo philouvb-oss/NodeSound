@@ -17,6 +17,20 @@ NodeSound edits sound and video with nodes. Each node does one thing; wires carr
 - A project (.nsound) pasted alone opens.
 - On X11, you can also drag them into the window. On Wayland, this is not possible yet.
 
+## Recording your voice
+- Click 🎤 in the bar at the bottom. Choose the microphone; a single voice is recorded in mono.
+- Speak: the level should reach the two marks without going into the red.
+- Click Record, then Stop: the take becomes an Audio file node in the middle of the editor.
+- Takes are WAV files, in the Recordings folder beside the project, or in Music/NodeSound if the project is not saved yet. Removing the node does not remove the file.
+- The file is written as you speak: after a crash, you will find it in that folder.
+- A take lasts three hours at most in mono, an hour and a half in stereo.
+
+## Recording over the project
+- In the recording window, check Listen to the project while recording, and wear headphones. Recording starts from the playback position; a part to repeat is not repeated during the take.
+- The take comes with an Offset node that puts it in its place. Wire it, with the rest, to a Mixer.
+- Sound takes a while to reach the headphones and to come back from the microphone. NodeSound removes what the system tells, but many USB or wireless headsets add a hidden delay. Measure it once: volume at half, an earphone against the microphone, then Measure. It is kept for this microphone; measure again if you change headphones.
+- If a voice is still late, raise the delay to remove; if it is early, lower it.
+
 ## Copying nodes
 - A click on a node, away from its settings, selects it; Shift and a click add another one. Shift and a drag on the background select what they surround. A thick frame surrounds the selected nodes, which move together. A click on the background deselects everything.
 - Ctrl+C copies the selected nodes with their settings and the wires between them, Ctrl+X cuts them, Ctrl+V pastes them under the pointer. Ctrl+D duplicates them in place. Delete removes them.
@@ -64,9 +78,24 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
 - File > Collect the project copies the project and all its files into a new folder, to archive it or hand it over. You then work in that copy; the originals stay as they are.
 
+## Information and chapters
+- File > Information and chapters: a title, an author, an album or show, a year, a genre and a comment. Players show them; what is empty is not written.
+- Type c where a chapter starts, while listening or paused. It is added to the list, where you can name it, correct its time or remove it. Put the first one at 0:00: some players need it.
+- The small flags above the playback bar show the chapters. Point at one to read its title, click it to go there.
+- Chapters follow the time of the result: if you cut or add sound before them, move them.
+- MP3, M4A, Ogg, Opus, AIFF and all videos keep the chapters. WAV and FLAC only keep the information.
+
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
+
+## Processing several files
+- Set your project up on one file, then choose File > Process several files: each chosen file goes through the project in turn and is exported under its own name.
+- In place of: the file of the project that each one replaces. Music or a jingle read by other nodes stay the same. If several nodes read this file, they all change.
+- Nothing is overwritten: a number is added to a name already taken. A file that cannot be read does not stop the others; a summary tells you at the end.
+- Settings in seconds, such as a Trim or the print of a Noise reduction, are the same for all files. A Normalize measures each one separately.
+- The author, album, year, genre and comment of the project go into each file, with the name of the file as its title. The chapters do not.
+- Video is not processed this way: only the sound of the Output nodes is exported.
 
 ## Appearance
 The Theme menu changes the colours of the interface. System follows the light or dark setting of your desktop. The choice is remembered.
@@ -82,4 +111,5 @@ The Theme menu changes the colours of the interface. System follows the light or
 - Space: play or pause
 - i and o: start and end of the part to repeat
 - b: repeat the part or not
+- c: add a chapter at the playback position
 - F1: this help

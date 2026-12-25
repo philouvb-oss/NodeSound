@@ -17,6 +17,20 @@ NodeSound bewerkt geluid en video met knooppunten. Elk knooppunt doet één ding
 - Een project (.nsound) dat alleen wordt geplakt, wordt geopend.
 - Onder X11 kunt u ze ook in het venster slepen. Onder Wayland kan dat nog niet.
 
+## Je stem opnemen
+- Klik op 🎤 in de balk onderaan. Kies de microfoon; één stem neem je op in mono.
+- Spreek: het niveau moet de twee streepjes bereiken zonder in het rood te komen.
+- Klik op Opnemen en daarna op Stoppen: de opname wordt een knooppunt Audiobestand midden in de editor.
+- Opnames zijn WAV-bestanden, in de map Opnames naast het project, of in Muziek/NodeSound als het project nog niet is opgeslagen. Het knooppunt verwijderen verwijdert het bestand niet.
+- Het bestand wordt tijdens het spreken geschreven: na een crash vind je het in die map.
+- Een opname duurt hoogstens drie uur in mono, anderhalf uur in stereo.
+
+## Over het project heen opnemen
+- Vink in het opnamevenster Naar het project luisteren tijdens het opnemen aan, en draag een koptelefoon. De opname begint bij de afspeelpositie; een te herhalen deel wordt tijdens de opname niet herhaald.
+- De opname komt met een knooppunt Verschuiving dat haar op haar plaats zet. Verbind het, samen met de rest, met een Mixer.
+- Geluid doet er even over om de koptelefoon te bereiken en van de microfoon terug te komen. NodeSound verwijdert wat het systeem meldt, maar veel USB- of draadloze headsets voegen een verborgen vertraging toe. Meet die één keer: volume op de helft, een oorschelp tegen de microfoon, dan Meten. Ze wordt onthouden voor deze microfoon; meet opnieuw als je van koptelefoon verandert.
+- Komt een stem nog te laat, verhoog dan de te verwijderen vertraging; komt ze te vroeg, verlaag die dan.
+
 ## Knooppunten kopiëren
 - Een klik op een knooppunt, naast de instellingen, selecteert het; Shift en een klik voegen er nog een toe. Shift en slepen op de achtergrond selecteren wat ze omringen. Een dik kader omringt de geselecteerde knooppunten, die samen bewegen. Een klik op de achtergrond heft de selectie op.
 - Ctrl+C kopieert de geselecteerde knooppunten met hun instellingen en de draden ertussen, Ctrl+X knipt ze, Ctrl+V plakt ze onder de muis. Ctrl+D dupliceert ze ter plaatse. Delete verwijdert ze.
@@ -64,9 +78,24 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Als er bij het openen van een project bestanden ontbreken, kies dan een map: NodeSound zoekt ze daar op naam, ook in de mappen erin. Bestand > Ontbrekende bestanden zoeken doet dat op elk moment opnieuw.
 - Bestand > Project verzamelen kopieert het project en al zijn bestanden naar een nieuwe map, om het te archiveren of door te geven. U werkt daarna in die kopie; de originelen blijven zoals ze zijn.
 
+## Informatie en hoofdstukken
+- Bestand > Informatie en hoofdstukken: een titel, een auteur, een album of programma, een jaar, een genre en een opmerking. Spelers tonen ze; wat leeg is, wordt niet geschreven.
+- Typ c waar een hoofdstuk begint, tijdens het luisteren of in pauze. Het komt in de lijst, waar u het een naam geeft, de tijd verbetert of het verwijdert. Zet het eerste op 0:00: sommige spelers hebben dat nodig.
+- De vlaggetjes boven de afspeelbalk tonen de hoofdstukken. Wijs er een aan om de titel te lezen, klik erop om erheen te gaan.
+- Hoofdstukken volgen de tijd van het resultaat: als u er geluid vóór wegknipt of toevoegt, verplaats ze dan.
+- MP3, M4A, Ogg, Opus, AIFF en alle video's bewaren de hoofdstukken. WAV en FLAC bewaren alleen de informatie.
+
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
+
+## Meerdere bestanden verwerken
+- Stel uw project in op één bestand en kies dan Bestand > Meerdere bestanden verwerken: elk gekozen bestand gaat om de beurt door het project en wordt onder zijn eigen naam geëxporteerd.
+- In plaats van: het bestand van het project dat elk ervan vervangt. Muziek of een jingle in andere knooppunten blijft gelijk. Lezen meerdere knooppunten dit bestand, dan veranderen ze allemaal.
+- Niets wordt overschreven: een naam die al bestaat, krijgt een nummer. Een onleesbaar bestand houdt de andere niet tegen; een overzicht meldt het aan het einde.
+- Instellingen in seconden, zoals Bijsnijden of de afdruk van een Ruisonderdrukking, zijn voor alle bestanden gelijk. Normaliseren meet elk bestand apart.
+- Auteur, album, jaar, genre en opmerking van het project komen in elk bestand, met de bestandsnaam als titel. De hoofdstukken niet.
+- Video wordt zo niet verwerkt: alleen het geluid van de knooppunten Uitgang wordt geëxporteerd.
 
 ## Uiterlijk
 Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of donkere instelling van uw bureaublad. De keuze wordt onthouden.
@@ -82,4 +111,5 @@ Het menu Thema verandert de kleuren van de interface. Systeem volgt de lichte of
 - Spatie: afspelen of pauzeren
 - i en o: begin en einde van het te herhalen deel
 - b: het deel wel of niet herhalen
+- c: een hoofdstuk toevoegen op de afspeelpositie
 - F1: deze hulp

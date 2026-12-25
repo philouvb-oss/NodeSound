@@ -15,7 +15,7 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::Graph;
+use ns_core::{Graph, numbered};
 use rust_i18n::t;
 
 use crate::relink::Moves;
@@ -51,25 +51,6 @@ struct Progress {
     done: AtomicU64,
     total: AtomicU64,
     cancelled: AtomicBool,
-}
-
-/// `name`, or `name 2` and so on: the first that `accept` takes.
-fn numbered<T>(
-    stem: &str,
-    extension: Option<&str>,
-    mut accept: impl FnMut(&str) -> Option<T>,
-) -> Option<T> {
-    (1..10_000).find_map(|number| {
-        let mut name = stem.to_owned();
-        if number > 1 {
-            name.push_str(&format!(" {number}"));
-        }
-        if let Some(extension) = extension {
-            name.push('.');
-            name.push_str(extension);
-        }
-        accept(&name)
-    })
 }
 
 /// Each path of the graph with the name of its copy. A file is copied once, and
@@ -350,6 +331,7 @@ mod tests {
         Graph {
             nodes: nodes.collect(),
             connections: vec![],
+            ..Graph::default()
         }
     }
 

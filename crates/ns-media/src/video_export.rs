@@ -20,7 +20,7 @@ use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 
 use crate::{
     MediaError, Report,
-    export::{AudioSettings, AudioTrack, Mix, replace_on_success},
+    export::{AudioSettings, AudioTrack, Chapters, Mix, describe, replace_on_success},
     open,
     video::{Decoded, Reader, start_of, video_stream},
 };
@@ -183,6 +183,10 @@ impl VideoJob {
                 *start = key;
             }
         }
+        // The chapters stay on their pictures.
+        for chapter in &mut graph.info.chapters {
+            chapter.time += self.start - key;
+        }
         // What is rendered ahead from this video starts elsewhere too.
         let mut clips = self.clips.clone();
         crate::prepare(&graph, &mut clips, self.sample_rate)?;
@@ -296,6 +300,12 @@ fn copy(
         pictures.set_avg_frame_rate(frame_rate);
     }
     let sound = AudioTrack::new(&mut output, &format.audio(), job.sample_rate)?;
+    describe(
+        &mut output,
+        &job.graph.info,
+        job.seconds(),
+        Chapters::Native,
+    )?;
     output.write_header()?;
     let written_base = output
         .stream(0)
@@ -499,6 +509,12 @@ fn write(
         frame_rate,
     )?;
     let mut sound = AudioTrack::new(&mut output, &settings.format.audio(), job.sample_rate)?;
+    describe(
+        &mut output,
+        &job.graph.info,
+        job.seconds(),
+        Chapters::Native,
+    )?;
     output.write_header()?;
 
     let mut mix = Mix::new();

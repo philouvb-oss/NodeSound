@@ -16,9 +16,10 @@ arboard = { version = "3.7", default-features = false, features = ["wayland-data
 clap = { version = "4", features = ["derive"] }
 eframe = { version = "0.37", features = ["persistence"] }
 egui-snarl = "0.13"
-ns-audio = { version = "0.10.0", path = "../ns-audio" }
-ns-core = { version = "0.10.0", path = "../ns-core" }
-ns-media = { version = "0.10.0", path = "../ns-media" }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+ns-audio = { version = "0.11.0", path = "../ns-audio" }
+ns-core = { version = "0.11.0", path = "../ns-core" }
+ns-media = { version = "0.11.0", path = "../ns-media" }
 rfd = "0.18.0"
 rust-i18n = "4.2.4"
 

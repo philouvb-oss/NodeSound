@@ -4,10 +4,15 @@
 use std::{collections::HashMap, sync::Arc};
 
 use ffmpeg_next::{ChannelLayout, frame, software::resampling};
-use ns_core::{AudioBuffer, Graph, NodeKind, Plan, analysis::Normalization, normalize::normalize};
+use ns_core::{
+    AudioBuffer, DenoiseMode, Graph, NodeKind, Plan,
+    analysis::Normalization,
+    denoise::{Print, reduce},
+    normalize::normalize,
+};
 use rubberband::{Options, Stretcher};
 
-use crate::{MAX_SAMPLES, MediaError, PLANAR_F32};
+use crate::{MAX_SAMPLES, MediaError, PLANAR_F32, denoise};
 
 /// An hour: longer sounds are not transformed.
 const MAX_SECONDS: u64 = 3600;
@@ -90,6 +95,28 @@ pub fn render_ahead(
             applied = Some(normalize(&mut input, measure, peak, lufs, ceiling));
             input
         }
+        NodeKind::Denoise {
+            mode: DenoiseMode::Voice,
+            strength,
+            ..
+        } => denoise::voice(input, strength)?,
+        NodeKind::Denoise {
+            mode: DenoiseMode::Print,
+            reduction,
+            sensitivity,
+            from,
+            to,
+            ..
+        } => {
+            let print = Print {
+                from,
+                to,
+                reduction,
+                sensitivity,
+            };
+            reduce(&mut input, print);
+            input
+        }
         // The engine repeats it: once is enough in memory.
         NodeKind::Loop { .. } => input,
         _ => input,
@@ -102,7 +129,7 @@ pub fn render_ahead(
 
 /// Plays `audio` `speed` times as fast, pitch included: its samples are read
 /// as if recorded at another rate, then converted back.
-fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, MediaError> {
+pub(crate) fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, MediaError> {
     let frames = audio.frames();
     if frames == 0 || speed == 1.0 {
         return Ok(audio);
@@ -272,7 +299,11 @@ mod tests {
                 to: Port { node: id, port: 0 },
             })
             .collect();
-        Graph { nodes, connections }
+        Graph {
+            nodes,
+            connections,
+            ..Graph::default()
+        }
     }
 
     /// The frequency of a tone, from its upward zero crossings in the middle.
@@ -376,7 +407,13 @@ mod tests {
 
     #[test]
     fn a_reversed_sound_can_be_followed_by_another() {
-        let mut graph = chain(&[NodeKind::Reverse, NodeKind::Concat { inputs: 2 }]);
+        let mut graph = chain(&[
+            NodeKind::Reverse,
+            NodeKind::Concat {
+                inputs: 2,
+                crossfade: 0.0,
+            },
+        ]);
         // The tone itself after its reverse.
         graph.connections.push(Connection {
             from: Port { node: 0, port: 0 },
@@ -401,6 +438,7 @@ mod tests {
             length: LoopLength::Times,
             times: 2,
             seconds: 0.0,
+            crossfade: 0.0,
         }
     }
 
@@ -438,7 +476,22 @@ mod tests {
 
     #[test]
     fn an_unwired_node_gives_nothing() {
-        for kind in [pitch(3.0), NodeKind::Reverse, twice(), normalize(0.0)] {
+        let denoise = |mode| NodeKind::Denoise {
+            mode,
+            strength: 1.0,
+            reduction: 15.0,
+            sensitivity: 6.0,
+            from: 0.0,
+            to: 1.0,
+        };
+        for kind in [
+            pitch(3.0),
+            NodeKind::Reverse,
+            twice(),
+            normalize(0.0),
+            denoise(DenoiseMode::Voice),
+            denoise(DenoiseMode::Print),
+        ] {
             let mut graph = chain(&[kind]);
             graph.connections.clear();
             assert_eq!(result(&graph).frames(), 0);

@@ -1,4 +1,4 @@
-//! `nodesound render`, from a project file to an audio file.
+//! `nodesound render` and `nodesound batch`, from a project file to audio files.
 
 use std::{
     fs,
@@ -66,6 +66,55 @@ fn renders_a_project() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("absent.wav"));
     assert!(!output.exists());
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn passes_several_files_through_a_project() {
+    let directory =
+        std::env::temp_dir().join(format!("nodesound-{}-batch-cli", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let tone = |name: &str, seconds: u32| {
+        let path = directory.join(name);
+        let status = Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+            .args(["-i", &format!("sine=duration={seconds}")])
+            .arg(&path)
+            .status()
+            .expect("the ffmpeg command is needed to run the tests");
+        assert!(status.success());
+        path
+    };
+    let (one, two) = (tone("one.wav", 1), tone("two.wav", 2));
+    let project = project(&directory, &directory.join("gone.wav"), -6.0);
+    let out = directory.join("new/out");
+    let run = |files: &[&Path], more: &[&str]| {
+        let mut arguments: Vec<&Path> = vec!["batch".as_ref(), &project];
+        arguments.extend(files);
+        arguments.extend(["--output".as_ref(), out.as_path()]);
+        arguments.extend(more.iter().map(Path::new));
+        nodesound(&arguments)
+    };
+    let result = run(&[&one, &two], &["--format", "mp3"]);
+    assert!(result.status.success(), "{result:?}");
+    for (name, seconds) in [("one.mp3", 1.0), ("two.mp3", 2.0)] {
+        let clip = ns_media::load(&out.join(name), 48_000).unwrap();
+        assert!((clip.audio.seconds() - seconds).abs() < 0.1, "{name}");
+    }
+    // The others are written, and the failure is told.
+    let result = run(&[&directory.join("absent.wav"), &one], &["--format", "wav"]);
+    assert!(!result.status.success());
+    let errors = String::from_utf8_lossy(&result.stderr).into_owned();
+    assert!(
+        errors.contains("absent.wav") && errors.contains("1 of 2"),
+        "{errors}"
+    );
+    assert!(out.join("one.wav").is_file() && !out.join("absent.wav").exists());
+    // Only a file that the project plays can be replaced.
+    let result = run(&[&one], &["--replace", "other.wav"]);
+    assert!(String::from_utf8_lossy(&result.stderr).contains("gone.wav"));
+    assert!(!result.status.success() && !out.join("one.flac").exists());
 
     fs::remove_dir_all(directory).unwrap();
 }

@@ -48,3 +48,10 @@
 - [x] 45. No clicks when moving or changing the graph while listening
 - [x] 46. Repeating a part while listening
 - [x] 47. Zooming on the views over time (v0.10.0)
+- [x] 48. Recording from a microphone
+- [x] 49. Recording over the project, in step with it
+- [x] 50. Noise reduction for voices
+- [x] 51. Noise reduction from a print of the noise
+- [x] 52. Crossfades in concatenations and loops
+- [x] 53. Title, author and chapters in the exported files
+- [x] 54. Several files through one project (v0.11.0)

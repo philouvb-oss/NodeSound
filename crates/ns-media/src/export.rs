@@ -8,7 +8,7 @@ use ffmpeg_next::{
     frame,
     software::resampling,
 };
-use ns_core::{Plan, engine::MAX_BLOCK};
+use ns_core::{Info, Plan, engine::MAX_BLOCK};
 
 use crate::MediaError;
 
@@ -59,10 +59,12 @@ impl Format {
     }
 
     pub fn from_path(path: &Path) -> Result<Self, MediaError> {
-        let extension = path
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .unwrap_or_default();
+        let extension = path.extension().map(|e| e.to_string_lossy());
+        Self::from_extension(&extension.unwrap_or_default())
+    }
+
+    pub fn from_extension(extension: &str) -> Result<Self, MediaError> {
+        let extension = extension.to_lowercase();
         Self::ALL
             .into_iter()
             .find(|f| f.extension() == extension || (*f == Self::Aiff && extension == "aif"))
@@ -71,6 +73,11 @@ impl Format {
 
     pub fn lossy(self) -> bool {
         matches!(self, Self::Mp3 | Self::Ogg | Self::Opus | Self::M4a)
+    }
+
+    /// Whether the chapters of the project can be written.
+    pub fn keeps_chapters(self) -> bool {
+        !matches!(self, Self::Wav | Self::Flac)
     }
 
     pub fn sample_rates(self) -> &'static [u32] {
@@ -138,7 +145,8 @@ impl Settings {
         }
     }
 
-    fn check(&self) -> Result<(), MediaError> {
+    /// Whether the format takes these settings.
+    pub fn check(&self) -> Result<(), MediaError> {
         let depths = self.format.bit_depths();
         if !self.format.sample_rates().contains(&self.sample_rate)
             || (!depths.is_empty() && !depths.contains(&self.bits))
@@ -157,12 +165,13 @@ pub struct Report {
     pub clipped: u64,
 }
 
-/// Renders the whole plan into `path`. `progress` receives the fraction done
+/// Renders the whole plan into `path`, with what `info` says of it. `progress` receives the fraction done
 /// and returns false to cancel. An existing file is only replaced on success.
 pub fn export(
     plan: &mut Plan,
     plan_rate: u32,
     settings: Settings,
+    info: &Info,
     path: &Path,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Report, MediaError> {
@@ -171,7 +180,7 @@ pub fn export(
         return Err(MediaError::Silent);
     }
     replace_on_success(path, |partial| {
-        write(plan, plan_rate, settings, partial, progress)
+        write(plan, plan_rate, settings, info, partial, progress)
     })
 }
 
@@ -195,6 +204,7 @@ fn write(
     plan: &mut Plan,
     plan_rate: u32,
     settings: Settings,
+    info: &Info,
     path: &Path,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Report, MediaError> {
@@ -214,9 +224,21 @@ fn write(
         },
         plan_rate,
     )?;
-    output.write_header()?;
-
     let frames = plan.frames();
+    let chapters = match settings.format {
+        Format::Wav | Format::Flac => Chapters::Left,
+        Format::Ogg | Format::Opus => Chapters::Comments,
+        Format::Mp3 | Format::M4a | Format::Aiff => Chapters::Native,
+    };
+    let seconds = frames as f64 / f64::from(plan_rate);
+    describe(&mut output, info, seconds, chapters)?;
+    let mut options = Dictionary::new();
+    if settings.format == Format::Aiff && !info.is_empty() {
+        // Else it only keeps the title and the comment.
+        options.set("write_id3v2", "1");
+    }
+    output.write_header_with(options)?;
+
     let mut mix = Mix::new();
     let mut position = 0;
     while position < frames {
@@ -231,6 +253,71 @@ fn write(
     Ok(Report {
         clipped: mix.clipped,
     })
+}
+
+/// How the chapters are written in a kind of file.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Chapters {
+    /// The file has no place for them.
+    Left,
+    /// As chapters of the container.
+    Native,
+    /// As comments, the way of Ogg files. FFmpeg writes none for Vorbis, and
+    /// wrong times for Opus: it rounds the seconds up.
+    Comments,
+}
+
+/// Writes `info` in a file that lasts `seconds`, before its header.
+pub(crate) fn describe(
+    output: &mut format::context::Output,
+    info: &Info,
+    seconds: f64,
+    kind: Chapters,
+) -> Result<(), MediaError> {
+    if info.is_empty() {
+        return Ok(());
+    }
+    // A zero byte would end the text.
+    let clean = |text: &str| text.replace('\0', "").trim().to_owned();
+    let mut texts = Dictionary::new();
+    for (key, text) in [
+        ("title", &info.title),
+        ("artist", &info.artist),
+        ("album", &info.album),
+        ("date", &info.year),
+        ("genre", &info.genre),
+        ("comment", &info.comment),
+    ] {
+        let text = clean(text);
+        if !text.is_empty() {
+            texts.set(key, &text);
+        }
+    }
+    let milliseconds = |seconds: f64| (seconds * 1000.0).round() as i64;
+    let chapters = info.chapters_within(seconds);
+    let ends = chapters
+        .iter()
+        .skip(1)
+        .map(|next| next.time)
+        .chain([seconds]);
+    for ((number, chapter), end) in (1..).zip(&chapters).zip(ends) {
+        let (start, title) = (milliseconds(chapter.time), clean(&chapter.title));
+        match kind {
+            Chapters::Left => {}
+            Chapters::Native => {
+                output.add_chapter(number, (1, 1000), start, milliseconds(end), title)?;
+            }
+            Chapters::Comments => {
+                let (whole, part) = (start / 1000, start % 1000);
+                let (hours, minutes) = (whole / 3600, whole / 60 % 60);
+                let time = format!("{hours:02}:{minutes:02}:{:02}.{part:03}", whole % 60);
+                texts.set(&format!("CHAPTER{number:03}"), &time);
+                texts.set(&format!("CHAPTER{number:03}NAME"), &title);
+            }
+        }
+    }
+    output.set_metadata(texts);
+    Ok(())
 }
 
 /// Renders a plan block by block into an audio track.

@@ -17,6 +17,20 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Un projet (.nsound) collé seul s'ouvre.
 - Sous X11, vous pouvez aussi les faire glisser dans la fenêtre. Sous Wayland, ce n'est pas encore possible.
 
+## Enregistrer sa voix
+- Cliquez sur 🎤 dans la barre du bas. Choisissez le micro ; une voix seule se prend en mono.
+- Parlez : le niveau doit atteindre les deux repères sans aller dans le rouge.
+- Cliquez sur Enregistrer, puis sur Arrêter : la prise devient un nœud Fichier audio au milieu de l'éditeur.
+- Les prises sont des fichiers WAV, dans le dossier Enregistrements à côté du projet, ou dans Musique/NodeSound si le projet n'est pas encore enregistré. Supprimer le nœud ne supprime pas le fichier.
+- Le fichier s'écrit au fur et à mesure : après un arrêt brutal, vous le retrouverez dans ce dossier.
+- Une prise dure au plus trois heures en mono, une heure et demie en stéréo.
+
+## Enregistrer par-dessus le projet
+- Dans la fenêtre d'enregistrement, cochez Écouter le projet pendant l'enregistrement, et portez un casque. L'enregistrement part de la position de lecture ; un passage répété ne l'est pas pendant la prise.
+- La prise arrive avec un nœud Décalage qui la met à sa place. Branchez-le, avec le reste, sur un Mélangeur.
+- Le son met un moment à arriver au casque et à revenir du micro. NodeSound retire ce que le système annonce, mais beaucoup de casques USB ou sans fil ajoutent un retard caché. Mesurez-le une fois : volume à la moitié, un écouteur contre le micro, puis Mesurer. Il est retenu pour ce micro ; mesurez à nouveau si vous changez de casque.
+- Si une voix reste en retard, augmentez le retard à retirer ; si elle est en avance, diminuez-le.
+
 ## Copier des nœuds
 - Un clic sur un nœud, hors de ses réglages, le sélectionne ; Maj et un clic en ajoutent un autre. Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Un clic sur le fond désélectionne tout.
 - Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.
@@ -64,9 +78,24 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - S'il manque des fichiers à l'ouverture d'un projet, choisissez un dossier : NodeSound les y cherche par leur nom, sous-dossiers compris. Fichier > Retrouver les fichiers manquants le refait à tout moment.
 - Fichier > Rassembler le projet copie le projet et tous ses fichiers dans un nouveau dossier, pour l'archiver ou le transmettre. Vous travaillez ensuite dans cette copie ; les originaux restent tels quels.
 
+## Informations et chapitres
+- Fichier > Informations et chapitres : un titre, un auteur, un album ou une émission, une année, un genre et un commentaire. Les lecteurs les affichent ; ce qui est vide n'est pas écrit.
+- Tapez c là où un chapitre commence, pendant l'écoute ou en pause. Il s'ajoute à la liste, où vous pouvez le nommer, corriger son temps ou le supprimer. Mettez le premier à 0:00 : certains lecteurs l'exigent.
+- Les petits drapeaux au-dessus de la barre de lecture montrent les chapitres. Placez la souris dessus pour lire le titre, cliquez pour y aller.
+- Les chapitres suivent le temps du résultat : si vous coupez ou ajoutez du son avant eux, déplacez-les.
+- MP3, M4A, Ogg, Opus, AIFF et toutes les vidéos gardent les chapitres. WAV et FLAC ne gardent que les informations.
+
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
+
+## Traiter plusieurs fichiers
+- Réglez votre projet sur un fichier, puis choisissez Fichier > Traiter plusieurs fichiers : chaque fichier choisi passe à son tour par le projet et s'exporte sous son propre nom.
+- À la place de : le fichier du projet que chacun remplace. Une musique ou un générique lus par d'autres nœuds restent les mêmes. Si plusieurs nœuds lisent ce fichier, tous changent.
+- Rien n'est écrasé : si le nom est pris, un numéro s'y ajoute. Un fichier illisible n'arrête pas les autres ; un bilan le dit à la fin.
+- Les réglages en secondes, comme une Découpe ou l'empreinte d'une Réduction de bruit, sont les mêmes pour tous les fichiers. Une Normalisation mesure chacun à part.
+- L'auteur, l'album, l'année, le genre et le commentaire du projet vont dans chaque fichier, avec le nom du fichier comme titre. Les chapitres n'y vont pas.
+- La vidéo n'est pas traitée ainsi : seul le son des nœuds Sortie est exporté.
 
 ## Apparence
 Le menu Thème change les couleurs de l'interface. Système suit le réglage clair ou sombre de votre bureau. Le choix est retenu.
@@ -82,4 +111,5 @@ Le menu Thème change les couleurs de l'interface. Système suit le réglage cla
 - Espace : lecture ou pause
 - i et o : début et fin du passage à répéter
 - b : répéter le passage ou non
+- c : ajouter un chapitre à la position de lecture
 - F1 : cette aide

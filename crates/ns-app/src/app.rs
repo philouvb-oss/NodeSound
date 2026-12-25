@@ -10,11 +10,12 @@ use eframe::egui::{
     emath::TSTransform, pos2,
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
-use ns_core::{DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, from_text, to_text};
+use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, from_text, to_text};
 use ns_media::VideoJob;
 use rust_i18n::t;
 
 use crate::{
+    batch::BatchWindow,
     clipboard::{self, Edit},
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
@@ -22,10 +23,12 @@ use crate::{
     files,
     help::{self, Help},
     history::History,
+    info::{self, InfoWindow},
     library::{Library, State},
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
     recent::Recent,
+    record::{Record, Taken},
     recovery::Recovery,
     relink::{Moves, Relink},
     splitter::{self, Wire},
@@ -96,10 +99,14 @@ impl Nodes {
 #[derive(Default)]
 pub struct App {
     snarl: Snarl<EditorNode>,
+    /// About the result, stored with the graph.
+    info: Info,
+    info_window: InfoWindow,
     history: History,
     library: Library,
     playback: Playback,
     export: Export,
+    batch: BatchWindow,
     views: Views,
     /// The wheel being turned is for a view.
     wheeling: bool,
@@ -123,6 +130,7 @@ pub struct App {
     recovery: Recovery,
     relink: Relink,
     collect: Collect,
+    record: Record,
     /// The nodes selected when last drawn.
     selected: Vec<NodeId>,
     /// Selected nodes to copy, remove... once drawn, asked by the menu.
@@ -134,6 +142,9 @@ pub struct App {
     paste_known: bool,
     /// Files to add once the editor is drawn, in the middle of the view.
     new_files: Vec<PathBuf>,
+    /// A take to add, with where it starts in the sound of the project, in
+    /// seconds.
+    new_take: Option<(PathBuf, f64)>,
     /// Changes with the project: the editor remembers the selected nodes by
     /// their numbers, which are those of other nodes in another project.
     editor: u32,
@@ -161,6 +172,7 @@ impl App {
         let mut app = Self {
             theme,
             recent: cc.storage.map(Recent::load).unwrap_or_default(),
+            record: cc.storage.map(Record::load).unwrap_or_default(),
             recovery: Recovery::new(
                 eframe::storage_dir(crate::APP_ID).map(|folder| folder.join("recovery")),
             ),
@@ -172,8 +184,22 @@ impl App {
         app
     }
 
+    /// The project as it is stored.
+    fn graph(&self) -> Graph {
+        Graph {
+            info: self.info.clone(),
+            ..to_graph(&self.snarl)
+        }
+    }
+
+    /// Edits the project as it was stored.
+    fn set_graph(&mut self, graph: &Graph) {
+        self.snarl = restore(graph);
+        self.info.clone_from(&graph.info);
+    }
+
     fn modified(&self) -> bool {
-        to_graph(&self.snarl) != self.saved
+        self.graph() != self.saved
     }
 
     /// Runs `action`, after confirmation if changes would be lost.
@@ -188,7 +214,7 @@ impl App {
     fn perform(&mut self, action: Action, ctx: &egui::Context) {
         match action {
             Action::New => {
-                self.replace(Snarl::new());
+                self.replace(Snarl::new(), Info::default());
                 self.path = None;
                 self.saved = Graph::default();
             }
@@ -206,13 +232,14 @@ impl App {
     }
 
     /// Edits another graph, without what belonged to the last one.
-    fn replace(&mut self, snarl: Snarl<EditorNode>) {
+    fn replace(&mut self, snarl: Snarl<EditorNode>, info: Info) {
         self.quick_add = None;
         self.quick_add_typed = None;
         self.editor = self.editor.wrapping_add(1);
         self.selected.clear();
-        self.history.reset(to_graph(&snarl));
         self.snarl = snarl;
+        self.info = info;
+        self.history.reset(self.graph());
         self.library.clear();
         self.views.clear();
         self.videos.clear();
@@ -223,11 +250,14 @@ impl App {
 
     /// Goes on with work left by a crash, unsaved, in its project if it has one.
     fn recover(&mut self, graph: &Graph, path: Option<PathBuf>) {
-        self.replace(restore(graph));
+        self.replace(restore(graph), graph.info.clone());
         self.saved = path
             .as_deref()
             .and_then(|path| ns_core::load(path).ok())
-            .map(|graph| to_graph(&from_graph(&graph)))
+            .map(|graph| Graph {
+                info: graph.info.clone(),
+                ..to_graph(&from_graph(&graph))
+            })
             .unwrap_or_default();
         self.path = path;
         self.relink.check(graph);
@@ -236,9 +266,9 @@ impl App {
     fn open(&mut self, path: PathBuf) {
         match ns_core::load(&path) {
             Ok(graph) => {
-                self.replace(from_graph(&graph));
+                self.replace(from_graph(&graph), graph.info);
                 // The editor may number nodes differently from the file.
-                self.saved = to_graph(&self.snarl);
+                self.saved = self.graph();
                 self.relink.check(&self.saved);
                 self.recent.add(&path);
                 self.path = Some(path);
@@ -251,13 +281,13 @@ impl App {
     fn find_missing(&mut self) {
         // A disk may have been plugged in.
         self.library.retry_missing();
-        self.relink.ask(&to_graph(&self.snarl));
+        self.relink.ask(&self.graph());
     }
 
     /// Whether every file is there. If not, asks where they are.
     fn complete(&mut self) -> bool {
         self.library.retry_missing();
-        self.relink.check(&to_graph(&self.snarl));
+        self.relink.check(&self.graph());
         !self.relink.is_open()
     }
 
@@ -267,14 +297,14 @@ impl App {
             || t!("project.untitled").into_owned(),
             |name| name.to_string_lossy().into_owned(),
         );
-        self.collect.start(to_graph(&self.snarl), name, parent, ctx);
+        self.collect.start(self.graph(), name, parent, ctx);
     }
 
     /// Goes on with the collected project. Undoing does not go back to the
     /// original files.
     fn use_collected(&mut self, collected: Collected) {
         let moves = &collected.moves;
-        self.history.record(to_graph(&self.snarl));
+        self.history.record(self.graph());
         self.history
             .change_all(|graph| collect::relocate(graph, moves));
         for node in self.snarl.nodes_mut() {
@@ -284,14 +314,14 @@ impl App {
                 path.clone_from(copy);
             }
         }
-        self.saved = to_graph(&self.snarl);
+        self.saved = self.graph();
         self.recent.add(&collected.project);
         self.path = Some(collected.project);
     }
 
     /// Has the nodes read the files where they are now. One step to undo.
     fn move_files(&mut self, moves: &Moves) {
-        self.history.record(to_graph(&self.snarl));
+        self.history.record(self.graph());
         for node in self.snarl.nodes_mut() {
             if let Some(path) = node.kind.path_mut()
                 && let Some(found) = moves.get(path)
@@ -299,28 +329,30 @@ impl App {
                 path.clone_from(found);
             }
         }
-        self.history.record(to_graph(&self.snarl));
+        self.history.record(self.graph());
     }
 
     /// Adds what changed to the history, once the change is over: a whole
     /// drag or typed value is one step.
     fn record(&mut self, ctx: &egui::Context) {
         if !ctx.input(|input| input.pointer.any_down()) && !ctx.text_edit_focused() {
-            self.history.record(to_graph(&self.snarl));
+            // Not earlier: the chapter being moved would leave the pointer.
+            self.info.sort();
+            self.history.record(self.graph());
         }
     }
 
     fn undo(&mut self) {
-        self.history.record(to_graph(&self.snarl));
-        if let Some(graph) = self.history.undo() {
-            self.snarl = restore(graph);
+        self.history.record(self.graph());
+        if let Some(graph) = self.history.undo().cloned() {
+            self.set_graph(&graph);
         }
     }
 
     fn redo(&mut self) {
-        self.history.record(to_graph(&self.snarl));
-        if let Some(graph) = self.history.redo() {
-            self.snarl = restore(graph);
+        self.history.record(self.graph());
+        if let Some(graph) = self.history.redo().cloned() {
+            self.set_graph(&graph);
         }
     }
 
@@ -339,7 +371,7 @@ impl App {
 
     /// Returns whether the project was written; reports the error if not.
     fn save_to(&mut self, path: PathBuf) -> bool {
-        let graph = to_graph(&self.snarl);
+        let graph = self.graph();
         match ns_core::save(&path, &graph) {
             Ok(()) => {
                 self.saved = graph;
@@ -432,6 +464,9 @@ impl App {
                 {
                     self.collect_in(folder, &ctx);
                 }
+                if ui.button(t!("menu.info")).clicked() {
+                    self.info_window.open();
+                }
                 if ui.button(t!("menu.add_files")).clicked() {
                     let sounds_and_videos = [MEDIA_EXTENSIONS, VIDEO_EXTENSIONS].concat();
                     let chosen = rfd::FileDialog::new()
@@ -446,6 +481,14 @@ impl App {
                 }
                 if item(ui, "menu.export_video", &EXPORT_VIDEO) {
                     self.start_video_export(&ctx);
+                }
+                if ui
+                    .button(t!("menu.batch"))
+                    .on_hover_text(t!("menu.batch_hint"))
+                    .clicked()
+                    && !self.batch.open(self.graph().active())
+                {
+                    self.export.refuse(t!("batch.no_file").into_owned());
                 }
                 ui.separator();
                 if ui.button(t!("menu.quit")).clicked() {
@@ -514,7 +557,31 @@ impl App {
         });
     }
 
+    /// Adds what was recorded, in the middle of the view.
+    fn use_take(&mut self, taken: Taken) {
+        self.playback.end_take();
+        match (taken.path, taken.at) {
+            (Some(path), Some(at)) => self.new_take = Some((path, at)),
+            (path, _) => self.new_files.extend(path),
+        }
+        if taken.message.is_some() {
+            self.error = taken.message;
+        }
+    }
+
     fn dialogs(&mut self, ctx: &egui::Context) {
+        if self.playback.take_record() && !self.modal_open() {
+            self.playback.pause();
+            self.record.open();
+        }
+        let colors = self.theme.colors(ctx);
+        if let Some(taken) = self
+            .record
+            .show(ctx, self.path.as_deref(), colors, &mut self.playback)
+        {
+            self.use_take(taken);
+            ctx.request_repaint();
+        }
         if let Some((graph, path)) = self.recovery.show(ctx) {
             self.recover(&graph, path);
         }
@@ -653,7 +720,7 @@ impl App {
             .iter()
             .map(|(&id, rect)| (id, rect.size() + drop(id)))
             .collect();
-        let mut graph = to_graph(&self.snarl);
+        let mut graph = self.graph();
         for node in &mut graph.nodes {
             if let Some(rect) = rects.get(&node.id) {
                 node.pos = rect.min.into();
@@ -713,6 +780,10 @@ impl App {
         let chosen = std::mem::take(&mut self.new_files);
         if !chosen.is_empty() {
             self.add_files(ctx, chosen, to_graph * area.center());
+        }
+        if let Some((path, at)) = self.new_take.take() {
+            files::add_take(&mut self.snarl, &path, at, to_graph * area.center());
+            ctx.request_repaint();
         }
         let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         let dropped: Vec<_> = dropped.iter().map(|file| file.path().to_owned()).collect();
@@ -893,8 +964,8 @@ impl App {
     }
 
     /// Chooses the part to repeat when "i" or "o" is typed, and repeats it or
-    /// not with "b".
-    fn region_keys(&mut self, ctx: &egui::Context) {
+    /// not with "b". Adds a chapter with "c".
+    fn sound_keys(&mut self, ctx: &egui::Context) {
         if !self.typing(ctx) {
             return;
         }
@@ -906,6 +977,9 @@ impl App {
         }
         if take_typed(ctx, "b") && !repeats(ctx, Key::B) {
             self.playback.toggle_loop();
+        }
+        if take_typed(ctx, "c") && !repeats(ctx, Key::C) {
+            info::add_chapter(&mut self.info, &self.playback);
         }
     }
 
@@ -964,14 +1038,16 @@ impl App {
         self.pending.is_some()
             || self.error.is_some()
             || self.export.is_open()
+            || self.batch.is_open()
             || self.recovery.is_open()
             || self.relink.is_open()
             || self.collect.is_open()
+            || self.record.is_open()
     }
 
     /// Exports what is heard, once all its files are loaded.
     fn start_export(&mut self, ctx: &egui::Context) {
-        let graph = to_graph(&self.snarl).active();
+        let graph = self.graph().active();
         let clips = self.clips(&graph, ctx);
         let plan = match Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE) {
             Ok(plan) => plan,
@@ -986,13 +1062,13 @@ impl App {
         } else if plan.frames() == 0 {
             self.export.refuse(t!("export.nothing").into_owned());
         } else {
-            self.export.open(plan);
+            self.export.open(plan, graph.info);
         }
     }
 
     /// Exports what the video output gives, once its files are loaded.
     fn start_video_export(&mut self, ctx: &egui::Context) {
-        let graph = to_graph(&self.snarl).active();
+        let graph = self.graph().active();
         let clips = self.clips(&graph, ctx);
         if graph.video_output().is_none() {
             let message = t!("export.no_video").into_owned();
@@ -1058,7 +1134,7 @@ impl App {
 
     /// Loads the files of the graph and passes it on to the audio output.
     fn update_sound(&mut self, ctx: &egui::Context) {
-        let whole = to_graph(&self.snarl);
+        let whole = self.graph();
         self.stretches.retain(&whole);
         let graph = whole.active();
         let clips = self.clips(&graph, ctx);
@@ -1235,6 +1311,7 @@ impl eframe::App for App {
         storage.set_string(LANGUAGE_KEY, rust_i18n::locale().to_string());
         storage.set_string(THEME_KEY, self.theme.code().to_owned());
         self.recent.save(storage);
+        self.record.save(storage);
     }
 
     fn on_exit(&mut self) {
@@ -1249,10 +1326,18 @@ impl App {
     /// One frame of the window.
     fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        if ctx.input(|input| input.viewport().close_requested())
-            && !self.quitting
-            && self.modified()
-        {
+        let closing = ctx.input(|input| input.viewport().close_requested()) && !self.quitting;
+        let taken = if closing {
+            self.record.interrupt()
+        } else {
+            None
+        };
+        // The node of the take is to be added, then maybe saved.
+        let recorded = taken.is_some();
+        if let Some(taken) = taken {
+            self.use_take(taken);
+        }
+        if closing && (recorded || self.modified()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Action::Quit);
         }
@@ -1265,7 +1350,7 @@ impl App {
         }
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("transport").show(ui, |ui| {
-            if let Err(error) = self.playback.transport_bar(ui) {
+            if let Err(error) = self.playback.transport_bar(ui, &self.info.chapters) {
                 self.error = Some(error);
             }
         });
@@ -1345,7 +1430,7 @@ impl App {
             }
             self.edit_nodes(&ctx, area, &nodes, edit);
             self.receive_files(&ctx, area, &nodes);
-            self.region_keys(&ctx);
+            self.sound_keys(&ctx);
             self.open_quick_add(&ctx, area, &nodes);
             self.toggle_node(&ctx, area, &nodes);
             if let (Some((wire, true)), Some(position)) = (wire, pointer) {
@@ -1357,9 +1442,11 @@ impl App {
             self.view = Some(nodes);
         });
         self.help.show(&ctx);
+        self.info_window
+            .show(&ctx, &mut self.info, &mut self.playback);
         self.show_quick_add(&ctx);
         self.record(&ctx);
-        let graph = to_graph(&self.snarl);
+        let graph = self.graph();
         if let Some(error) = self
             .recovery
             .update(&graph, &self.saved, self.path.as_deref(), &ctx)
@@ -1370,6 +1457,7 @@ impl App {
         self.update_sound(&ctx);
         self.dialogs(&ctx);
         self.export.show(&ctx, self.path.as_deref());
+        self.batch.show(&ctx);
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
     }
 }
@@ -1574,6 +1662,74 @@ mod tests {
         app.quick_add = Some(QuickAdd::new(pos2(100.0, 100.0), pos2(0.0, 0.0)));
         window(&mut app, &ctx, vec![text("m")]);
         assert!(!disabled(&app));
+    }
+
+    #[test]
+    fn typing_c_adds_a_chapter_where_the_sound_is() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        // No sound, no chapter.
+        window(&mut app, &ctx, vec![press(Key::C), text("c")]);
+        window(&mut app, &ctx, vec![release(Key::C)]);
+        assert!(app.info.chapters.is_empty());
+        let noise = default_kinds()
+            .into_iter()
+            .find(|kind| matches!(kind, NodeKind::Noise { .. }))
+            .expect("a noise");
+        let ids = [noise, NodeKind::Output]
+            .map(|kind| app.snarl.insert_node(pos2(0.0, 0.0), kind.into()));
+        let from = egui_snarl::OutPinId {
+            node: ids[0],
+            output: 0,
+        };
+        let to = egui_snarl::InPinId {
+            node: ids[1],
+            input: 0,
+        };
+        app.snarl.connect(from, to);
+        window(&mut app, &ctx, vec![]);
+        let half = app.playback.length() / 2.0;
+        assert!(half > 0.0);
+        for time in [half, 0.0] {
+            app.playback.seek_seconds(time);
+            window(&mut app, &ctx, vec![press(Key::C), text("c")]);
+            window(&mut app, &ctx, vec![release(Key::C)]);
+        }
+        let times = |app: &App| -> Vec<f64> { app.info.chapters.iter().map(|c| c.time).collect() };
+        assert_eq!(times(&app), [0.0, half]);
+        assert!(app.modified());
+        // One step to undo each.
+        app.undo();
+        assert_eq!(times(&app), [half]);
+        app.redo();
+        assert_eq!(times(&app), [0.0, half]);
+
+        // The window shows them, and removes them.
+        app.info_window.open();
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, "🗑");
+        assert_eq!(times(&app), [half]);
+
+        // They are in the project, and not in the next one.
+        let folder =
+            std::env::temp_dir().join(format!("nodesound-chapters-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let project = folder.join("a.nsound");
+        assert!(app.save_to(project.clone()));
+        assert!(!app.modified());
+        app.perform(Action::New, &ctx);
+        assert!(app.info.is_empty() && !app.modified());
+        app.open(project.clone());
+        assert_eq!(times(&app), [half]);
+        assert!(!app.modified());
+        // Nor are they lost by a crash.
+        let copy = app.graph();
+        app.perform(Action::New, &ctx);
+        app.recover(&copy, Some(project));
+        assert_eq!(times(&app), [half]);
+        assert!(!app.modified());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -1883,6 +2039,118 @@ mod tests {
         }
         let all = click_at(&mut app, at);
         assert!((all - before).abs() < 0.05, "{all} for {before}");
+    }
+
+    #[test]
+    fn a_take_becomes_a_node_that_can_be_undone() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        let path = std::env::temp_dir().join(format!("nodesound-take-{}.wav", std::process::id()));
+        std::fs::write(&path, "").unwrap();
+        let kind = NodeKind::File {
+            path: path.to_str().unwrap().to_owned(),
+        };
+        // Recorded over the project: at its place, in one step to undo.
+        app.use_take(Taken {
+            path: Some(path.clone()),
+            at: Some(2.5),
+            message: None,
+        });
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        let graph = to_graph(&app.snarl);
+        let offset = NodeKind::Offset {
+            before: 2.5,
+            after: 0.0,
+        };
+        assert!(graph.nodes.iter().map(|n| &n.kind).eq([&kind, &offset]));
+        assert_eq!(graph.connections.len(), 1);
+        app.undo();
+        assert_eq!(app.snarl.nodes().count(), 0);
+
+        app.use_take(Taken {
+            path: Some(path.clone()),
+            at: None,
+            message: None,
+        });
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        assert!(app.snarl.nodes().map(|node| &node.kind).eq([&kind]));
+        app.undo();
+        assert_eq!(app.snarl.nodes().count(), 0);
+        assert!(path.exists(), "undoing keeps the file");
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_chosen_part_becomes_the_print_of_a_noise() {
+        let mut app = App::default();
+        let kinds = [
+            NodeKind::Noise {
+                color: ns_core::NoiseColor::White,
+                level: -18.0,
+                duration: 5.0,
+            },
+            NodeKind::Denoise {
+                mode: ns_core::DenoiseMode::Print,
+                strength: 1.0,
+                reduction: 15.0,
+                sensitivity: 3.0,
+                from: 0.0,
+                to: 0.0,
+            },
+            // What is heard is a second ahead of the noise reduction.
+            NodeKind::Trim {
+                head: 1.0,
+                tail: 0.0,
+            },
+            NodeKind::Output,
+        ];
+        let ids: Vec<_> = (0u8..)
+            .zip(kinds)
+            .map(|(at, kind)| {
+                let place = pos2(20.0 + 290.0 * f32::from(at), 100.0);
+                app.snarl.insert_node(place, kind.into())
+            })
+            .collect();
+        for pair in ids.windows(2) {
+            let from = egui_snarl::OutPinId {
+                node: pair[0],
+                output: 0,
+            };
+            let to = egui_snarl::InPinId {
+                node: pair[1],
+                input: 0,
+            };
+            app.snarl.connect(from, to);
+        }
+        let ctx = pointing_at(&mut app, pos2(5.0, 5.0));
+        app.look_at = Some(TSTransform::IDENTITY);
+        let start = std::time::Instant::now();
+        while find(&mut app, &ctx, &t!("denoise.no_print")).is_none() {
+            assert!(start.elapsed().as_secs() < 20, "never computed");
+            std::thread::yield_now();
+        }
+        // Nothing chosen yet.
+        let print = |app: &App| match app.snarl[ids[1]].kind {
+            NodeKind::Denoise { from, to, .. } => (from, to),
+            _ => panic!("another node"),
+        };
+        click_on(&mut app, &ctx, &t!("denoise.take"));
+        assert_eq!(print(&app), (0.0, 0.0));
+        app.playback.seek(24_000);
+        app.playback.start_region();
+        app.playback.seek(48_000);
+        app.playback.end_region();
+        for _ in 0..60 {
+            window(&mut app, &ctx, vec![]);
+        }
+        click_on(&mut app, &ctx, &t!("denoise.take"));
+        assert_eq!(print(&app), (1.5, 2.0));
+        while find(&mut app, &ctx, &t!("denoise.no_print")).is_some() {
+            assert!(start.elapsed().as_secs() < 40, "never computed");
+            std::thread::yield_now();
+        }
     }
 
     #[test]
@@ -2201,7 +2469,7 @@ mod tests {
         drop(&mut app, project.clone());
         assert!(app.pending.is_some());
         app.pending = None;
-        app.replace(Snarl::new());
+        app.replace(Snarl::new(), Info::default());
         drop(&mut app, project.clone());
         assert_eq!(app.path, Some(project));
         std::fs::remove_dir_all(folder).unwrap();

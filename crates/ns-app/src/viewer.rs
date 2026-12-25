@@ -11,8 +11,9 @@ use egui_snarl::{
     ui::{AnyPins, PinInfo, SelectionStyle, SnarlPin, SnarlStyle, SnarlViewer},
 };
 use ns_core::{
-    DEFAULT_SAMPLE_RATE, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind, NoiseColor,
-    PortKind, Waveshape, analysis, creates_cycle,
+    DEFAULT_SAMPLE_RATE, DenoiseMode, FilterMode, LoopLength, MAX_INPUTS, Measure, NodeKind,
+    NoiseColor, PortKind, Waveshape, analysis, creates_cycle,
+    denoise::Print,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
@@ -35,6 +36,8 @@ use crate::{
 
 /// Longest fade or cut, in seconds.
 const MAX_TIME: f64 = 36_000.0;
+/// Longest crossfade, in seconds.
+const MAX_CROSSFADE: f64 = 60.0;
 /// Longest silence added.
 const MAX_OFFSET: f64 = 3_600.0;
 /// Most repetitions, and longest loop in seconds.
@@ -101,6 +104,7 @@ pub fn default_kinds() -> Vec<NodeKind> {
             length: LoopLength::Times,
             times: 2,
             seconds: 30.0,
+            crossfade: 0.01,
         },
         NodeKind::Pan {
             pan: 0.0,
@@ -111,7 +115,10 @@ pub fn default_kinds() -> Vec<NodeKind> {
             right: true,
         },
         NodeKind::Mixer { inputs: 2 },
-        NodeKind::Concat { inputs: 2 },
+        NodeKind::Concat {
+            inputs: 2,
+            crossfade: 0.0,
+        },
         NodeKind::Splitter,
         NodeKind::Filter {
             mode: FilterMode::LowPass,
@@ -124,6 +131,14 @@ pub fn default_kinds() -> Vec<NodeKind> {
             mid: 0.0,
             mid_frequency: 1_000.0,
             high: 0.0,
+        },
+        NodeKind::Denoise {
+            mode: DenoiseMode::Voice,
+            strength: 0.9,
+            reduction: 15.0,
+            sensitivity: 3.0,
+            from: 0.0,
+            to: 0.0,
         },
         NodeKind::Gate {
             threshold: -45.0,
@@ -254,6 +269,7 @@ pub fn name(kind: &NodeKind) -> String {
         NodeKind::Compressor { .. } => t!("node.compressor"),
         NodeKind::Limiter { .. } => t!("node.limiter"),
         NodeKind::Normalize { .. } => t!("node.normalize"),
+        NodeKind::Denoise { .. } => t!("node.denoise"),
         NodeKind::Delay { .. } => t!("node.delay"),
         NodeKind::Reverb { .. } => t!("node.reverb"),
         NodeKind::Pitch { .. } => t!("node.pitch"),
@@ -447,6 +463,29 @@ fn times(ui: &mut Ui, most: f64, fields: [(&str, &mut f64); 2]) {
     });
 }
 
+/// Where a node finds only the noise: the part chosen in the transport bar, or
+/// times typed.
+fn print_form(ui: &mut Ui, playback: &Playback, id: u32, from: &mut f64, to: &mut f64) {
+    // The time of the node may not be that of what is heard.
+    let offset = playback.heard(id).filter(|_| playback.timed(id));
+    let part = playback.region().zip(offset).map(|((start, end), offset)| {
+        let rate = f64::from(DEFAULT_SAMPLE_RATE);
+        let time = |frame: u64| ((frame as i64 + offset).max(0) as f64 / rate * 1e3).round() / 1e3;
+        (time(start), time(end))
+    });
+    let part = part.filter(|(start, end)| start < end);
+    let take = ui.add_enabled(part.is_some(), egui::Button::new(t!("denoise.take")));
+    let take = take
+        .on_hover_text(t!("denoise.take_hint"))
+        .on_disabled_hover_text(t!("denoise.take_hint"));
+    if let Some(part) = part
+        && take.clicked()
+    {
+        (*from, *to) = part;
+    }
+    times(ui, MAX_TIME, [("denoise.from", from), ("denoise.to", to)]);
+}
+
 /// Labelled settings, one per line.
 fn settings(ui: &mut Ui, id: u32, rows: impl FnOnce(&mut Ui)) {
     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -535,6 +574,19 @@ fn input_count(ui: &mut Ui, inputs: &mut usize) {
         if more.on_hover_text(t!("node.add_input")).clicked() {
             *inputs += 1;
         }
+    });
+}
+
+/// How long two sounds that follow each other are heard together.
+fn crossfade_form(ui: &mut Ui, crossfade: &mut f64, hint: &str) {
+    ui.horizontal(|ui| {
+        ui.label(t!("node.crossfade"));
+        let value = egui::DragValue::new(crossfade)
+            .range(0.0..=MAX_CROSSFADE)
+            .speed(0.01)
+            .max_decimals(3)
+            .suffix(" s");
+        ui.add(value).on_hover_text(t!(hint));
     });
 }
 
@@ -1045,7 +1097,14 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     ui.checkbox(right, t!("invert.right"));
                 });
             }
-            NodeKind::Mixer { inputs } | NodeKind::Concat { inputs } => input_count(ui, inputs),
+            NodeKind::Mixer { inputs } => input_count(ui, inputs),
+            NodeKind::Concat { inputs, crossfade } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    input_count(ui, inputs);
+                    crossfade_form(ui, crossfade, "concat.crossfade_hint");
+                });
+            }
             NodeKind::Filter {
                 mode,
                 frequency,
@@ -1073,6 +1132,62 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 row(ui, "eq.mid_frequency", hertz_slider(mid_frequency));
                 row(ui, "eq.high", gain_slider(high));
             }),
+            NodeKind::Denoise {
+                mode,
+                strength,
+                reduction,
+                sensitivity,
+                from,
+                to,
+            } => {
+                ui.vertical(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.horizontal(|ui| {
+                        let modes = [
+                            (DenoiseMode::Voice, "denoise.voice"),
+                            (DenoiseMode::Print, "denoise.print"),
+                        ];
+                        for (choice, label) in modes {
+                            ui.selectable_value(mode, choice, t!(label))
+                                .on_hover_text(t!(format!("{label}_hint")));
+                        }
+                    });
+                    match mode {
+                        DenoiseMode::Voice => {
+                            ui.horizontal(|ui| {
+                                ui.label(t!("denoise.strength"));
+                                ui.add(percent_slider(strength, 1.0));
+                            });
+                        }
+                        DenoiseMode::Print => {
+                            settings(ui, id, |ui| {
+                                let decibels = |value, most| {
+                                    egui::Slider::new(value, 0.0..=most)
+                                        .max_decimals(1)
+                                        .suffix(" dB")
+                                };
+                                row(ui, "gate.reduction", decibels(reduction, 40.0));
+                                row(ui, "denoise.sensitivity", decibels(sensitivity, 12.0));
+                            });
+                            print_form(ui, self.playback, id, from, to);
+                            let print = Print {
+                                from: *from,
+                                to: *to,
+                                reduction: *reduction,
+                                sensitivity: *sensitivity,
+                            };
+                            // As long as what comes in.
+                            let length = self.stretches.seconds(id);
+                            if length.is_some_and(|s| !print.fits(s, DEFAULT_SAMPLE_RATE)) {
+                                ui.label(t!("denoise.no_print"));
+                            }
+                        }
+                    }
+                    if !disabled {
+                        rendering_state(ui, self.stretches.state(id));
+                    }
+                });
+            }
             NodeKind::Normalize {
                 measure,
                 peak,
@@ -1261,6 +1376,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                 length,
                 times,
                 seconds,
+                crossfade,
             } => {
                 ui.vertical(|ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -1278,6 +1394,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                             ui.add(value.speed(0.1).max_decimals(3).suffix(" s"));
                         }
                     }
+                    crossfade_form(ui, crossfade, "loop.crossfade_hint");
                     if disabled {
                         return;
                     }
@@ -1285,7 +1402,10 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     if let Some(once) = self.stretches.seconds(id) {
                         let whole = match length {
                             _ if once == 0.0 => 0.0,
-                            LoopLength::Times => once * f64::from(*times),
+                            LoopLength::Times => {
+                                let shared = crossfade.min(once / 2.0);
+                                (once - shared) * f64::from(*times) + shared
+                            }
                             LoopLength::Seconds => *seconds,
                         };
                         ui.weak(t!("stretch.duration", n = duration(whole)));

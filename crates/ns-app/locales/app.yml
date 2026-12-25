@@ -265,6 +265,126 @@ transport.region:
   fr: "Glissez pour choisir la partie à répéter, ou déplacez ses bords. Double-cliquez pour l’oublier."
   nl: "Sleep om het te herhalen deel te kiezen, of versleep de randen. Dubbelklik om het te vergeten."
 
+transport.record:
+  en: "Record from a microphone"
+  fr: "Enregistrer au micro"
+  nl: "Opnemen met een microfoon"
+
+record.title:
+  en: "Record from a microphone"
+  fr: "Enregistrer au micro"
+  nl: "Opnemen met een microfoon"
+
+record.microphone:
+  en: "Microphone"
+  fr: "Micro"
+  nl: "Microfoon"
+
+record.start:
+  en: "Record"
+  fr: "Enregistrer"
+  nl: "Opnemen"
+
+record.stop:
+  en: "Stop"
+  fr: "Arrêter"
+  nl: "Stoppen"
+
+record.advice:
+  en: "Speak normally: the level should reach the two marks."
+  fr: "Parlez normalement : le niveau doit atteindre les deux repères."
+  nl: "Spreek normaal: het niveau moet de twee streepjes bereiken."
+
+record.too_loud:
+  en: "Too loud: lower the level of the microphone or move back."
+  fr: "Trop fort : baissez le niveau du micro ou reculez."
+  nl: "Te luid: verlaag het niveau van de microfoon of ga verder weg."
+
+record.place:
+  en: "Saved in %{folder}"
+  fr: "Enregistré dans %{folder}"
+  nl: "Opgeslagen in %{folder}"
+
+record.folder:
+  en: "Recordings"
+  fr: "Enregistrements"
+  nl: "Opnames"
+
+record.take:
+  en: "Take"
+  fr: "Prise"
+  nl: "Opname"
+
+record.over:
+  en: "Listen to the project while recording"
+  fr: "Écouter le projet pendant l’enregistrement"
+  nl: "Naar het project luisteren tijdens het opnemen"
+
+record.headphones:
+  en: "Wear headphones, else the microphone records the project too."
+  fr: "Portez un casque, sinon le micro enregistre aussi le projet."
+  nl: "Draag een koptelefoon, anders neemt de microfoon ook het project op."
+
+record.delay:
+  en: "Delay to remove"
+  fr: "Retard à retirer"
+  nl: "Te verwijderen vertraging"
+
+record.measure:
+  en: "Measure"
+  fr: "Mesurer"
+  nl: "Meten"
+
+record.measure_how:
+  en: "To measure it once: volume at half, an earphone held against the microphone."
+  fr: "Pour le mesurer, une seule fois : volume à la moitié, un écouteur tenu contre le micro."
+  nl: "Eén keer meten: volume op de helft, een oorschelp tegen de microfoon."
+
+record.measuring:
+  en: "Beeps are played for five seconds. Keep the earphone against the microphone."
+  fr: "Des bips sont joués pendant cinq secondes. Gardez l’écouteur contre le micro."
+  nl: "Er klinken vijf seconden lang piepjes. Houd de oorschelp tegen de microfoon."
+
+record.measured:
+  en: "Measured: %{delay} ms. It is kept for this microphone."
+  fr: "Mesuré : %{delay} ms. C’est retenu pour ce micro."
+  nl: "Gemeten: %{delay} ms. Dit wordt onthouden voor deze microfoon."
+
+record.not_heard:
+  en: "The beeps were not heard clearly. Raise the volume, bring the earphone closer and try again."
+  fr: "Les bips n’ont pas été entendus assez nettement. Montez le volume, rapprochez l’écouteur et recommencez."
+  nl: "De piepjes waren niet duidelijk genoeg. Zet het volume hoger, houd de oorschelp dichterbij en probeer opnieuw."
+
+record.none:
+  en: "No microphone was found."
+  fr: "Aucun micro n’a été trouvé."
+  nl: "Geen microfoon gevonden."
+
+record.no_access:
+  en: "The microphone cannot be opened."
+  fr: "Le micro ne peut pas être ouvert."
+  nl: "De microfoon kan niet worden geopend."
+
+record.unplugged:
+  en: "The microphone is gone. What was recorded before is kept."
+  fr: "Le micro a disparu. Ce qui a été enregistré avant est gardé."
+  nl: "De microfoon is weg. Wat ervoor is opgenomen, blijft bewaard."
+
+record.write:
+  en: "The recording cannot be written."
+  fr: "L’enregistrement ne peut pas être écrit."
+  nl: "De opname kan niet worden geschreven."
+
+record.lost:
+  en: "The computer was too busy: a few moments are missing."
+  fr: "L’ordinateur était trop occupé : il manque quelques instants."
+  nl: "De computer was te druk: er ontbreken enkele momenten."
+
+record.longest:
+  en: "The recording reached the longest duration and was stopped."
+  fr: "L’enregistrement a atteint la durée maximale et s’est arrêté."
+  nl: "De opname bereikte de maximale duur en is gestopt."
+
 transport.nothing:
   en: "Wire an audio file to an output node"
   fr: "Reliez un fichier audio à un nœud Sortie"
@@ -279,6 +399,156 @@ error.device_lost:
   en: "The audio output was disconnected"
   fr: "La sortie audio a été déconnectée"
   nl: "De verbinding met de audio-uitgang is verbroken"
+
+menu.info:
+  en: "Information and chapters…"
+  fr: "Informations et chapitres…"
+  nl: "Informatie en hoofdstukken…"
+
+menu.batch:
+  en: "Process several files…"
+  fr: "Traiter plusieurs fichiers…"
+  nl: "Meerdere bestanden verwerken…"
+
+menu.batch_hint:
+  en: "Passes each file through this project"
+  fr: "Fait passer chaque fichier par ce projet"
+  nl: "Laat elk bestand door dit project gaan"
+
+batch.title:
+  en: "Process several files"
+  fr: "Traiter plusieurs fichiers"
+  nl: "Meerdere bestanden verwerken"
+
+batch.explain:
+  en: "Each file takes the place of a file of the project, then is exported under its own name."
+  fr: "Chaque fichier prend la place d’un fichier du projet, puis est exporté sous son propre nom."
+  nl: "Elk bestand neemt de plaats in van een bestand van het project en wordt dan onder zijn eigen naam geëxporteerd."
+
+batch.files:
+  en: "Files to process"
+  fr: "Fichiers à traiter"
+  nl: "Te verwerken bestanden"
+
+batch.count:
+  en: "%{n} file(s)"
+  fr: "%{n} fichier(s)"
+  nl: "%{n} bestand(en)"
+
+batch.replaced:
+  en: "In place of"
+  fr: "À la place de"
+  nl: "In plaats van"
+
+batch.empty_node:
+  en: "(node without a file)"
+  fr: "(nœud sans fichier)"
+  nl: "(knooppunt zonder bestand)"
+
+batch.folder:
+  en: "Output folder"
+  fr: "Dossier de sortie"
+  nl: "Uitvoermap"
+
+batch.running:
+  en: "File %{n} of %{total}"
+  fr: "Fichier %{n} sur %{total}"
+  nl: "Bestand %{n} van %{total}"
+
+batch.done:
+  en: "%{n} of %{total} files written in:"
+  fr: "%{n} fichier(s) écrit(s) sur %{total}, dans :"
+  nl: "%{n} van %{total} bestanden geschreven in:"
+
+batch.clipped:
+  en: "%{n} samples too loud were cut off. Lower the level."
+  fr: "%{n} échantillons trop forts ont été coupés. Baissez le niveau."
+  nl: "%{n} te luide samples zijn afgekapt. Verlaag het niveau."
+
+batch.no_file:
+  en: "No Audio file node reaches an Output: there is nothing to replace."
+  fr: "Aucun nœud Fichier audio ne mène à une Sortie : il n’y a rien à remplacer."
+  nl: "Geen knooppunt Audiobestand leidt naar een Uitgang: er is niets te vervangen."
+
+info.title:
+  en: "Information and chapters"
+  fr: "Informations et chapitres"
+  nl: "Informatie en hoofdstukken"
+
+info.name:
+  en: "Title"
+  fr: "Titre"
+  nl: "Titel"
+
+info.artist:
+  en: "Author"
+  fr: "Auteur"
+  nl: "Auteur"
+
+info.album:
+  en: "Album or show"
+  fr: "Album ou émission"
+  nl: "Album of programma"
+
+info.year:
+  en: "Year"
+  fr: "Année"
+  nl: "Jaar"
+
+info.genre:
+  en: "Genre"
+  fr: "Genre"
+  nl: "Genre"
+
+info.comment:
+  en: "Comment"
+  fr: "Commentaire"
+  nl: "Opmerking"
+
+info.chapters:
+  en: "Chapters"
+  fr: "Chapitres"
+  nl: "Hoofdstukken"
+
+info.no_chapters:
+  en: "None yet. Type c where one starts, while listening or paused."
+  fr: "Aucun pour l’instant. Tapez c là où un chapitre commence, pendant l’écoute ou en pause."
+  nl: "Nog geen. Typ c waar er een begint, tijdens het luisteren of in pauze."
+
+info.chapter:
+  en: "Chapter %{n}"
+  fr: "Chapitre %{n}"
+  nl: "Hoofdstuk %{n}"
+
+info.add:
+  en: "Add at the playback position"
+  fr: "Ajouter à la position de lecture"
+  nl: "Toevoegen op de afspeelpositie"
+
+info.go:
+  en: "Go there"
+  fr: "Y aller"
+  nl: "Ga erheen"
+
+info.time_hint:
+  en: "Drag to move it, or click to type a time such as 1:30."
+  fr: "Glissez pour le déplacer, ou cliquez pour taper un temps comme 1:30."
+  nl: "Sleep om het te verplaatsen, of klik om een tijd zoals 1:30 te typen."
+
+info.remove:
+  en: "Remove this chapter"
+  fr: "Supprimer ce chapitre"
+  nl: "Dit hoofdstuk verwijderen"
+
+info.after_end:
+  en: "Starts after the end of the sound: it will not be exported."
+  fr: "Commence après la fin du son : il ne sera pas exporté."
+  nl: "Begint na het einde van het geluid: het wordt niet geëxporteerd."
+
+export.no_chapters:
+  en: "%{format} files do not keep chapters."
+  fr: "Les fichiers %{format} ne gardent pas les chapitres."
+  nl: "%{format}-bestanden bewaren geen hoofdstukken."
 
 menu.export:
   en: "Export…"
@@ -564,6 +834,81 @@ node.limiter:
   en: "Limiter"
   fr: "Limiteur"
   nl: "Limiter"
+
+node.crossfade:
+  en: "Crossfade"
+  fr: "Fondu enchaîné"
+  nl: "Kruisovergang"
+
+concat.crossfade_hint:
+  en: "Each sound fades out while the next one fades in. Up to half of the shorter one."
+  fr: "Chaque son baisse pendant que le suivant monte. Au plus la moitié du plus court."
+  nl: "Elk geluid wordt zachter terwijl het volgende opkomt. Hoogstens de helft van het kortste."
+
+loop.crossfade_hint:
+  en: "The end fades out while the start fades in again, so that the join does not click. Up to half of the sound."
+  fr: "La fin baisse pendant que le début remonte, pour que le raccord ne claque pas. Au plus la moitié du son."
+  nl: "Het einde wordt zachter terwijl het begin weer opkomt, zodat de overgang niet klikt. Hoogstens de helft van het geluid."
+
+node.denoise:
+  en: "Noise reduction"
+  fr: "Réduction de bruit"
+  nl: "Ruisonderdrukking"
+
+denoise.voice:
+  en: "Voice"
+  fr: "Voix"
+  nl: "Stem"
+
+denoise.voice_hint:
+  en: "Keeps the voice and removes everything else."
+  fr: "Garde la voix et retire tout le reste."
+  nl: "Behoudt de stem en verwijdert al het andere."
+
+denoise.print:
+  en: "Print"
+  fr: "Empreinte"
+  nl: "Afdruk"
+
+denoise.print_hint:
+  en: "Removes a steady noise, learned from a part where it is alone."
+  fr: "Retire un bruit régulier, appris dans un passage où il est seul."
+  nl: "Verwijdert een gelijkmatige ruis, geleerd uit een deel waar ze alleen klinkt."
+
+denoise.sensitivity:
+  en: "Sensitivity"
+  fr: "Sensibilité"
+  nl: "Gevoeligheid"
+
+denoise.take:
+  en: "Take the chosen part"
+  fr: "Prendre le passage choisi"
+  nl: "Het gekozen deel nemen"
+
+denoise.take_hint:
+  en: "While listening, type i where the noise is alone and o where it ends, then click here."
+  fr: "Pendant l’écoute, tapez i là où le bruit est seul et o là où il finit, puis cliquez ici."
+  nl: "Typ tijdens het luisteren i waar de ruis alleen klinkt en o waar dat eindigt, en klik dan hier."
+
+denoise.from:
+  en: "Noise alone from"
+  fr: "Bruit seul de"
+  nl: "Alleen ruis van"
+
+denoise.to:
+  en: "to"
+  fr: "à"
+  nl: "tot"
+
+denoise.no_print:
+  en: "No print yet: the sound does not change."
+  fr: "Pas encore d’empreinte : le son ne change pas."
+  nl: "Nog geen afdruk: het geluid verandert niet."
+
+denoise.strength:
+  en: "Strength"
+  fr: "Force"
+  nl: "Sterkte"
 
 node.normalize:
   en: "Normalize"

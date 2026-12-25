@@ -84,6 +84,7 @@ mod tests {
                 })
                 .collect(),
             connections: vec![],
+            ..Graph::default()
         }
     }
 

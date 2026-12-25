@@ -139,6 +139,25 @@ fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectErro
     Ok(())
 }
 
+/// `name`, or `name 2` and so on: the first that `accept` takes.
+pub fn numbered<T>(
+    stem: &str,
+    extension: Option<&str>,
+    mut accept: impl FnMut(&str) -> Option<T>,
+) -> Option<T> {
+    (1..10_000).find_map(|number| {
+        let mut name = stem.to_owned();
+        if number > 1 {
+            name.push_str(&format!(" {number}"));
+        }
+        if let Some(extension) = extension {
+            name.push('.');
+            name.push_str(extension);
+        }
+        accept(&name)
+    })
+}
+
 /// Reads a project. A file that is where the project expects it from its own
 /// folder is preferred to its whole path, which may be that of an older copy.
 pub fn load(path: &Path) -> Result<Graph, ProjectError> {
@@ -225,6 +244,7 @@ mod tests {
                 disabled: false,
             }],
             connections: vec![],
+            ..Graph::default()
         };
         let path = temporary("round-trip.nsound");
         save(&path, &graph).unwrap();
@@ -242,6 +262,7 @@ mod tests {
         let graph = Graph {
             nodes: vec![node],
             connections: vec![],
+            ..Graph::default()
         };
         let path = temporary("disabled.nsound");
         save(&path, &graph).unwrap();
@@ -307,6 +328,7 @@ mod tests {
             })
             .collect(),
             connections: vec![],
+            ..Graph::default()
         };
         let project = old.join("show/p.nsound");
         save(&project, &graph(&old)).unwrap();

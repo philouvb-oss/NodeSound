@@ -24,6 +24,8 @@ pub struct Arguments {
 pub enum Command {
     /// Write the sound or the video of a project to a file
     Render(Render),
+    /// Pass several sounds through a project, one after the other
+    Batch(Batch),
 }
 
 #[derive(clap::Args)]
@@ -35,6 +37,20 @@ pub struct Render {
     /// mp4, webm, mkv or mov for the video
     #[arg(short, long)]
     output: PathBuf,
+    #[command(flatten)]
+    encoding: Encoding,
+    /// Picture quality of mp4 and webm; the sound options above do not apply
+    #[arg(long, value_enum, default_value_t = PictureQuality::High)]
+    quality: PictureQuality,
+    /// Copy the pictures without encoding them again: the video then starts on
+    /// the key picture before the chosen start
+    #[arg(long)]
+    copy: bool,
+}
+
+/// How the sound is written.
+#[derive(clap::Args)]
+struct Encoding {
     /// Sample rate in Hz
     #[arg(long, default_value_t = DEFAULT_SAMPLE_RATE)]
     rate: u32,
@@ -47,13 +63,42 @@ pub struct Render {
     /// Write one channel instead of two
     #[arg(long)]
     mono: bool,
-    /// Picture quality of mp4 and webm; the sound options above do not apply
-    #[arg(long, value_enum, default_value_t = PictureQuality::High)]
-    quality: PictureQuality,
-    /// Copy the pictures without encoding them again: the video then starts on
-    /// the key picture before the chosen start
+}
+
+impl Encoding {
+    fn settings(&self, format: Format) -> Settings {
+        Settings {
+            sample_rate: self.rate,
+            bits: self.bits,
+            bitrate: self.bitrate,
+            mono: self.mono,
+            ..Settings::new(format)
+        }
+    }
+}
+
+#[derive(clap::Args)]
+pub struct Batch {
+    /// Project to pass the files through
+    project: PathBuf,
+    /// Sounds, each taking the place of a file of the project
+    #[arg(required = true)]
+    files: Vec<PathBuf>,
+    /// Folder for the results, named after the files; nothing is overwritten
+    #[arg(short, long)]
+    output: PathBuf,
+    /// wav, flac, mp3, ogg, opus, m4a or aiff
+    #[arg(short, long, default_value = "flac", value_parser = format)]
+    format: Format,
+    /// Name of the file to replace, if the project has several
     #[arg(long)]
-    copy: bool,
+    replace: Option<String>,
+    #[command(flatten)]
+    encoding: Encoding,
+}
+
+fn format(name: &str) -> Result<Format, String> {
+    Format::from_extension(name).map_err(|error| error.to_string())
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -109,13 +154,9 @@ fn render_video(
 }
 
 fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>> {
-    let settings = Settings {
-        sample_rate: arguments.rate,
-        bits: arguments.bits,
-        bitrate: arguments.bitrate,
-        mono: arguments.mono,
-        ..Settings::new(Format::from_path(&arguments.output)?)
-    };
+    let settings = arguments
+        .encoding
+        .settings(Format::from_path(&arguments.output)?);
     let graph = load_project(&arguments.project)?;
     let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)?;
     let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
@@ -123,10 +164,91 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
         &mut plan,
         DEFAULT_SAMPLE_RATE,
         settings,
+        &graph.info,
         &arguments.output,
         &mut |_| true,
     )?;
+    if !graph.info.chapters.is_empty() && !settings.format.keeps_chapters() {
+        eprintln!(
+            "warning: {} files do not keep chapters",
+            settings.format.extension()
+        );
+    }
     Ok(report)
+}
+
+pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
+    let settings = arguments.encoding.settings(arguments.format);
+    settings.check()?;
+    let graph = load_project(&arguments.project)?;
+    let replaced = replaced(&ns_media::replaceable(&graph), arguments.replace.as_deref())?;
+    std::fs::create_dir_all(&arguments.output)
+        .map_err(|error| format!("{}: {error}", arguments.output.display()))?;
+    let batch = ns_media::Batch {
+        graph,
+        replaced,
+        files: arguments.files.clone(),
+        folder: arguments.output.clone(),
+        settings,
+    };
+    let mut failed = 0;
+    for outcome in ns_media::run_batch(&batch, DEFAULT_SAMPLE_RATE, &mut |_, _| true) {
+        let file = outcome.file.display();
+        match outcome.result {
+            Ok((written, report)) => {
+                println!("{file} -> {}", written.display());
+                if report.clipped > 0 {
+                    eprintln!("warning: {file}: {} samples were clipped", report.clipped);
+                }
+            }
+            Err(error) => {
+                failed += 1;
+                if Path::new(&error.path) == outcome.file {
+                    eprintln!("error: {error}");
+                } else {
+                    eprintln!("error: {file}: {error}");
+                }
+            }
+        }
+    }
+    if failed > 0 {
+        let total = arguments.files.len();
+        return Err(format!("{failed} of {total} files could not be processed").into());
+    }
+    Ok(())
+}
+
+/// The file of the project to replace, among those that can be.
+fn replaced(files: &[String], wanted: Option<&str>) -> Result<String, String> {
+    let name = |path: &str| {
+        Path::new(path)
+            .file_name()
+            .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+    };
+    let list = || files.iter().map(|path| name(path)).collect::<Vec<_>>();
+    match (files, wanted) {
+        ([], _) => Err("no audio file of the project is heard".to_owned()),
+        ([only], None) => Ok(only.clone()),
+        (_, None) => Err(format!(
+            "choose the file to replace with --replace: {}",
+            list().join(", ")
+        )),
+        (_, Some(wanted)) => {
+            // By its name, or its path if two have the same name.
+            let mut found = files.iter().filter(|path| *path == wanted);
+            let mut named = files.iter().filter(|path| name(path) == wanted);
+            match (found.next(), named.next(), named.next()) {
+                (Some(path), ..) | (None, Some(path), None) => Ok(path.clone()),
+                (None, Some(_), Some(_)) => Err(format!(
+                    "several files are named {wanted}: give the whole path"
+                )),
+                _ => Err(format!(
+                    "the project does not play {wanted}; it plays: {}",
+                    list().join(", ")
+                )),
+            }
+        }
+    }
 }
 
 /// What the project plays, without its disabled nodes.
