@@ -3,6 +3,8 @@
 //! The audio callback owns a [`Transport`] and is driven through lock-free
 //! queues. Replaced plans are sent back so they are never freed in it.
 
+mod clock;
+mod measure;
 mod record;
 mod wav;
 
@@ -18,7 +20,9 @@ use cpal::{
 use ns_core::{Plan, Transport};
 use rtrb::{Consumer, Producer, RingBuffer};
 
-pub use record::{Microphone, Recorder, Take, microphones};
+pub use clock::Clock;
+pub use measure::measure;
+pub use record::{Microphone, Over, Recorder, Take, microphones};
 
 const COMMANDS: usize = 64;
 const CHANNELS: u16 = 2;
@@ -55,6 +59,7 @@ pub struct Player {
     commands: Producer<Command>,
     retired: Consumer<Box<Plan>>,
     status: Arc<Status>,
+    clock: Arc<Clock>,
     /// Playback stops when this is dropped.
     _stream: cpal::Stream,
 }
@@ -78,10 +83,12 @@ impl Player {
         let status = Arc::new(Status::default());
         let (shared, errors) = (status.clone(), status.clone());
         let mut transport = Transport::new(sample_rate);
+        let clock = Arc::new(Clock::default());
+        let told = clock.clone();
 
         let stream = device.build_output_stream(
             config,
-            move |output: &mut [f32], _| {
+            move |output: &mut [f32], info| {
                 while let Ok(command) = receiver.pop() {
                     match command {
                         Command::Plan(plan) => {
@@ -98,6 +105,15 @@ impl Player {
                     }
                 }
                 transport.process(output, CHANNELS.into());
+                if transport.playing() {
+                    let time = info.timestamp();
+                    let delay = time.playback.duration_since(time.callback);
+                    let frames = (output.len() / usize::from(CHANNELS)) as i64;
+                    let first = transport.position() as i64 - frames;
+                    told.heard(first, sample_rate, delay);
+                } else {
+                    told.clear();
+                }
                 if let Some(old) = transport.take_retired() {
                     // A plan sent for each one handed back: cannot be full.
                     let _ = retire.push(old);
@@ -123,6 +139,7 @@ impl Player {
             commands,
             retired,
             status,
+            clock,
             _stream: stream,
         })
     }
@@ -164,6 +181,11 @@ impl Player {
     #[must_use]
     pub fn set_region(&mut self, region: Option<(u64, u64)>) -> bool {
         self.commands.push(Command::Region(region)).is_ok()
+    }
+
+    /// When the start of the sound was heard, while it plays.
+    pub fn clock(&self) -> Arc<Clock> {
+        self.clock.clone()
     }
 
     pub fn position(&self) -> u64 {

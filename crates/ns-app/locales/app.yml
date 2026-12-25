@@ -315,6 +315,46 @@ record.take:
   fr: "Prise"
   nl: "Opname"
 
+record.over:
+  en: "Listen to the project while recording"
+  fr: "Écouter le projet pendant l’enregistrement"
+  nl: "Naar het project luisteren tijdens het opnemen"
+
+record.headphones:
+  en: "Wear headphones, else the microphone records the project too."
+  fr: "Portez un casque, sinon le micro enregistre aussi le projet."
+  nl: "Draag een koptelefoon, anders neemt de microfoon ook het project op."
+
+record.delay:
+  en: "Delay to remove"
+  fr: "Retard à retirer"
+  nl: "Te verwijderen vertraging"
+
+record.measure:
+  en: "Measure"
+  fr: "Mesurer"
+  nl: "Meten"
+
+record.measure_how:
+  en: "To measure it once: volume at half, an earphone held against the microphone."
+  fr: "Pour le mesurer, une seule fois : volume à la moitié, un écouteur tenu contre le micro."
+  nl: "Eén keer meten: volume op de helft, een oorschelp tegen de microfoon."
+
+record.measuring:
+  en: "Beeps are played for five seconds. Keep the earphone against the microphone."
+  fr: "Des bips sont joués pendant cinq secondes. Gardez l’écouteur contre le micro."
+  nl: "Er klinken vijf seconden lang piepjes. Houd de oorschelp tegen de microfoon."
+
+record.measured:
+  en: "Measured: %{delay} ms. It is kept for this microphone."
+  fr: "Mesuré : %{delay} ms. C’est retenu pour ce micro."
+  nl: "Gemeten: %{delay} ms. Dit wordt onthouden voor deze microfoon."
+
+record.not_heard:
+  en: "The beeps were not heard clearly. Raise the volume, bring the earphone closer and try again."
+  fr: "Les bips n’ont pas été entendus assez nettement. Montez le volume, rapprochez l’écouteur et recommencez."
+  nl: "De piepjes waren niet duidelijk genoeg. Zet het volume hoger, houd de oorschelp dichterbij en probeer opnieuw."
+
 record.none:
   en: "No microphone was found."
   fr: "Aucun micro n’a été trouvé."

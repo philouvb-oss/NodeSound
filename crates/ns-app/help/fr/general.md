@@ -25,6 +25,12 @@ NodeSound monte le son et la vidéo avec des nœuds. Chaque nœud fait une chose
 - Le fichier s'écrit au fur et à mesure : après un arrêt brutal, vous le retrouverez dans ce dossier.
 - Une prise dure au plus trois heures en mono, une heure et demie en stéréo.
 
+## Enregistrer par-dessus le projet
+- Dans la fenêtre d'enregistrement, cochez Écouter le projet pendant l'enregistrement, et portez un casque. L'enregistrement part de la position de lecture ; un passage répété ne l'est pas pendant la prise.
+- La prise arrive avec un nœud Décalage qui la met à sa place. Branchez-le, avec le reste, sur un Mélangeur.
+- Le son met un moment à arriver au casque et à revenir du micro. NodeSound retire ce que le système annonce, mais beaucoup de casques USB ou sans fil ajoutent un retard caché. Mesurez-le une fois : volume à la moitié, un écouteur contre le micro, puis Mesurer. Il est retenu pour ce micro ; mesurez à nouveau si vous changez de casque.
+- Si une voix reste en retard, augmentez le retard à retirer ; si elle est en avance, diminuez-le.
+
 ## Copier des nœuds
 - Un clic sur un nœud, hors de ses réglages, le sélectionne ; Maj et un clic en ajoutent un autre. Maj et un glissement sur le fond sélectionnent ce qu'ils entourent. Un cadre épais entoure les nœuds sélectionnés, qui se déplacent ensemble. Un clic sur le fond désélectionne tout.
 - Ctrl+C copie les nœuds sélectionnés avec leurs réglages et les fils qui les relient, Ctrl+X les coupe, Ctrl+V les colle sous la souris. Ctrl+D les duplique sur place. Suppr les supprime.
