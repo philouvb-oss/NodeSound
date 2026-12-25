@@ -379,6 +379,7 @@ impl Plan {
                 | NodeKind::Mixer { .. }
                 | NodeKind::Splitter
                 | NodeKind::Meter
+                | NodeKind::Loudness
                 | NodeKind::Waveform
                 | NodeKind::Spectrum
                 | NodeKind::Spectrogram

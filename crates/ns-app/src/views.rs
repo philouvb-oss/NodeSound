@@ -11,7 +11,11 @@ use eframe::egui::{
     self, Align2, Color32, ColorImage, FontId, Pos2, Rect, Sense, Shape, Stroke, TextureHandle,
     TextureOptions, Ui, pos2, vec2,
 };
-use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, analysis};
+use ns_core::{
+    AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, analysis,
+    engine::MAX_BLOCK,
+    loudness::{self, HOPS_PER_SECOND, Loudness},
+};
 use rust_i18n::t;
 
 use crate::{
@@ -21,6 +25,8 @@ use crate::{
 
 /// An hour: longer sounds are not shown.
 const MAX_FRAMES: u64 = 3600 * DEFAULT_SAMPLE_RATE as u64;
+/// The loudness is measured without holding the sound: twelve hours.
+const MAX_LOUDNESS_FRAMES: u64 = 12 * MAX_FRAMES;
 const WIDTH: f32 = 320.0;
 const WAVEFORM_COLUMNS: usize = 640;
 const SPECTROGRAM_SIZE: [usize; 2] = [640, 128];
@@ -35,6 +41,10 @@ enum Data {
     },
     Spectrogram {
         image: ColorImage,
+        frames: usize,
+    },
+    Loudness {
+        measured: Loudness,
         frames: usize,
     },
     /// Meters and spectra are measured while drawing.
@@ -71,12 +81,40 @@ pub struct Views {
 pub fn is_view(kind: &NodeKind) -> bool {
     matches!(
         kind,
-        NodeKind::Meter | NodeKind::Waveform | NodeKind::Spectrum | NodeKind::Spectrogram
+        NodeKind::Meter
+            | NodeKind::Loudness
+            | NodeKind::Waveform
+            | NodeKind::Spectrum
+            | NodeKind::Spectrogram
     )
+}
+
+/// Measures the loudness of a plan as it is rendered.
+fn measure(plan: &mut Plan) -> Data {
+    let frames = plan.frames();
+    if frames > MAX_LOUDNESS_FRAMES {
+        return Data::TooLong;
+    }
+    let mut meter = loudness::Meter::new(DEFAULT_SAMPLE_RATE);
+    let (mut left, mut right) = (vec![0.0; MAX_BLOCK], vec![0.0; MAX_BLOCK]);
+    let mut position = 0;
+    while position < frames {
+        let length = (frames - position).min(MAX_BLOCK as u64) as usize;
+        plan.render(position, &mut left[..length], &mut right[..length]);
+        meter.push(&left[..length], &right[..length]);
+        position += length as u64;
+    }
+    Data::Loudness {
+        measured: meter.finish(),
+        frames: frames as usize,
+    }
 }
 
 fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind) -> Option<Data> {
     let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
+    if *kind == NodeKind::Loudness {
+        return Some(measure(&mut plan));
+    }
     let Some(audio) = plan.render_all(DEFAULT_SAMPLE_RATE, MAX_FRAMES) else {
         return Some(Data::TooLong);
     };
@@ -175,12 +213,21 @@ impl Views {
     ) -> Option<i64> {
         let colors = view_colors(kind, colors);
         let (response, painter) = background(ui, kind, colors);
-        let rect = response.rect;
+        // Where the whole sound is shown over the width, in most views.
+        let mut rect = response.rect;
         let message = |text| message(&painter, rect, text, colors);
         let entry = self.entries.get(&id);
         let Some(shown) = entry.and_then(|e| e.shown.as_ref()) else {
             message(t!("view.computing"));
             return None;
+        };
+        // Without sound so far: its file may just have been loaded.
+        let empty = || {
+            if entry.is_some_and(|e| e.job.is_some()) {
+                t!("view.computing")
+            } else {
+                t!("view.no_sound")
+            }
         };
         let now = usize::try_from(time).ok();
         // Frames of the views that show the whole sound over their width.
@@ -189,15 +236,24 @@ impl Views {
             Shown::Data(Data::TooLong) => message(t!("view.too_long")),
             Shown::Data(Data::Waveform { peaks, frames }) => {
                 if *frames == 0 {
-                    message(t!("view.no_sound"));
+                    message(empty());
                 } else {
                     waveform(&painter, rect, peaks, colors);
                     timeline = Some(*frames);
                 }
             }
+            Shown::Data(Data::Loudness { measured, frames }) => {
+                if *frames == 0 {
+                    message(empty());
+                } else {
+                    let now = now.filter(|&t| t <= *frames);
+                    rect = loudness_view(&painter, rect, measured, now, colors);
+                    timeline = Some(*frames);
+                }
+            }
             Shown::Spectrogram { texture, frames } => {
                 if *frames == 0 {
-                    message(t!("view.no_sound"));
+                    message(empty());
                 } else {
                     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                     painter.image(texture.id(), rect, whole, Color32::WHITE);
@@ -259,6 +315,7 @@ fn view_colors(kind: &NodeKind, colors: Colors) -> Colors {
 fn background(ui: &mut Ui, kind: &NodeKind, colors: Colors) -> (egui::Response, egui::Painter) {
     let height = match kind {
         NodeKind::Meter => 52.0,
+        NodeKind::Loudness => 170.0,
         NodeKind::Waveform => 100.0,
         _ => 140.0,
     };
@@ -395,6 +452,124 @@ fn meters(
     );
 }
 
+/// What was measured, then the short-term loudness over time, from -50 to
+/// 0 LUFS, with the integrated one as a line. Returns where the time is shown.
+fn loudness_view(
+    painter: &egui::Painter,
+    rect: Rect,
+    measured: &Loudness,
+    now: Option<usize>,
+    colors: Colors,
+) -> Rect {
+    let number = |level: Option<f32>| {
+        level
+            .filter(|&level| level > -70.0)
+            .map_or_else(|| "−∞".to_owned(), |level| format!("{level:.1}"))
+    };
+    let known = |level: Option<f32>| level.map_or_else(|| "–".to_owned(), |l| format!("{l:.1}"));
+    // The last tenth of a second that is over.
+    let hop = DEFAULT_SAMPLE_RATE as usize / HOPS_PER_SECOND;
+    let current = |levels: &[f32]| {
+        let last = now.and_then(|now| (now / hop).checked_sub(1));
+        number(last.and_then(|last| levels.get(last.min(levels.len().max(1) - 1)).copied()))
+    };
+    let peak = analysis::decibels(measured.true_peak);
+    let rows = [
+        (
+            t!("loudness.integrated"),
+            format!("{} LUFS", number(measured.integrated)),
+            colors.text,
+        ),
+        (
+            t!("loudness.range"),
+            format!("{} LU", known(measured.range)),
+            colors.text,
+        ),
+        (
+            t!("loudness.true_peak"),
+            format!("{} dBTP", number(Some(peak))),
+            if peak > 0.0 {
+                colors.too_loud
+            } else {
+                colors.text
+            },
+        ),
+        (
+            t!("loudness.short_term"),
+            format!(
+                "{}   max {} LUFS",
+                current(&measured.short_term),
+                known(measured.highest_short_term())
+            ),
+            colors.text,
+        ),
+        (
+            t!("loudness.momentary"),
+            format!(
+                "{}   max {} LUFS",
+                current(&measured.momentary),
+                known(measured.highest_momentary())
+            ),
+            colors.text,
+        ),
+    ];
+    let mut top = rect.top() + 4.0;
+    for (label, value, color) in rows {
+        let left = pos2(rect.left() + 6.0, top);
+        painter.text(
+            left,
+            Align2::LEFT_TOP,
+            label,
+            FontId::proportional(11.0),
+            colors.weak_text,
+        );
+        painter.text(
+            pos2(rect.right() - 6.0, top),
+            Align2::RIGHT_TOP,
+            value,
+            FontId::monospace(11.0),
+            color,
+        );
+        top += 15.0;
+    }
+
+    let area = Rect::from_min_max(pos2(rect.left(), top + 4.0), rect.max);
+    let y = |level: f32| area.bottom() - area.height() * ((level + 50.0) / 50.0).clamp(0.0, 1.0);
+    for level in [-40.0, -30.0, -20.0, -10.0] {
+        painter.line_segment(
+            [pos2(area.left(), y(level)), pos2(area.right(), y(level))],
+            Stroke::new(1.0, colors.grid),
+        );
+        painter.text(
+            pos2(area.left() + 2.0, y(level)),
+            Align2::LEFT_BOTTOM,
+            format!("{level:.0}"),
+            FontId::monospace(9.0),
+            colors.weak_text,
+        );
+    }
+    let levels = &measured.short_term;
+    let columns = (area.width() as usize).min(levels.len());
+    // The loudest of each column, so that nothing is missed.
+    let points: Vec<Pos2> = (0..columns)
+        .map(|column| {
+            let end = (column + 1) * levels.len() / columns;
+            let part = &levels[column * levels.len() / columns..end];
+            let level = part.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let x = area.left() + area.width() * end as f32 / levels.len() as f32;
+            pos2(x, y(level))
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(1.5, colors.signal)));
+    if let Some(level) = measured.integrated {
+        painter.line_segment(
+            [pos2(area.left(), y(level)), pos2(area.right(), y(level))],
+            Stroke::new(1.0, colors.text),
+        );
+    }
+    area
+}
+
 /// Level over a logarithmic frequency axis, from -90 to 0 dB.
 fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32], colors: Colors) {
     let decade = (analysis::HIGHEST_HERTZ / analysis::LOWEST_HERTZ).ln();
@@ -481,7 +656,12 @@ mod tests {
     fn computes_every_view_and_follows_changes() {
         let ctx = egui::Context::default();
         let mut views = Views::default();
-        for kind in [NodeKind::Meter, NodeKind::Waveform, NodeKind::Spectrogram] {
+        for kind in [
+            NodeKind::Meter,
+            NodeKind::Loudness,
+            NodeKind::Waveform,
+            NodeKind::Spectrogram,
+        ] {
             let (graph, clips) = graph(kind);
             wait(&mut views, &graph, &clips, &ctx);
             assert!(views.entries[&1].shown.is_some());

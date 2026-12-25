@@ -100,6 +100,7 @@ Solarized light or high contrast.
 | Noise | White or pink noise |
 | LFO | A slow wave that drives a setting |
 | Envelope | Attack, decay, sustain and release, to drive a setting |
+| Loudness (LUFS) | Measures the loudness, its range and the true peak, as platforms do |
 | Meters, Waveform, Spectrum, Spectrogram | Pass the sound through and show it; click a waveform or spectrogram to move there |
 | Output | What is heard and exported as audio |
 | Video output | A video and its mixed sound: heard instead of the outputs, and as long as the pictures |

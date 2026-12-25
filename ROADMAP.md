@@ -40,3 +40,4 @@
 - [x] 37. Noise gate node
 - [x] 38. Ducking node
 - [x] 39. De-esser node
+- [x] 40. Loudness node: LUFS, range and true peak
