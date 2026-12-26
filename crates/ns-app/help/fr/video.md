@@ -16,3 +16,5 @@ Lit un fichier vidéo et en garde la partie choisie, avec ses images et son son.
 
 ## Exemple
 Image de la Vidéo > image de la Sortie vidéo, et son de la Vidéo > Gain > son de la Sortie vidéo.
+
+Pour garder un passage en fichier audio avec sa pochette : Fichier > Nouveau depuis un modèle > Vidéo vers audio avec pochette.

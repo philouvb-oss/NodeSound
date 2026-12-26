@@ -18,6 +18,9 @@ use rust_i18n::t;
 
 use crate::{crash, format::duration};
 
+/// Of the name offered for a file, in characters: systems take 255 bytes.
+const LONGEST_NAME: usize = 60;
+
 /// A running export.
 struct Job {
     path: PathBuf,
@@ -111,7 +114,8 @@ impl Drop for Job {
 }
 
 enum Window {
-    Settings(Plan, Info),
+    /// The sound, what is said of it, and whether it is that of a video.
+    Settings(Plan, Info, bool),
     /// The job, and where a copy of the pictures would start, once asked:
     /// none inside if it cannot be found.
     Video(VideoJob, Option<Option<f64>>),
@@ -124,6 +128,8 @@ pub struct Export {
     window: Option<Window>,
     /// Remembered from one export to the next.
     settings: Option<Settings>,
+    /// The same, for the sound of videos.
+    soundtrack_settings: Option<Settings>,
     video_settings: Option<VideoSettings>,
 }
 
@@ -132,9 +138,10 @@ impl Export {
         self.window.is_some()
     }
 
-    /// Opens the settings for the sound as it is now.
-    pub fn open(&mut self, plan: Plan, info: Info) {
-        self.window = Some(Window::Settings(plan, info));
+    /// Opens the settings for the sound as it is now. `from_video` tells whether
+    /// that of a video is heard in it.
+    pub fn open(&mut self, plan: Plan, info: Info, from_video: bool) {
+        self.window = Some(Window::Settings(plan, info, from_video));
     }
 
     /// Opens the settings for the video as it is now.
@@ -151,16 +158,21 @@ impl Export {
         let Some(window) = self.window.take() else {
             return;
         };
-        let settings = self.settings.get_or_insert(Settings::new(Format::Flac));
         let id = egui::Id::unique("export");
         self.window = match window {
-            Window::Settings(plan, info) => {
+            Window::Settings(plan, info, from_video) => {
+                let settings = if from_video {
+                    &mut self.soundtrack_settings
+                } else {
+                    &mut self.settings
+                };
+                let settings = settings.get_or_insert_with(|| first_settings(from_video));
                 let response =
                     egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings, &info));
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
-                        match choose_file(Target::Audio(settings.format), project) {
+                        match choose_file(Target::Audio(settings.format), project, &info) {
                             Some(Ok(path)) => {
                                 let mut plan = plan;
                                 Some(Window::Running(Job::start(
@@ -175,12 +187,12 @@ impl Export {
                                 )))
                             }
                             Some(Err(message)) => Some(Window::Message(message)),
-                            None => Some(Window::Settings(plan, info)),
+                            None => Some(Window::Settings(plan, info, from_video)),
                         }
                     }
                     Some(false) => None,
                     None if response.should_close() => None,
-                    None => Some(Window::Settings(plan, info)),
+                    None => Some(Window::Settings(plan, info, from_video)),
                 }
             }
             Window::Video(mut job, mut key) => {
@@ -202,7 +214,8 @@ impl Export {
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
-                        match choose_file(Target::Video(settings.format), project) {
+                        match choose_file(Target::Video(settings.format), project, &Info::default())
+                        {
                             Some(Ok(path)) => Some(Window::Running(Job::start(
                                 path,
                                 ctx.clone(),
@@ -244,6 +257,19 @@ impl Export {
                 (!closed).then_some(Window::Message(message))
             }
         };
+    }
+}
+
+/// The settings first offered. The sound of a downloaded video is compressed
+/// already: it gains nothing from a lossless file.
+pub fn first_settings(from_video: bool) -> Settings {
+    if from_video {
+        Settings {
+            bitrate: 320,
+            ..Settings::new(Format::Mp3)
+        }
+    } else {
+        Settings::new(Format::Flac)
     }
 }
 
@@ -439,11 +465,38 @@ impl Target {
     }
 }
 
-fn choose_file(target: Target, project: Option<&Path>) -> Option<Result<PathBuf, String>> {
+/// The name offered for the file, without its extension: that of the project,
+/// else `Artist - Title`.
+fn stem(project: Option<&Path>, info: &Info) -> String {
+    if let Some(name) = project.and_then(Path::file_stem) {
+        return name.to_string_lossy().into_owned();
+    }
+    let known = [&info.artist, &info.title].map(|text| text.trim());
+    let known: Vec<_> = known.into_iter().filter(|text| !text.is_empty()).collect();
+    // What some systems or players refuse in names.
+    let refused = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+    let name: String = known
+        .join(" - ")
+        .chars()
+        .map(|c| if refused(c) { '_' } else { c })
+        .take(LONGEST_NAME)
+        .collect();
+    // A leading dot would hide the file.
+    let name = name.trim_start_matches('.').trim();
+    if name.is_empty() {
+        "nodesound".into()
+    } else {
+        name.into()
+    }
+}
+
+fn choose_file(
+    target: Target,
+    project: Option<&Path>,
+    info: &Info,
+) -> Option<Result<PathBuf, String>> {
     let extension = target.extension();
-    let stem = project
-        .and_then(Path::file_stem)
-        .map_or_else(|| "nodesound".into(), |s| s.to_string_lossy().into_owned());
+    let stem = stem(project, info);
     let mut dialog = rfd::FileDialog::new()
         .add_filter(extension, &[extension])
         .set_file_name(format!("{stem}.{extension}"));
@@ -474,6 +527,30 @@ fn with_extension(path: PathBuf, target: Target) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offers_a_name_and_settings() {
+        let info = |artist: &str, title: &str| Info {
+            artist: artist.into(),
+            title: title.into(),
+            ..Info::default()
+        };
+        let named = |artist, title| stem(None, &info(artist, title));
+        assert_eq!(named("AC/DC", "Who? Me"), "AC_DC - Who_ Me");
+        assert_eq!(named("", "Title"), "Title");
+        assert_eq!(named(" ", ""), "nodesound");
+        assert_eq!(named("", "...hidden"), "hidden");
+        assert!(named("", &"é".repeat(500)).len() < 200);
+        let project = Path::new("/p/My song.nsound");
+        assert_eq!(stem(Some(project), &info("A", "B")), "My song");
+
+        let video = first_settings(true);
+        assert_eq!((video.format, video.bitrate), (Format::Mp3, 320));
+        assert_eq!(first_settings(false).format, Format::Flac);
+        for from_video in [true, false] {
+            first_settings(from_video).check().unwrap();
+        }
+    }
 
     #[test]
     fn completes_file_names() {

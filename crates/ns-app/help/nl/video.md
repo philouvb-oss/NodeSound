@@ -16,3 +16,5 @@ Leest een videobestand en houdt het gekozen deel over, met beeld en geluid.
 
 ## Voorbeeld
 Beeld van de Video > beeld van de Video-uitgang, en geluid van de Video > Versterking > geluid van de Video-uitgang.
+
+Om een deel als audiobestand met hoes te bewaren: het sjabloon Video naar audio met hoes, in het menu Bestand.
