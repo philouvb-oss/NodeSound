@@ -4,6 +4,7 @@ mod cli;
 mod clipboard;
 mod collect;
 mod convert;
+mod cover;
 mod crash;
 mod cutter;
 mod export;

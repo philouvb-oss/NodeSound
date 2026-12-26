@@ -1371,19 +1371,39 @@ video.end:
   nl: "Einde"
 
 video.cut:
-  en: "Cut in a large window…"
-  fr: "Couper en grand…"
-  nl: "In een groot venster knippen…"
+  en: "Cut and take the cover…"
+  fr: "Couper et prendre la pochette…"
+  nl: "Knippen en de hoes nemen…"
 
 video.cut_title:
   en: "Cut the video"
   fr: "Couper la vidéo"
   nl: "De video knippen"
 
+cover.use:
+  en: "Use as the cover"
+  fr: "Utiliser comme pochette"
+  nl: "Als hoes gebruiken"
+
+cover.file:
+  en: "cover"
+  fr: "pochette"
+  nl: "hoes"
+
+cover.failed:
+  en: "The cover could not be taken from the video."
+  fr: "La pochette n’a pas pu être prise dans la vidéo."
+  nl: "De hoes kon niet uit de video genomen worden."
+
+cover.elsewhere:
+  en: "The folder of the video cannot be written to: where should the cover go?"
+  fr: "Impossible d’écrire dans le dossier de la vidéo : où ranger la pochette ?"
+  nl: "In de map van de video kan niet geschreven worden: waar moet de hoes komen?"
+
 video.cut_hint:
-  en: "Drag the two handles to choose the part to keep. The wheel zooms, with Shift it moves along, and a double click shows everything."
-  fr: "Glissez les deux poignées pour choisir la partie à garder. La molette agrandit, avec Maj elle fait défiler, et un double clic montre tout."
-  nl: "Versleep de twee grepen om het deel te kiezen dat blijft. Het wiel zoomt, met Shift schuift het op, en dubbelklikken toont alles."
+  en: "Sound: the handles choose the part to keep, the wheel zooms, a double click shows everything. Picture: the square becomes the cover."
+  fr: "Son : les poignées choisissent la partie à garder, la molette agrandit, un double clic montre tout. Image : le carré devient la pochette."
+  nl: "Geluid: de grepen kiezen wat blijft, het wiel zoomt, dubbelklikken toont alles. Beeld: het vierkant wordt de hoes."
 
 video.not_heard:
   en: "Wire the sound of the video to an output to listen to it"

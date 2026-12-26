@@ -1,6 +1,8 @@
-//! The large window that chooses which part of a video to keep.
+//! The large window that chooses which part of a video to keep, and takes the
+//! cover from its pictures.
 
 use std::{
+    path::Path,
     sync::{
         Arc,
         mpsc::{Receiver, channel},
@@ -10,12 +12,14 @@ use std::{
 
 use eframe::egui::{self, Id, Rect, Response, Sense, Stroke, Ui, pos2, vec2};
 use egui_snarl::NodeId;
-use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, analysis::Peaks};
+use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Info, analysis::Peaks};
 use ns_media::{Clip, VideoInfo};
 use rust_i18n::t;
 
 use crate::{
+    cover::{Frame, Take, name_after},
     format::duration,
+    info::Shown,
     library::State,
     playback::Playback,
     theme::Colors,
@@ -31,6 +35,8 @@ const PICTURE: [u32; 2] = [1280, 720];
 const LOWEST: f32 = 120.0;
 /// Height of the waveform with its scale.
 const WAVEFORM: f32 = 110.0;
+/// Side of the cover, in points.
+const COVER: f32 = 48.0;
 const COLUMNS: usize = 1000;
 /// The least that is shown of the sound, in frames.
 const SHORTEST: f64 = RATE / 2.0;
@@ -43,6 +49,7 @@ struct Source {
     /// Tells whether the file was read again.
     audio: Arc<AudioBuffer>,
     pictures: Entry,
+    frame: Frame,
     computing: Receiver<Peaks>,
     peaks: Option<Peaks>,
     /// The part of the sound that is shown.
@@ -52,7 +59,7 @@ struct Source {
 }
 
 impl Source {
-    fn new(path: &str, audio: &Arc<AudioBuffer>, ctx: &egui::Context) -> Self {
+    fn new(path: &str, audio: &Arc<AudioBuffer>, info: &VideoInfo, ctx: &egui::Context) -> Self {
         let (send, computing) = channel();
         let (sound, repaint) = (audio.clone(), ctx.clone());
         thread::spawn(move || {
@@ -65,6 +72,7 @@ impl Source {
             path: path.to_owned(),
             audio: audio.clone(),
             pictures: Entry::new(path, PICTURE, ctx.clone()),
+            frame: Frame::new(info.width, info.height),
             computing,
             peaks: None,
             span: Span::whole(audio.frames()),
@@ -162,11 +170,34 @@ impl Source {
     }
 }
 
+/// The cover of the project, as it is now.
+fn cover(ui: &mut Ui, path: &str, shown: &mut Option<Shown>) {
+    if shown.as_ref().is_none_or(|shown| shown.path != path) {
+        *shown = Some(Shown::read(path, ui.ctx()));
+    }
+    match shown.as_ref().map(|shown| &shown.image) {
+        Some(Ok((texture, ..))) => {
+            ui.add(egui::Image::new(texture).max_size([COVER; 2].into()));
+        }
+        _ => {
+            ui.colored_label(ui.visuals().warn_fg_color, "⚠")
+                .on_hover_text(t!("info.cover_unreadable"));
+        }
+    }
+    let name = Path::new(path).file_name().unwrap_or_default();
+    ui.add(egui::Label::new(name.to_string_lossy()).truncate())
+        .on_hover_text(path);
+}
+
 pub struct Cutter {
     node: Option<NodeId>,
     /// The window must come in front of the others.
     raise: bool,
     source: Option<Source>,
+    /// Goes on when the window is closed.
+    take: Take,
+    /// The cover as last read.
+    cover: Option<Shown>,
     /// Height of what is under the picture, when last drawn.
     below: f32,
 }
@@ -177,8 +208,10 @@ impl Default for Cutter {
             node: None,
             raise: false,
             source: None,
+            take: Take::default(),
+            cover: None,
             // About right: else the window would first open too high.
-            below: WAVEFORM + 50.0,
+            below: WAVEFORM + 130.0,
         }
     }
 }
@@ -190,11 +223,24 @@ impl Cutter {
         }
         self.node = Some(node);
         self.raise = true;
+        // The file may have changed.
+        self.cover = None;
     }
 
     pub fn close(&mut self) {
         self.node = None;
         self.source = None;
+    }
+
+    /// Forgets the project, with the cover being taken for it.
+    pub fn reset(&mut self) {
+        self.close();
+        self.take = Take::default();
+    }
+
+    /// Puts the cover that was taken in the project. Fails if there is none.
+    pub fn poll(&mut self, about: &mut Info) -> Result<(), String> {
+        self.take.poll(about)
     }
 
     /// The node being cut, if the window is open.
@@ -209,6 +255,7 @@ impl Cutter {
         ctx: &egui::Context,
         (path, start, end): (&str, &mut f64, &mut Option<f64>),
         state: &State,
+        about: &mut Info,
         playback: &mut Playback,
         colors: Colors,
     ) -> Result<(), String> {
@@ -217,15 +264,16 @@ impl Cutter {
         let window = egui::Window::new(t!("video.cut_title"))
             .id(Id::unique("cutter"))
             .open(&mut open)
-            .default_size([860.0, 600.0])
-            .default_pos([160.0, 50.0])
+            .default_size([860.0, 670.0])
+            .default_pos([160.0, 40.0])
             .show(ctx, |ui| match state {
                 State::Ready(Clip {
                     audio,
                     video: Some(info),
                     ..
                 }) => {
-                    result = self.cut(ui, (path, start, end), audio, info, playback, colors);
+                    let video = (audio, info);
+                    result = self.cut(ui, (path, start, end), video, about, playback, colors);
                 }
                 State::Loading => {
                     ui.spinner();
@@ -249,14 +297,15 @@ impl Cutter {
         &mut self,
         ui: &mut Ui,
         (path, start, end): (&str, &mut f64, &mut Option<f64>),
-        audio: &Arc<AudioBuffer>,
-        info: &VideoInfo,
+        (audio, info): (&Arc<AudioBuffer>, &VideoInfo),
+        about: &mut Info,
         playback: &mut Playback,
         colors: Colors,
     ) -> Result<(), String> {
         let known = |s: &Source| s.path == path && Arc::ptr_eq(&s.audio, audio);
         if !self.source.as_ref().is_some_and(known) {
-            self.source = Some(Source::new(path, audio, ui.ctx()));
+            self.source = Some(Source::new(path, audio, info, ui.ctx()));
+            name_after(about, path);
         }
         let (Some(source), Some(node)) = (&mut self.source, self.node) else {
             return Ok(());
@@ -272,7 +321,9 @@ impl Cutter {
         let room = ui.available_size();
         let height = (room.y - self.below).max(LOWEST);
         let (screen, _) = ui.allocate_exact_size(vec2(room.x, height), Sense::hover());
-        source.pictures.paint(ui, screen);
+        if let Some(picture) = source.pictures.paint(ui, screen) {
+            source.frame.show(ui, picture);
+        }
 
         let playing = playback.playing() && offset.is_some();
         let times = (&mut *start, &mut *end);
@@ -295,7 +346,34 @@ impl Cutter {
             let (from, stop) = selection(*start, *end, length);
             ui.weak(t!("video.selected", n = duration(stop - from)));
         });
-        ui.weak(t!("video.cut_hint"));
+        ui.horizontal(|ui| {
+            for (label, text) in [
+                ("info.artist", &mut about.artist),
+                ("info.name", &mut about.title),
+            ] {
+                let label = ui.label(t!(label));
+                ui.add(egui::TextEdit::singleline(text).desired_width(250.0))
+                    .labelled_by(label.id);
+            }
+        });
+        let square = source.frame.square;
+        ui.horizontal(|ui| {
+            // The same height with or without a cover.
+            ui.set_min_height(COVER);
+            let button = egui::Button::new(t!("cover.use"));
+            if ui.add_enabled(!self.take.running(), button).clicked() {
+                let time = source.pictures.picture_time();
+                self.take.start(path, time, square, ui.ctx());
+            }
+            let side = square.side.round();
+            ui.weak(format!("{side} × {side}"));
+            if self.take.running() {
+                ui.spinner();
+            } else if !about.cover.is_empty() {
+                cover(ui, &about.cover, &mut self.cover);
+            }
+        });
+        ui.add(egui::Label::new(egui::RichText::new(t!("video.cut_hint")).weak()).truncate());
         self.below = ui.min_rect().bottom() - screen.bottom();
         result
     }
@@ -337,6 +415,7 @@ mod tests {
         let mut cutter = Cutter::default();
         cutter.open(NodeId(0));
         let mut playback = Playback::default();
+        let mut about = Info::default();
         let (mut start, mut end) = (0.0, None);
         let mut frame = |events: Vec<egui::Event>| {
             let input = egui::RawInput {
@@ -347,7 +426,14 @@ mod tests {
             let mut output = ctx.run_ui(input, |ui| {
                 let part = ("/nonexistent.mp4", &mut start, &mut end);
                 cutter
-                    .show(ui.ctx(), part, &state, &mut playback, Colors::DARK)
+                    .show(
+                        ui.ctx(),
+                        part,
+                        &state,
+                        &mut about,
+                        &mut playback,
+                        Colors::DARK,
+                    )
                     .unwrap();
             });
             output.textures_delta.clear();
@@ -365,7 +451,7 @@ mod tests {
         let (.., area, below) = frame(vec![]);
         assert_eq!(area, settled, "the window grows by itself");
         assert!(SCREEN.contains_rect(area), "{area:?}");
-        assert!(area.height() < 660.0, "{area:?}");
+        assert!(area.height() < 730.0, "{area:?}");
 
         // The waveform is as wide as the window, without its margins.
         let margin = ctx.global_style().spacing.window_margin;

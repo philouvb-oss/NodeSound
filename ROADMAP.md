@@ -62,3 +62,4 @@
 - [x] 59. AppImage that update tools can update
 - [x] 60. Review of long sounds, large projects, damaged files, full disks and old projects (v1.0.0)
 - [x] 61. Large window to cut a video
+- [x] 62. Cover taken from a video, colours of high definition videos

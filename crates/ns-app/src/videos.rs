@@ -145,6 +145,11 @@ impl Entry {
         }
     }
 
+    /// The time of the picture shown, or soon to be.
+    pub fn picture_time(&self) -> f64 {
+        self.asked.unwrap_or(0.0)
+    }
+
     /// Asks for the picture to show in the selected part: the one played when
     /// playback moves, else the one the cursor was put on. Returns its time.
     pub fn follow(
@@ -180,8 +185,10 @@ impl Entry {
         shown
     }
 
-    /// Draws the picture in the middle of `screen`.
-    pub fn paint(&self, ui: &Ui, screen: Rect) {
+    /// Draws the picture in the middle of `screen`. Returns where it is, once
+    /// there is one.
+    pub fn paint(&self, ui: &Ui, screen: Rect) -> Option<Rect> {
+        let mut place = None;
         ui.painter().rect_filled(screen, 2.0, Color32::BLACK);
         if let Some(texture) = &self.texture {
             let size = texture.size_vec2();
@@ -189,6 +196,7 @@ impl Entry {
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
             let at = Rect::from_center_size(screen.center(), size);
             ui.painter().image(texture.id(), at, uv, Color32::WHITE);
+            place = Some(at);
         }
         if self.failed {
             // Over the picture, so that nothing below moves.
@@ -200,6 +208,7 @@ impl Entry {
                 ui.visuals().error_fg_color,
             );
         }
+        place
     }
 
     /// Moves the handle that the pointer holds in a timeline, where `x` tells

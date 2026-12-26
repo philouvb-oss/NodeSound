@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc};
 
 use ffmpeg_next::{
     self as ffmpeg, Rational, codec, format, format::Pixel, frame, media, software::scaling,
-    threading,
+    threading, util::color,
 };
 use ns_core::AudioBuffer;
 
@@ -62,6 +62,21 @@ impl Picture {
     }
 }
 
+/// Red, green and blue from the limited range of high definition (BT.709): the
+/// scaler would take them for standard definition, with other greens and reds.
+fn high_definition(y: u8, cb: u8, cr: u8) -> [u8; 3] {
+    let y = (f32::from(y) - 16.0) * (255.0 / 219.0);
+    let chroma = |value: u8| (f32::from(value) - 128.0) * (255.0 / 224.0);
+    let (cb, cr) = (chroma(cb), chroma(cr));
+    // `as` keeps them between 0 and 255.
+    [
+        y + 1.5748 * cr,
+        y - 0.187_324 * cb - 0.468_124 * cr,
+        y + 1.8556 * cb,
+    ]
+    .map(|value| value.round() as u8)
+}
+
 /// The video track of a file: not a cover picture attached to music.
 pub(crate) fn video_stream(
     input: &format::context::Input,
@@ -102,8 +117,8 @@ pub(crate) struct Decoded {
     pub(crate) frame: frame::Video,
 }
 
-/// The pixel format and sizes a scaler was built for.
-type Scaling = (Pixel, u32, u32, u32, u32);
+/// The pixel formats and sizes a scaler was built for.
+type Scaling = (Pixel, Pixel, u32, u32, u32, u32);
 
 /// Reads pictures of a video at chosen times.
 pub struct Reader {
@@ -293,8 +308,11 @@ impl Reader {
             .min(1.0);
         let size = |length: u32| ((f64::from(length) * ratio).round() as u32).max(1);
         let (to_width, to_height) = (size(frame.width()), size(frame.height()));
+        let high = frame.color_space() == color::Space::BT709;
+        let to = if high { Pixel::YUV444P } else { Pixel::RGB24 };
         let key = (
             frame.format(),
+            to,
             frame.width(),
             frame.height(),
             to_width,
@@ -305,7 +323,7 @@ impl Reader {
                 frame.format(),
                 frame.width(),
                 frame.height(),
-                Pixel::RGB24,
+                to,
                 to_width,
                 to_height,
                 scaling::Flags::BILINEAR,
@@ -317,17 +335,22 @@ impl Reader {
         };
         let mut output = frame::Video::empty();
         scaler.run(frame, &mut output)?;
-        let row = to_width as usize * 3;
-        let rgb = output
-            .data(0)
-            .chunks(output.stride(0))
-            .take(to_height as usize)
-            .flat_map(|line| &line[..row])
-            .copied()
-            .collect();
+        let (columns, rows) = (to_width as usize, to_height as usize);
+        let lines = |plane: usize, length: usize| {
+            let lines = output.data(plane).chunks(output.stride(plane));
+            lines.take(rows).flat_map(move |line| &line[..length])
+        };
+        let rgb = if high {
+            let planes = lines(0, columns).zip(lines(1, columns).zip(lines(2, columns)));
+            planes
+                .flat_map(|(&y, (&cb, &cr))| high_definition(y, cb, cr))
+                .collect()
+        } else {
+            lines(0, columns * 3).copied().collect()
+        };
         let picture = Picture {
-            width: to_width as usize,
-            height: to_height as usize,
+            width: columns,
+            height: rows,
             rgb,
         };
         Ok(picture.turned(turns))
