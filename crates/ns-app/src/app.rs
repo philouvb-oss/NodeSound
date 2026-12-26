@@ -1130,7 +1130,12 @@ impl App {
         } else if plan.frames() == 0 {
             self.export.refuse(t!("export.nothing").into_owned());
         } else {
-            self.export.open(plan, graph.info);
+            // With what is upstream of the nodes rendered ahead.
+            let from_video = plan
+                .sources()
+                .flat_map(|id| graph.upstream(id).nodes)
+                .any(|node| matches!(node.kind, NodeKind::Video { .. }));
+            self.export.open(plan, graph.info, from_video);
         }
     }
 

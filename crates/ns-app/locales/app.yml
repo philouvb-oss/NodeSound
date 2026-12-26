@@ -200,6 +200,16 @@ template.video:
   fr: "Son d’une vidéo"
   nl: "Geluid van een video"
 
+template.soundtrack:
+  en: "Video to audio with a cover"
+  fr: "Vidéo vers audio avec pochette"
+  nl: "Video naar audio met hoes"
+
+template.soundtrack_hint:
+  en: "A part of a music video, with a picture of it as the cover"
+  fr: "Un passage d’une vidéo musicale, avec une de ses images en pochette"
+  nl: "Een deel van een muziekvideo, met een beeld ervan als hoes"
+
 template.video_hint:
   en: "The voice of a video made clean and even"
   fr: "La voix d’une vidéo, nettoyée et régulière"

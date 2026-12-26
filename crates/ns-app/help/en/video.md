@@ -16,3 +16,5 @@ Reads a video file and keeps the part you choose, with its pictures and its soun
 
 ## Example
 Video picture > Video output picture, and Video sound > Gain > Video output sound.
+
+To keep a part as an audio file with its cover: File > New from a template > Video to audio with a cover.
