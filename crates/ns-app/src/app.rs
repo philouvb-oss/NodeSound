@@ -263,7 +263,7 @@ impl App {
         self.library.clear();
         self.views.clear();
         self.videos.clear();
-        self.cutter.close();
+        self.cutter.reset();
         self.stretches.clear();
         self.playback.stop();
         self.playback.clear_region();
@@ -1063,6 +1063,9 @@ impl App {
 
     /// Shows the window that cuts a video, while its node is there.
     fn cut_video(&mut self, ctx: &egui::Context) {
+        if let Err(error) = self.cutter.poll(&mut self.info) {
+            self.error = Some(error);
+        }
         let Some(node) = self.cutter.node() else {
             return;
         };
@@ -1074,9 +1077,9 @@ impl App {
         let state = self.library.get(path, true, ctx);
         let colors = self.theme.colors(ctx);
         let part = (path.as_str(), start, end);
-        if let Err(error) = self
-            .cutter
-            .show(ctx, part, state, &mut self.playback, colors)
+        if let Err(error) =
+            self.cutter
+                .show(ctx, part, state, &mut self.info, &mut self.playback, colors)
         {
             self.error = Some(error);
         }

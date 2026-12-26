@@ -8,8 +8,8 @@ use std::{
 
 use ns_core::{Connection, Graph, Node, NodeKind, Port};
 use ns_media::{
-    MediaError, Picture, Quality, Reader, VideoFormat, VideoJob, VideoSettings, export_video,
-    load_video, load_video_sources,
+    Cover, MediaError, Picture, Quality, Reader, Square, VideoFormat, VideoJob, VideoSettings,
+    cover_from_video, export_video, load_video, load_video_sources,
 };
 
 const RATE: u32 = 48_000;
@@ -131,6 +131,75 @@ fn turns_pictures_the_way_the_file_asks() {
         assert_eq!(colour(&picture, 2, 2), first, "{degrees}");
         assert_eq!(colour(&picture, x, y), last, "{degrees}");
     }
+}
+
+#[test]
+fn high_definition_keeps_its_colours() {
+    let directory = Directory::new("bt709");
+    let video = directory.generate(
+        "hd.mp4",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=0x30B050:s=64x64:d=1",
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+            "-colorspace",
+            "bt709",
+            "-color_primaries",
+            "bt709",
+            "-color_trc",
+            "bt709",
+        ],
+    );
+    let picture = Reader::open(&video).unwrap().picture(0.0, 64, 64).unwrap();
+    for (found, wanted) in picture.rgb[..3].iter().zip([0x30u8, 0xB0, 0x50]) {
+        assert!(found.abs_diff(wanted) <= 3, "{:?}", &picture.rgb[..3]);
+    }
+}
+
+#[test]
+fn takes_a_square_cover_from_a_video() {
+    let directory = Directory::new("take-cover");
+    // Red, then blue on the left and green on the right.
+    let scenes = "color=red:s=640x360:r=10:d=1[a];color=blue:s=320x360:r=10:d=1[b];\
+                  color=lime:s=320x360:r=10:d=1[c];[b][c]hstack[d];[a][d]concat";
+    let flat = directory.generate("flat.mp4", &["-f", "lavfi", "-i", scenes]);
+    let turned = directory.generate(
+        "turned.mp4",
+        &[
+            "-display_rotation",
+            "-90",
+            "-i",
+            flat.to_str().unwrap(),
+            "-c",
+            "copy",
+        ],
+    );
+    let file = directory.0.join("cover.jpg");
+    let square = |x: f64, y: f64, side: f64| Square { x, y, side };
+    for (video, time, part, side, corners) in [
+        (&flat, 0.5, square(100.0, 0.0, 360.0), 360, ['r', 'r']),
+        (&flat, 1.5, square(0.0, 50.0, 300.0), 300, ['b', 'b']),
+        (&flat, 1.5, square(170.0, 30.0, 300.0), 300, ['b', 'g']),
+        // Brought back inside the picture, with an even side.
+        (&flat, 1.5, square(900.0, -5.0, 201.0), 200, ['g', 'g']),
+        // Clockwise: the left side goes to the top.
+        (&turned, 1.5, square(0.0, 0.0, 300.0), 300, ['b', 'b']),
+        (&turned, 1.5, square(0.0, 340.0, 300.0), 300, ['g', 'g']),
+    ] {
+        let image = cover_from_video(video, time, part).unwrap();
+        fs::write(&file, image).unwrap();
+        Cover::read(file.to_str().unwrap()).unwrap();
+        let mut reader = Reader::open(&file).unwrap();
+        let picture = reader.picture(0.0, 3000, 3000).unwrap();
+        assert_eq!((picture.width, picture.height), (side, side), "{part:?}");
+        let found = [5, side - 5].map(|x| colour(&picture, x, side / 2));
+        assert_eq!(found, corners, "{part:?}");
+    }
+    let whole = square(0.0, 0.0, 360.0);
+    assert!(cover_from_video(&directory.0.join("missing.mp4"), 0.0, whole).is_err());
 }
 
 #[test]

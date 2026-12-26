@@ -17,14 +17,14 @@ const COVER: f32 = 96.0;
 const LARGEST: u32 = 3000;
 
 /// The cover as last read.
-struct Shown {
-    path: String,
+pub struct Shown {
+    pub path: String,
     /// The image with its real width and height, or why there is none.
-    image: Result<(TextureHandle, u32, u32), String>,
+    pub image: Result<(TextureHandle, u32, u32), String>,
 }
 
 impl Shown {
-    fn read(path: &str, ctx: &egui::Context) -> Self {
+    pub fn read(path: &str, ctx: &egui::Context) -> Self {
         let side = (COVER * ctx.pixels_per_point()).ceil() as u32;
         let image = ns_media::cover_preview(path, side)
             .map(|(picture, width, height)| {
