@@ -613,7 +613,7 @@ fn heat(decibels: f32) -> Color32 {
 }
 
 /// A sound with both sides alike is computed with only one.
-fn both_sides<T: Clone>(mut sides: Vec<T>) -> Vec<T> {
+pub fn both_sides<T: Clone>(mut sides: Vec<T>) -> Vec<T> {
     if let [only] = &sides[..] {
         sides.push(only.clone());
     }
@@ -621,7 +621,7 @@ fn both_sides<T: Clone>(mut sides: Vec<T>) -> Vec<T> {
 }
 
 /// One lane per channel, with what exceeds full scale in red.
-fn waveform(painter: &egui::Painter, rect: Rect, channels: &[Vec<(f32, f32)>], colors: Colors) {
+pub fn waveform(painter: &egui::Painter, rect: Rect, channels: &[Vec<(f32, f32)>], colors: Colors) {
     let lane = rect.height() / channels.len().max(1) as f32;
     for (index, peaks) in channels.iter().enumerate() {
         let middle = rect.top() + lane * (index as f32 + 0.5);

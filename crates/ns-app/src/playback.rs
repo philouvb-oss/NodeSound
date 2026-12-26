@@ -231,7 +231,7 @@ impl Playback {
         Ok(())
     }
 
-    fn playing(&self) -> bool {
+    pub fn playing(&self) -> bool {
         self.player.as_ref().is_some_and(Player::playing)
     }
 
@@ -280,7 +280,8 @@ impl Playback {
         self.frames as f64 / f64::from(DEFAULT_SAMPLE_RATE)
     }
 
-    fn toggle(&mut self) -> Result<(), String> {
+    /// Plays or pauses.
+    pub fn toggle(&mut self) -> Result<(), String> {
         if self.frames == 0 {
             return Ok(());
         }

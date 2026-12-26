@@ -8,6 +8,7 @@ Reads a video file and keeps the part you choose, with its pictures and its soun
 - Choose: picks the video. Another video is first played whole.
 - Preview: shows the picture, and follows playback when the node is heard.
 - Timeline: drag the left handle to set the start, the right one to set the end. Elsewhere, dragging only looks at a picture, and moves playback if it is inside the selection.
+- Cut in a large window: opens a large window with the picture and the sound of the whole video. The same handles choose the part to keep; the wheel zooms, Shift and the wheel move along, a double click shows everything.
 - Start and End: the same two times, in seconds.
 - Selected: the length of the chosen part.
 

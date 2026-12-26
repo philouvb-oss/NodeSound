@@ -8,6 +8,7 @@ Lit un fichier vidéo et en garde la partie choisie, avec ses images et son son.
 - Choisir : sélectionne la vidéo. Une autre vidéo est d'abord lue en entier.
 - Aperçu : montre l'image, et suit la lecture quand le nœud est entendu.
 - Ligne de temps : faites glisser la poignée de gauche pour le début, celle de droite pour la fin. Ailleurs, le glissement ne fait que regarder une image, et déplace la lecture si elle est dans la sélection.
+- Couper en grand : ouvre une grande fenêtre avec l'image et le son de toute la vidéo. Les mêmes poignées y choisissent la partie à garder ; la molette agrandit, Maj et la molette font défiler, un double clic montre tout.
 - Début et Fin : les deux mêmes instants, en secondes.
 - Sélection : la durée de la partie choisie.
 

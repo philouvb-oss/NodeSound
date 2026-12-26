@@ -5,6 +5,7 @@ mod clipboard;
 mod collect;
 mod convert;
 mod crash;
+mod cutter;
 mod export;
 mod files;
 mod format;
