@@ -43,7 +43,7 @@ cargo run --release -p ns-app -- project.nsound
 
 An empty editor offers templates, also in *File > New from a template*: a
 podcast with one voice, a voice with music, cleaning a recording, the sound of a
-video. Only the files are missing.
+video, a music video to an audio file with a cover. Only the files are missing.
 
 Right-click on the canvas to add a node, or type `a` over an empty part of it
 to search for one by name. Drag between pins to wire them,
@@ -183,6 +183,18 @@ WAV and FLAC files have no chapters.
 
 The same window takes a cover image, JPEG or PNG. It is written in all audio
 files but WAV, and not in videos.
+
+## From a video to an audio file with a cover
+
+1. Choose the template *Video to audio with a cover*, then the video in its node.
+2. *Cut and take the cover…* opens a large window: drag the two handles over the
+   sound to choose the part to keep.
+3. Bring the cursor to the picture you like, place the square over it, and click
+   *Use as the cover*. The image is kept beside the video.
+4. Export with Ctrl+E: the sound of a video is first offered in MP3 at
+   320 kbit/s, named after its author and title.
+
+If the cut is too sudden, set the fade node.
 
 ## Video export
 

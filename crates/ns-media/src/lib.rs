@@ -16,7 +16,7 @@ use std::{
 };
 
 pub use batch::{Batch, Outcome, replaceable, run_batch};
-pub use cover::{Cover, cover_preview};
+pub use cover::{Cover, Square, cover_from_video, cover_preview};
 pub use export::{Format, Report, Settings, export};
 pub use memory::whole;
 pub use stretch::{Rendered, prepare, render_ahead};

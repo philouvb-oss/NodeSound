@@ -392,6 +392,7 @@ fn video_body(
     clock: Option<Clock>,
     library: &mut Library,
     videos: &mut Videos,
+    cut: &mut bool,
 ) -> Option<f64> {
     ui.vertical(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
@@ -409,6 +410,7 @@ fn video_body(
             State::Ready(clip) => {
                 if let Some(info) = &clip.video {
                     ui.weak(describe_video(info));
+                    *cut = ui.button(t!("video.cut")).clicked();
                     return videos.show(ui, id, path, info, (start, end), clock);
                 }
             }
@@ -730,6 +732,8 @@ pub struct Viewer<'a> {
     pub to_global: TSTransform,
     /// Where the nodes were drawn, in the graph, those on top last.
     pub node_rects: Vec<(NodeId, Rect)>,
+    /// The video to cut in the large window.
+    pub cut: Option<NodeId>,
     /// Help page asked for by a node.
     pub help: Option<&'static str>,
     /// The user asked to tidy up the nodes.
@@ -983,7 +987,11 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     time: (self.playback.position() as i64 + offset) as f64 / rate,
                 });
                 let part = (path, start, end);
-                let chosen = video_body(ui, id, part, clock, self.library, self.videos);
+                let mut cut = false;
+                let chosen = video_body(ui, id, part, clock, self.library, self.videos, &mut cut);
+                if cut {
+                    self.cut = Some(node);
+                }
                 if let (Some(time), Some(offset)) = (chosen, offset) {
                     let position = (time * rate).round() as i64 - offset;
                     self.seek = Some(u64::try_from(position).unwrap_or(0));

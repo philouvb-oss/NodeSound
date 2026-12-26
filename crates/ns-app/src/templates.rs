@@ -13,10 +13,17 @@ pub enum Template {
     Music,
     Clean,
     Video,
+    Soundtrack,
 }
 
 impl Template {
-    pub const ALL: [Self; 4] = [Self::Podcast, Self::Music, Self::Clean, Self::Video];
+    pub const ALL: [Self; 5] = [
+        Self::Podcast,
+        Self::Music,
+        Self::Clean,
+        Self::Video,
+        Self::Soundtrack,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -24,6 +31,7 @@ impl Template {
             Self::Music => t!("template.music"),
             Self::Clean => t!("template.clean"),
             Self::Video => t!("template.video"),
+            Self::Soundtrack => t!("template.soundtrack"),
         }
         .into_owned()
     }
@@ -34,6 +42,7 @@ impl Template {
             Self::Music => t!("template.music_hint"),
             Self::Clean => t!("template.clean_hint"),
             Self::Video => t!("template.video_hint"),
+            Self::Soundtrack => t!("template.soundtrack_hint"),
         }
         .into_owned()
     }
@@ -74,18 +83,22 @@ impl Template {
                 draft.add(NodeKind::Output, &[after]);
             }
             Self::Video => {
-                let video = draft.add(
-                    NodeKind::Video {
-                        path: String::new(),
-                        start: 0.0,
-                        end: None,
-                    },
-                    &[],
-                );
+                let video = draft.add(video(), &[]);
                 let sound = Port { port: 1, ..video };
                 let voice = draft.voice(sound);
                 let level = draft.add(loudness(-14.0, true), &[voice]);
                 draft.add(NodeKind::VideoOutput, &[video, level]);
+            }
+            Self::Soundtrack => {
+                let video = draft.add(video(), &[]);
+                // To be set if the cut is heard.
+                let fade = NodeKind::Fade {
+                    fade_in: 0.0,
+                    fade_out: 0.0,
+                };
+                let fade = draft.add(fade, &[Port { port: 1, ..video }]);
+                let level = draft.add(loudness(-14.0, true), &[fade]);
+                draft.add(NodeKind::Output, &[level]);
             }
         }
         draft.graph
@@ -95,6 +108,14 @@ impl Template {
 fn file() -> NodeKind {
     NodeKind::File {
         path: String::new(),
+    }
+}
+
+fn video() -> NodeKind {
+    NodeKind::Video {
+        path: String::new(),
+        start: 0.0,
+        end: None,
     }
 }
 
@@ -226,7 +247,7 @@ pub fn list(ui: &mut Ui, area: egui::Rect) -> Option<Start> {
 
 #[cfg(test)]
 mod tests {
-    use std::{collections::HashMap, sync::Arc};
+    use std::{collections::HashMap, fs, process::Command, sync::Arc};
 
     use ns_core::{AudioBuffer, DEFAULT_SAMPLE_RATE, Plan};
 
@@ -263,5 +284,80 @@ mod tests {
             let plan = Plan::new(&graph, &clips, DEFAULT_SAMPLE_RATE).unwrap();
             assert!(plan.frames() >= 48_000, "{template:?}");
         }
+    }
+
+    #[test]
+    fn a_video_becomes_a_sound_with_its_cover() {
+        let folder =
+            std::env::temp_dir().join(format!("nodesound-soundtrack-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let film = folder.join("film.mp4");
+        let made = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y"])
+            .args(["-f", "lavfi", "-i", "testsrc=s=320x240:r=10:d=8"])
+            .args(["-f", "lavfi", "-i", "sine=duration=8"])
+            .arg(&film)
+            .status()
+            .expect("the ffmpeg command is needed to run the tests");
+        assert!(made.success());
+        let square = ns_media::Square {
+            x: 40.0,
+            y: 0.0,
+            side: 240.0,
+        };
+        let cover = folder.join("cover.jpg");
+        let image = ns_media::cover_from_video(&film, 3.0, square).unwrap();
+        fs::write(&cover, image).unwrap();
+
+        let mut graph = Template::Soundtrack.graph();
+        graph.nodes[0].kind = NodeKind::Video {
+            path: film.to_str().unwrap().into(),
+            start: 2.0,
+            end: Some(6.0),
+        };
+        graph.info.title = "Title".into();
+        graph.info.artist = "Artist".into();
+        graph.info.cover = cover.to_str().unwrap().into();
+        let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE).unwrap();
+        let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE).unwrap();
+        let song = folder.join("song.mp3");
+        ns_media::export(
+            &mut plan,
+            DEFAULT_SAMPLE_RATE,
+            crate::export::first_settings(true),
+            &graph.info,
+            &song,
+            &mut |_| true,
+        )
+        .unwrap();
+
+        let told = Command::new("ffprobe")
+            .args(["-v", "error", "-of", "default=nw=1", "-show_entries"])
+            .arg(
+                "format=duration:format_tags=title,artist:\
+                 stream=codec_name,bit_rate,width,height:stream_disposition=attached_pic",
+            )
+            .arg(&song)
+            .output()
+            .unwrap();
+        let told = String::from_utf8(told.stdout).unwrap();
+        for wanted in [
+            "codec_name=mp3",
+            "bit_rate=320000",
+            "width=240",
+            "height=240",
+            "DISPOSITION:attached_pic=1",
+            "TAG:title=Title",
+            "TAG:artist=Artist",
+        ] {
+            assert!(told.lines().any(|line| line == wanted), "{wanted}: {told}");
+        }
+        let duration = told
+            .lines()
+            .find_map(|line| line.strip_prefix("duration="))
+            .and_then(|seconds| seconds.parse::<f64>().ok())
+            .unwrap();
+        assert!((duration - 4.0).abs() < 0.1, "{duration}");
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

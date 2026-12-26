@@ -200,6 +200,16 @@ template.video:
   fr: "Son d’une vidéo"
   nl: "Geluid van een video"
 
+template.soundtrack:
+  en: "Video to audio with a cover"
+  fr: "Vidéo vers audio avec pochette"
+  nl: "Video naar audio met hoes"
+
+template.soundtrack_hint:
+  en: "A part of a music video, with a picture of it as the cover"
+  fr: "Un passage d’une vidéo musicale, avec une de ses images en pochette"
+  nl: "Een deel van een muziekvideo, met een beeld ervan als hoes"
+
 template.video_hint:
   en: "The voice of a video made clean and even"
   fr: "La voix d’une vidéo, nettoyée et régulière"
@@ -1369,6 +1379,46 @@ video.end:
   en: "End"
   fr: "Fin"
   nl: "Einde"
+
+video.cut:
+  en: "Cut and take the cover…"
+  fr: "Couper et prendre la pochette…"
+  nl: "Knippen en de hoes nemen…"
+
+video.cut_title:
+  en: "Cut the video"
+  fr: "Couper la vidéo"
+  nl: "De video knippen"
+
+cover.use:
+  en: "Use as the cover"
+  fr: "Utiliser comme pochette"
+  nl: "Als hoes gebruiken"
+
+cover.file:
+  en: "cover"
+  fr: "pochette"
+  nl: "hoes"
+
+cover.failed:
+  en: "The cover could not be taken from the video."
+  fr: "La pochette n’a pas pu être prise dans la vidéo."
+  nl: "De hoes kon niet uit de video genomen worden."
+
+cover.elsewhere:
+  en: "The folder of the video cannot be written to: where should the cover go?"
+  fr: "Impossible d’écrire dans le dossier de la vidéo : où ranger la pochette ?"
+  nl: "In de map van de video kan niet geschreven worden: waar moet de hoes komen?"
+
+video.cut_hint:
+  en: "Sound: the handles choose the part to keep, the wheel zooms, a double click shows everything. Picture: the square becomes the cover."
+  fr: "Son : les poignées choisissent la partie à garder, la molette agrandit, un double clic montre tout. Image : le carré devient la pochette."
+  nl: "Geluid: de grepen kiezen wat blijft, het wiel zoomt, dubbelklikken toont alles. Beeld: het vierkant wordt de hoes."
+
+video.not_heard:
+  en: "Wire the sound of the video to an output to listen to it"
+  fr: "Reliez le son de la vidéo à une sortie pour l’écouter"
+  nl: "Verbind het geluid van de video met een uitgang om het te horen"
 
 video.selected:
   en: "Selected: %{n}"
