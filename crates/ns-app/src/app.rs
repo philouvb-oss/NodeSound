@@ -22,6 +22,7 @@ use crate::{
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
     crash::{self, ErrorLog},
+    cutter::Cutter,
     export::Export,
     files,
     help::{self, Help},
@@ -118,6 +119,7 @@ pub struct App {
     /// The wheel being turned is for a view.
     wheeling: bool,
     videos: Videos,
+    cutter: Cutter,
     path: Option<PathBuf>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
@@ -261,6 +263,7 @@ impl App {
         self.library.clear();
         self.views.clear();
         self.videos.clear();
+        self.cutter.close();
         self.stretches.clear();
         self.playback.stop();
         self.playback.clear_region();
@@ -1058,6 +1061,27 @@ impl App {
         }
     }
 
+    /// Shows the window that cuts a video, while its node is there.
+    fn cut_video(&mut self, ctx: &egui::Context) {
+        let Some(node) = self.cutter.node() else {
+            return;
+        };
+        let kind = self.snarl.get_node_mut(node).map(|node| &mut node.kind);
+        let Some(NodeKind::Video { path, start, end }) = kind else {
+            self.cutter.close();
+            return;
+        };
+        let state = self.library.get(path, true, ctx);
+        let colors = self.theme.colors(ctx);
+        let part = (path.as_str(), start, end);
+        if let Err(error) = self
+            .cutter
+            .show(ctx, part, state, &mut self.playback, colors)
+        {
+            self.error = Some(error);
+        }
+    }
+
     /// Frees the audio and the pictures of removed nodes.
     fn release_unused_files(&mut self) {
         let used = self
@@ -1417,6 +1441,7 @@ impl App {
                 seek: None,
                 to_global: TSTransform::IDENTITY,
                 node_rects: Vec::new(),
+                cut: None,
                 help: None,
                 tidy: false,
                 edit: None,
@@ -1465,6 +1490,9 @@ impl App {
             if let Some(page) = viewer.help {
                 self.help.open(page);
             }
+            if let Some(node) = viewer.cut {
+                self.cutter.open(node);
+            }
             if let Some(position) = viewer.seek {
                 self.playback.seek(position);
             }
@@ -1504,6 +1532,7 @@ impl App {
         self.help.show(&ctx);
         self.info_window
             .show(&ctx, &mut self.info, &mut self.playback);
+        self.cut_video(&ctx);
         self.show_quick_add(&ctx);
         self.record(&ctx);
         let graph = self.graph();
@@ -1783,6 +1812,29 @@ mod tests {
         window(&mut app, &ctx, vec![]);
         click_on(&mut app, &ctx, "Remove the image");
         assert!(app.info.cover.is_empty());
+    }
+
+    #[test]
+    fn the_window_that_cuts_goes_with_its_video() {
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(600.0, 400.0));
+        let video = || NodeKind::Video {
+            path: "/nonexistent.mp4".into(),
+            start: 0.0,
+            end: None,
+        };
+        let node = app.snarl.insert_node(pos2(0.0, 0.0), video().into());
+        app.cutter.open(node);
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(app.cutter.node(), Some(node));
+        app.snarl.remove_node(node);
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(app.cutter.node(), None);
+        // The nodes of another project have the same numbers.
+        let node = app.snarl.insert_node(pos2(0.0, 0.0), video().into());
+        app.cutter.open(node);
+        app.perform(Action::New, &ctx);
+        assert_eq!(app.cutter.node(), None);
     }
 
     #[test]
