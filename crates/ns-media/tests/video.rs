@@ -706,6 +706,39 @@ fn a_video_cut_short_is_told() {
     }
 }
 
+#[test]
+fn a_wrong_length_does_not_make_a_video_longer() {
+    let directory = Directory::new("wrong-length");
+    let tone = &["-f", "lavfi", "-i", TONE, "-c:a", "pcm_s16le"][..];
+    for (name, sound) in [("heard.mkv", tone), ("silent.mkv", &[])] {
+        let pictures = ["-f", "lavfi", "-i", COLOURS];
+        let path = directory.generate(name, &[&pictures, sound].concat());
+        let mut bytes = fs::read(&path).unwrap();
+        // The length, in milliseconds.
+        let id = [0x44, 0x89, 0x88];
+        let place = bytes.windows(3).position(|found| found == id).unwrap() + 3;
+        let mut says = |seconds: f64| {
+            let length = (seconds * 1000.0).to_be_bytes();
+            bytes[place..place + 8].copy_from_slice(&length);
+            fs::write(&path, &bytes).unwrap();
+            let clip = load_video(&path, RATE).unwrap();
+            let duration = clip.video.unwrap().duration;
+            let frames = (duration * f64::from(RATE)).round() as usize;
+            assert_eq!(clip.audio.frames(), frames, "{name}");
+            (duration, clip.damage.is_some())
+        };
+        // Longer than can be held in memory, for the second one.
+        for wrong in [10_000.0, 1e6] {
+            let (duration, told) = says(wrong);
+            assert!((duration - 3.0).abs() < 0.15, "{name}: {duration}");
+            assert!(told, "{name}");
+        }
+        // The last picture may stay.
+        assert_eq!(says(20.0), (20.0, true), "{name}");
+        assert_eq!(says(3.0), (3.0, false), "{name}");
+    }
+}
+
 /// White, black, grey and orange.
 const BANDS: &str = "color=white:s=64x64:r=10:d=1[a];color=black:s=64x64:r=10:d=1[b];\
                      color=0x808080:s=64x64:r=10:d=1[c];color=0xE06020:s=64x64:r=10:d=1[d];\

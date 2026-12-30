@@ -125,6 +125,12 @@ impl Source {
         }))
     }
 
+    /// When the packets read so far end, as timed in the file. None if they have
+    /// no times.
+    pub fn read_until(&self) -> Option<f64> {
+        (self.end > 0.0).then_some(self.start + self.end)
+    }
+
     /// How much is missing at the end, once everything was read.
     pub fn short(&self) -> Option<f64> {
         if let Some(length) = self.length {

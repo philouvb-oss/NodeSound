@@ -72,3 +72,4 @@
 - [x] 69. Links and permissions stay when a file is replaced, temporary files never take the name of another
 - [x] 70. Asks before replacing a project changed by another window or program
 - [x] 71. Projects made by a newer version are told, and keep their settings
+- [x] 72. A wrong length in a video no longer fills the memory
