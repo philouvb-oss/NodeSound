@@ -122,7 +122,17 @@ pub fn render(arguments: &Render) -> Result<(), Box<dyn std::error::Error>> {
             report.clipped
         );
     }
+    if let Some(excess) = report.overshoot() {
+        eprintln!("warning: {}", overshoot(excess));
+    }
     Ok(())
+}
+
+fn overshoot(excess: f32) -> String {
+    format!(
+        "once decoded, peaks go {excess:.1} dB beyond full scale and may distort; lower the level by {} dB",
+        excess.ceil()
+    )
 }
 
 /// Tells of the files of which some could not be read.
@@ -216,6 +226,9 @@ pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
                 warn(&outcome.damaged);
                 if report.clipped > 0 {
                     eprintln!("warning: {file}: {} samples were clipped", report.clipped);
+                }
+                if let Some(excess) = report.overshoot() {
+                    eprintln!("warning: {file}: {}", overshoot(excess));
                 }
             }
             Err(error) => {

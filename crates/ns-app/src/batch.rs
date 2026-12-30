@@ -17,7 +17,7 @@ use rust_i18n::t;
 
 use crate::{
     crash,
-    export::{buttons, settings_grid},
+    export::{buttons, overshoot_text, settings_grid},
     viewer::{MEDIA_EXTENSIONS, damage_text},
 };
 
@@ -319,6 +319,9 @@ fn summary(outcomes: Vec<Outcome>, total: usize, folder: &Path) -> Summary {
                 if report.clipped > 0 {
                     let text = t!("batch.clipped", n = report.clipped);
                     lines.push(format!("{}: {text}", name(&file)));
+                }
+                if let Some(excess) = report.overshoot() {
+                    lines.push(format!("{}: {}", name(&file), overshoot_text(excess)));
                 }
             }
             // The fault may be that of another file of the project.

@@ -33,6 +33,17 @@ struct Job {
     thread: Option<JoinHandle<Result<Report, MediaError>>>,
 }
 
+/// Tells that a compressed sound goes `excess` decibels beyond full scale.
+pub fn overshoot_text(excess: f32) -> String {
+    let lower = excess.ceil();
+    t!(
+        "export.overshoot",
+        excess = format!("{excess:.1}"),
+        lower = lower
+    )
+    .into_owned()
+}
+
 impl Job {
     /// Runs `work`, which reports its progress to the function it is given
     /// and stops when told to.
@@ -84,6 +95,9 @@ impl Job {
                 let mut message = format!("{}\n{}", t!("export.done"), self.path.display());
                 if report.clipped > 0 {
                     message = format!("{message}\n\n{}", t!("export.clipped", n = report.clipped));
+                }
+                if let Some(excess) = report.overshoot() {
+                    message = format!("{message}\n\n{}", overshoot_text(excess));
                 }
                 if !self.damaged.is_empty() {
                     message = format!("{message}\n\n{}", t!("export.damaged"));
