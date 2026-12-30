@@ -11,8 +11,8 @@ use eframe::egui::{
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{
-    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, Stamp, from_text,
-    to_text,
+    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Opened, Plan, PortKind, Stamp,
+    from_text, to_text,
 };
 use ns_media::{Damaged, VideoJob};
 use rust_i18n::t;
@@ -87,6 +87,15 @@ enum Action {
     Quit,
 }
 
+/// Why the user is asked before the file of the project is replaced.
+#[derive(Clone)]
+enum Conflict {
+    /// Others changed it.
+    Changed,
+    /// It has settings that only this newer version of NodeSound knows.
+    Newer(String),
+}
+
 /// Where the nodes were drawn, to find what is under the pointer.
 struct Nodes {
     to_global: TSTransform,
@@ -124,8 +133,11 @@ pub struct App {
     /// What the file of the project held when last read or written here, to
     /// notice changes made by others.
     stamp: Option<Stamp>,
-    /// Others changed that file: the user is asked before it is replaced.
-    conflict: bool,
+    /// The newer version of NodeSound that made that file, if it has settings
+    /// unknown to this one.
+    newer: Option<String>,
+    /// The user is asked before that file is replaced.
+    conflict: Option<Conflict>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
     /// An action waiting for the user to accept losing unsaved changes.
@@ -266,6 +278,7 @@ impl App {
         self.selected.clear();
         self.snarl = snarl;
         self.info = info;
+        self.newer = None;
         self.history.reset(self.graph());
         self.library.clear();
         self.views.clear();
@@ -280,14 +293,17 @@ impl App {
     /// `stamp` is what is known of its file: it may have changed since.
     fn recover(&mut self, graph: &Graph, path: Option<PathBuf>, stamp: Option<Stamp>) {
         self.replace(restore(graph), graph.info.clone());
-        self.saved = path
-            .as_deref()
-            .and_then(|path| ns_core::load(path).ok())
-            .map(|graph| Graph {
-                info: graph.info.clone(),
-                ..to_graph(&from_graph(&graph))
-            })
-            .unwrap_or_default();
+        let opened = path.as_deref().and_then(|path| ns_core::open(path).ok());
+        self.saved = match opened {
+            Some(Opened { graph, newer }) => {
+                self.newer = newer;
+                Graph {
+                    info: graph.info.clone(),
+                    ..to_graph(&from_graph(&graph))
+                }
+            }
+            None => Graph::default(),
+        };
         self.path = path;
         self.stamp = stamp;
         self.relink.check(graph);
@@ -296,13 +312,18 @@ impl App {
     fn open(&mut self, path: PathBuf) {
         // First: a change made meanwhile is noticed.
         let stamp = ns_core::stamp(&path).ok();
-        match ns_core::load(&path) {
-            Ok(graph) => {
+        match ns_core::open(&path) {
+            Ok(Opened { graph, newer }) => {
                 self.replace(from_graph(&graph), graph.info);
                 // The editor may number nodes differently from the file.
                 self.saved = self.graph();
                 self.relink.check(&self.saved);
                 self.recent.add(&path);
+                if let Some(version) = &newer {
+                    let text = t!("newer.opened", path = path.display(), version = version);
+                    self.error = Some(text.into_owned());
+                }
+                self.newer = newer;
                 self.path = Some(path);
                 self.stamp = stamp;
             }
@@ -344,6 +365,7 @@ impl App {
         self.saved = self.graph();
         self.recent.add(&collected.project);
         self.stamp = ns_core::stamp(&collected.project).ok();
+        self.newer = None;
         self.path = Some(collected.project);
     }
 
@@ -402,8 +424,12 @@ impl App {
     fn save(&mut self, choose_path: bool) -> bool {
         let path = match &self.path {
             Some(path) if !choose_path => {
-                if self.changed_elsewhere(path) {
-                    self.conflict = true;
+                self.conflict = if self.changed_elsewhere(path) {
+                    Some(Conflict::Changed)
+                } else {
+                    self.newer.clone().map(Conflict::Newer)
+                };
+                if self.conflict.is_some() {
                     return false;
                 }
                 path.clone()
@@ -426,6 +452,7 @@ impl App {
         match ns_core::save(&path, &graph) {
             Ok(stamp) => {
                 self.stamp = Some(stamp);
+                self.newer = None;
                 self.saved = graph;
                 self.recent.add(&path);
                 self.path = Some(path);
@@ -439,6 +466,12 @@ impl App {
     }
 
     fn report(&mut self, key: &str, path: &Path, error: &ns_core::ProjectError) {
+        let error = match error {
+            ns_core::ProjectError::Newer(version) => {
+                t!("error.newer", version = version).into_owned()
+            }
+            error => error.to_string(),
+        };
         self.error = Some(format!("{}\n{}\n{error}", t!(key), path.display()));
     }
 
@@ -660,7 +693,7 @@ impl App {
             ctx.request_repaint();
         }
         self.ask_about_conflict(ctx);
-        if let Some(action) = self.pending.clone().filter(|_| !self.conflict) {
+        if let Some(action) = self.pending.clone().filter(|_| self.conflict.is_none()) {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label(t!("dialog.unsaved"));
                 ui.horizontal(|ui| {
@@ -693,32 +726,40 @@ impl App {
         }
     }
 
-    /// Asks before replacing a project that others changed. Then goes on with
+    /// Asks before replacing a project of which something would be lost. Then goes on with
     /// what saving was for, such as quitting.
     fn ask_about_conflict(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.path.clone().filter(|_| self.conflict) else {
+        let (Some(path), Some(conflict)) = (self.path.clone(), self.conflict.clone()) else {
             return;
+        };
+        let text = match conflict {
+            Conflict::Changed => t!("conflict.changed", path = path.display()),
+            Conflict::Newer(version) => {
+                t!("conflict.newer", path = path.display(), version = version)
+            }
         };
         let mut saved = false;
         let response = egui::Modal::new(egui::Id::unique("conflict")).show(ctx, |ui| {
-            ui.label(t!("conflict.changed", path = path.display()));
+            ui.label(text);
             ui.horizontal(|ui| {
                 if ui.button(t!("conflict.save_as")).clicked() {
                     // Still asks if no file is chosen.
                     saved = self.save(true);
-                    self.conflict = !saved;
+                    if saved {
+                        self.conflict = None;
+                    }
                 }
                 if ui.button(t!("conflict.replace")).clicked() {
-                    self.conflict = false;
+                    self.conflict = None;
                     saved = self.save_to(path.clone());
                 }
                 if ui.button(t!("dialog.cancel")).clicked() {
-                    self.conflict = false;
+                    self.conflict = None;
                 }
             });
         });
         if response.should_close() {
-            self.conflict = false;
+            self.conflict = None;
         }
         if saved && let Some(action) = self.pending.take() {
             self.perform(action, ctx);
@@ -1172,7 +1213,7 @@ impl App {
 
     fn modal_open(&self) -> bool {
         self.pending.is_some()
-            || self.conflict
+            || self.conflict.is_some()
             || self.error.is_some()
             || self.export.is_open()
             || self.batch.is_open()
@@ -3052,7 +3093,7 @@ mod tests {
         window(&mut app, &ctx, vec![]);
         window(&mut app, &ctx, vec![]);
         click_on(&mut app, &ctx, &t!("dialog.save"));
-        assert!(app.conflict && app.pending.is_some() && is_theirs());
+        assert!(app.conflict.is_some() && app.pending.is_some() && is_theirs());
         window(&mut app, &ctx, vec![]);
         window(&mut app, &ctx, vec![]);
         click_on(&mut app, &ctx, &t!("conflict.replace"));
@@ -3074,12 +3115,55 @@ mod tests {
         window(&mut app, &ctx, vec![]);
         click_on(&mut app, &ctx, &t!("recovery.recover"));
         assert!(!app.save(false));
-        assert!(app.conflict && is_theirs());
-        app.conflict = false;
+        assert!(app.conflict.is_some() && is_theirs());
+        app.conflict = None;
 
         // Gone: there is nothing to lose.
         std::fs::remove_file(&a).unwrap();
         assert!(app.save(false) && app.save(false));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_a_newer_version_made_is_not_lost_without_asking() {
+        let folder = projects("newer", &["a.nsound"]);
+        let a = folder.join("a.nsound");
+        let ctx = egui::Context::default();
+        let text = std::fs::read_to_string(&a).unwrap();
+        let program = concat!("\"program\": \"", env!("CARGO_PKG_VERSION"), "\"");
+        assert!(text.contains(program) && text.contains("\"reverse\""));
+        let newer = text.replace(program, "\"program\": \"99.0.0\", \"mood\": \"calm\"");
+
+        // A node that this version does not have.
+        std::fs::write(&a, newer.replace("\"reverse\"", "\"future\"")).unwrap();
+        let mut app = App::default();
+        app.open(a.clone());
+        assert!(app.path.is_none());
+        let error = app.error.take().unwrap();
+        assert!(
+            error.contains("99.0.0") && !error.contains("variant"),
+            "{error}"
+        );
+
+        // Only a setting.
+        std::fs::write(&a, &newer).unwrap();
+        app.open(a.clone());
+        assert!(app.error.take().unwrap().contains("99.0.0"));
+        assert!(!app.modified());
+        assert!(!app.save(false));
+        assert!(matches!(app.conflict, Some(Conflict::Newer(_))));
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), newer);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("conflict.replace"));
+        assert!(!app.modal_open());
+        // Asked once: nothing more is to be lost.
+        assert!(app.save(false));
+        // Nor does it follow another project.
+        std::fs::write(&a, &newer).unwrap();
+        app.open(a.clone());
+        app.perform(Action::New, &ctx);
+        assert!(app.newer.is_none());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
