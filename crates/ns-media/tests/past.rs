@@ -52,7 +52,9 @@ fn check((version, nodes, frames, expected): (&str, usize, u64, f64)) {
     let path = projects().join(format!("{version}.nsound"));
     let graph = ns_core::load(&path).unwrap_or_else(|error| panic!("{version}: {error}"));
     assert_eq!(graph.nodes.len(), nodes, "{version}");
-    let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE).unwrap();
+    let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)
+        .unwrap()
+        .clips;
     let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE).unwrap();
     assert_eq!(plan.frames(), frames, "{version}");
     if frames > 0 {

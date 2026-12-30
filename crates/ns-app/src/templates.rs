@@ -318,7 +318,9 @@ mod tests {
         graph.info.title = "Title".into();
         graph.info.artist = "Artist".into();
         graph.info.cover = cover.to_str().unwrap().into();
-        let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE).unwrap();
+        let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)
+            .unwrap()
+            .clips;
         let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE).unwrap();
         let song = folder.join("song.mp3");
         ns_media::export(

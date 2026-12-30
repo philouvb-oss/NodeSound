@@ -8,7 +8,7 @@ use ffmpeg_next::{
 };
 use ns_core::AudioBuffer;
 
-use crate::{Clip, MAX_SAMPLES, MediaError, SourceInfo, decode_audio, open};
+use crate::{Clip, Faults, MAX_SAMPLES, MediaError, SourceInfo, decode_audio, source::Source};
 
 /// Seconds ahead for which decoding up to a picture beats seeking to it.
 const SEEK_AHEAD: f64 = 2.0;
@@ -122,8 +122,9 @@ type Scaling = (Pixel, Pixel, u32, u32, u32, u32);
 
 /// Reads pictures of a video at chosen times.
 pub struct Reader {
-    input: format::context::Input,
+    file: Source,
     decoder: codec::decoder::Video,
+    faults: Faults,
     index: usize,
     time_base: f64,
     start: f64,
@@ -140,8 +141,9 @@ pub struct Reader {
 
 impl Reader {
     pub fn open(path: &Path) -> Result<Self, MediaError> {
-        let input = open(path)?;
-        let stream = video_stream(&input)?;
+        let file = Source::open(path)?;
+        let input = &file.input;
+        let stream = video_stream(input)?;
         let mut context = codec::context::Context::from_parameters(stream.parameters())?;
         context.set_threading(threading::Config {
             kind: threading::Type::Frame,
@@ -176,8 +178,9 @@ impl Reader {
             has_audio: input.streams().best(media::Type::Audio).is_some(),
         };
         let mut reader = Self {
-            input,
+            file,
             decoder,
+            faults: Faults::default(),
             index,
             time_base,
             start,
@@ -204,9 +207,16 @@ impl Reader {
 
     /// Seconds per tick of the timestamps of the file.
     pub(crate) fn time_base(&self) -> Rational {
-        self.input
+        self.file
+            .input
             .stream(self.index)
             .map_or(Rational::new(1, 1000), |s| s.time_base())
+    }
+
+    /// Whether some pictures could not be decoded, or are missing at the end if
+    /// it was reached.
+    pub(crate) fn damaged(&self) -> bool {
+        self.faults.inside || (self.ended && self.file.short().is_some())
     }
 
     pub fn info(&self) -> &VideoInfo {
@@ -247,10 +257,11 @@ impl Reader {
     pub(crate) fn seek(&mut self, time: f64) -> Result<(), MediaError> {
         let target = ((self.start + time) * MICROSECONDS) as i64;
         // Before the first key picture, there is only the start to go to.
-        if self.input.seek(target, ..target).is_err() {
-            self.input.seek(0, ..)?;
+        if self.file.input.seek(target, ..target).is_err() {
+            self.file.input.seek(0, ..)?;
         }
         self.decoder.flush();
+        self.faults.restart();
         self.current = None;
         self.next = None;
         self.ended = false;
@@ -262,7 +273,8 @@ impl Reader {
     pub(crate) fn decode(&mut self) -> Result<Option<Decoded>, MediaError> {
         let mut frame = frame::Video::empty();
         loop {
-            if self.decoder.receive_frame(&mut frame).is_ok() {
+            if self.faults.see(self.decoder.receive_frame(&mut frame))? {
+                self.faults.decoded(frame.is_corrupt());
                 let next = self.last_time + 1.0 / self.info.frame_rate.max(1.0);
                 let time = frame
                     .timestamp()
@@ -273,16 +285,12 @@ impl Reader {
             if self.ended {
                 return Ok(None);
             }
-            let packet = self
-                .input
-                .packets()
-                .find(|(stream, _)| stream.index() == self.index);
-            match packet {
-                Some((_, packet)) => match self.decoder.send_packet(&packet) {
-                    // A damaged packet is skipped.
-                    Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
-                    Err(error) => return Err(error.into()),
-                },
+            match self.file.next()? {
+                Some(packet) if packet.stream() != self.index => {}
+                // A damaged packet is skipped.
+                Some(packet) => {
+                    self.faults.see(self.decoder.send_packet(&packet))?;
+                }
                 None => {
                     self.decoder.send_eof()?;
                     self.ended = true;
@@ -365,15 +373,16 @@ pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     if frames == 0 {
         return Err(MediaError::Empty);
     }
-    let mut input = open(path)?;
-    let video_start = start_of(&video_stream(&input)?);
-    let audio_start = input
+    let mut file = Source::open(path)?;
+    let video_start = start_of(&video_stream(&file.input)?);
+    let audio_start = file
+        .input
         .streams()
         .best(media::Type::Audio)
         .map(|s| start_of(&s));
-    let (mut audio, source) = match decode_audio(&mut input, sample_rate) {
+    let (mut audio, source, damage) = match decode_audio(&mut file, sample_rate) {
         Ok(decoded) => decoded,
-        Err(MediaError::NoAudio | MediaError::Empty) => (
+        Err(MediaError::NoAudio) => (
             AudioBuffer {
                 sample_rate,
                 channels: vec![Vec::new()],
@@ -383,6 +392,7 @@ pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
                 sample_rate: 0,
                 channels: 0,
             },
+            file.finish()?,
         ),
         Err(error) => return Err(error),
     };
@@ -405,5 +415,6 @@ pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
         audio: Arc::new(audio),
         source,
         video: Some(info),
+        damage,
     })
 }

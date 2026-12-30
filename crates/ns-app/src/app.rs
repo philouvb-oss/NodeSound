@@ -13,7 +13,7 @@ use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{
     Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, from_text, to_text,
 };
-use ns_media::VideoJob;
+use ns_media::{Damaged, VideoJob};
 use rust_i18n::t;
 
 use crate::{
@@ -1139,7 +1139,9 @@ impl App {
                 .sources()
                 .flat_map(|id| graph.upstream(id).nodes)
                 .any(|node| matches!(node.kind, NodeKind::Video { .. }));
-            self.export.open(plan, graph.info, from_video, self.graph());
+            let damaged = self.damaged(&graph, plan.sources(), ctx);
+            self.export
+                .open(plan, graph.info, from_video, self.graph(), damaged);
         }
     }
 
@@ -1162,7 +1164,11 @@ impl App {
             Ok(job) if job.is_empty() => {
                 self.export.refuse(t!("export.no_video").into_owned());
             }
-            Ok(job) => self.export.open_video(job, self.graph()),
+            Ok(job) => {
+                let output = graph.video_output().map(|(output, _)| output);
+                let damaged = self.damaged(&graph, output, ctx);
+                self.export.open_video(job, self.graph(), damaged);
+            }
             Err(error) => {
                 self.export
                     .refuse(format!("{}\n{error}", t!("error.graph")));
@@ -1209,6 +1215,27 @@ impl App {
         }
         self.stretches.update(graph, &mut clips, ctx);
         clips
+    }
+
+    /// The files upstream of `nodes` of which some could not be read, each once.
+    fn damaged(
+        &mut self,
+        graph: &Graph,
+        nodes: impl IntoIterator<Item = u32>,
+        ctx: &egui::Context,
+    ) -> Vec<Damaged> {
+        let mut damaged: Vec<Damaged> = Vec::new();
+        for node in nodes.into_iter().flat_map(|id| graph.upstream(id).nodes) {
+            if let Some((path, video)) = source(&node.kind)
+                && let State::Ready(clip) = self.library.get(path, video, ctx)
+                && let Some(damage) = clip.damage
+                && damaged.iter().all(|known| known.path != path)
+            {
+                let path = path.to_owned();
+                damaged.push(Damaged { path, damage });
+            }
+        }
+        damaged
     }
 
     /// Loads the files of the graph and passes it on to the audio output.

@@ -177,6 +177,9 @@ fn huge(settings: Settings, seconds: f64) -> bool {
 pub struct Report {
     /// Samples beyond full scale, which were cut off.
     pub clipped: u64,
+    /// Some pictures of the video are damaged or missing. If they are copied,
+    /// only their end is checked.
+    pub pictures_lost: bool,
 }
 
 /// Renders the whole plan into `path`, with what `info` says of it. `progress`
@@ -280,6 +283,7 @@ fn write(
     progress(1.0);
     Ok(Report {
         clipped: mix.clipped,
+        pictures_lost: false,
     })
 }
 

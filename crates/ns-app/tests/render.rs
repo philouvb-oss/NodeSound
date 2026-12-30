@@ -55,6 +55,19 @@ fn renders_a_project() {
     assert!((clip.audio.seconds() - 2.0).abs() < 0.1);
     assert_eq!(clip.source.codec, "flac");
 
+    // One cut short is written, with a warning.
+    let whole = fs::read(&input).unwrap();
+    fs::write(&input, &whole[..whole.len() / 2]).unwrap();
+    let result = nodesound(&[
+        "render".as_ref(),
+        &project(&directory, &input, -6.0),
+        "-o".as_ref(),
+        &output,
+    ]);
+    assert!(result.status.success(), "{result:?}");
+    let told = String::from_utf8_lossy(&result.stderr);
+    assert!(told.contains("tone.wav: damaged or incomplete, about 1.0 s"));
+
     // A missing input is an error, not a silent file.
     let output = directory.join("none.wav");
     let result = nodesound(&[

@@ -318,7 +318,7 @@ fn project(path: &Path, start: f64, end: Option<f64>) -> Graph {
 }
 
 fn job(graph: &Graph) -> VideoJob {
-    let clips = load_video_sources(graph, RATE).unwrap();
+    let clips = load_video_sources(graph, RATE).unwrap().clips;
     VideoJob::new(graph, &clips, RATE).unwrap()
 }
 
@@ -633,5 +633,64 @@ fn videos_keep_information_and_chapters() {
         }
         assert_eq!(lines[2], "Un été", "{name}");
         assert!(load_video(&path, RATE).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn a_video_cut_short_is_told() {
+    let directory = Directory::new("cut-short");
+    let pictures = "testsrc2=size=64x32:rate=10:duration=10";
+    let noise = "anoisesrc=duration=10:amplitude=0.3";
+    let sound = &["-f", "lavfi", "-i", noise][..];
+    let formats = ["-c:v", "libx264", "-g", "10", "-c:a", "aac"];
+    for (name, sound) in [("heard.mkv", sound), ("silent.mkv", &[])] {
+        let input = ["-f", "lavfi", "-i", pictures];
+        let formats = &formats[..if sound.is_empty() { 4 } else { 6 }];
+        let path = directory.generate(name, &[&input, sound, formats].concat());
+        let source = path.to_str().unwrap();
+        let graph = Graph {
+            nodes: vec![
+                Node {
+                    id: 0,
+                    pos: [0.0; 2],
+                    disabled: false,
+                    kind: NodeKind::Video {
+                        path: source.into(),
+                        start: 0.0,
+                        end: None,
+                    },
+                },
+                Node {
+                    id: 1,
+                    pos: [0.0; 2],
+                    disabled: false,
+                    kind: NodeKind::VideoOutput,
+                },
+            ],
+            connections: vec![Connection {
+                from: Port { node: 0, port: 0 },
+                to: Port { node: 1, port: 0 },
+            }],
+            ..Graph::default()
+        };
+        let lost = |copy| {
+            let clips = load_video_sources(&graph, RATE).unwrap().clips;
+            let mut job = VideoJob::new(&graph, &clips, RATE).unwrap();
+            let settings = VideoSettings {
+                format: VideoFormat::Mkv,
+                quality: Quality::Low,
+                copy,
+            };
+            let written = directory.0.join("written.mkv");
+            let report = export_video(&mut job, settings, &written, &mut |_| true);
+            report.unwrap().pictures_lost
+        };
+        assert_eq!(load_video(&path, RATE).unwrap().damage, None, "{name}");
+        assert!(!lost(false) && !lost(true), "{name}");
+
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        assert!(load_video(&path, RATE).unwrap().damage.is_some(), "{name}");
+        assert!(lost(false) && lost(true), "{name}");
     }
 }
