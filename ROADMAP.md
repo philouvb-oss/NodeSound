@@ -80,3 +80,4 @@
 - [x] 77. An outdated computation stops, instead of delaying the right one
 - [x] 78. Copying a video tells what it computes first, and can be cancelled meanwhile
 - [x] 79. The window keeps answering while a slow disk or a choice of file is waited for
+- [x] 80. 16-bit exports are dithered, and the window tells that rates over 48 kHz add nothing

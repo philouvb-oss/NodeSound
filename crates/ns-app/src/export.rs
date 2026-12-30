@@ -415,6 +415,9 @@ pub fn settings_grid(ui: &mut egui::Ui, settings: &mut Settings) {
             }
             ui.end_row();
         });
+    if settings.sample_rate > DEFAULT_SAMPLE_RATE {
+        ui.weak(t!("export.high_rate"));
+    }
     adjust(settings);
 }
 

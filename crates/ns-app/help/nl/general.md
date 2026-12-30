@@ -100,6 +100,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
+- NodeSound werkt op 48 kHz: exporteren op 88,2 of 96 kHz geeft een groter bestand, geen beter. In 16 bits houdt een heel zwakke ruis de stilste geluiden zuiver.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
 
 ## Lange projecten

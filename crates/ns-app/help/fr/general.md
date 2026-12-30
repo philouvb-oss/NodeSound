@@ -100,6 +100,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
+- NodeSound travaille en 48 kHz : exporter en 88,2 ou 96 kHz donne un fichier plus gros, pas meilleur. En 16 bits, un bruit très faible garde propres les sons les plus doux.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
 
 ## Longs projets

@@ -100,6 +100,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
+- NodeSound works at 48 kHz: exporting at 88.2 or 96 kHz makes a larger file, not a better one. In 16 bits, a very faint noise keeps the quietest sounds clean.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
 
 ## Long projects
