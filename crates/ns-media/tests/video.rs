@@ -694,3 +694,87 @@ fn a_video_cut_short_is_told() {
         assert!(lost(false) && lost(true), "{name}");
     }
 }
+
+/// White, black, grey and orange.
+const BANDS: &str = "color=white:s=64x64:r=10:d=1[a];color=black:s=64x64:r=10:d=1[b];\
+                     color=0x808080:s=64x64:r=10:d=1[c];color=0xE06020:s=64x64:r=10:d=1[d];\
+                     [a][b][c][d]hstack=4,format=gbrp";
+
+/// The most that the colours of `path` differ from those of `BANDS`, as shown in
+/// the editor.
+fn shown_off(path: &Path) -> i32 {
+    let picture = Reader::open(path).unwrap().picture(0.0, 256, 64).unwrap();
+    let wanted = [[255; 3], [0; 3], [128; 3], [0xE0, 0x60, 0x20]];
+    let at = |band: usize| &picture.rgb[(32 * picture.width + band * 64 + 32) * 3..][..3];
+    let off = |band: usize| {
+        let pairs = at(band).iter().zip(wanted[band]);
+        pairs.map(|(&got, wanted)| (i32::from(got) - wanted).abs())
+    };
+    (0..4).flat_map(off).max().unwrap()
+}
+
+#[test]
+fn colours_do_not_depend_on_the_levels_of_the_source() {
+    let directory = Directory::new("levels");
+    let x264 = &["-c:v", "libx264", "-crf", "5"][..];
+    let mjpeg = &["-c:v", "mjpeg", "-q:v", "2"][..];
+    let vp9 = &["-c:v", "libvpx-vp9", "-crf", "5", "-b:v", "0"][..];
+    let sources = [
+        ("limited.mp4", "tv", "bt709", "yuv420p", x264),
+        ("full.mp4", "pc", "bt709", "yuvj420p", x264),
+        ("full601.mp4", "pc", "smpte170m", "yuvj420p", x264),
+        ("camera.avi", "pc", "smpte170m", "yuvj422p", mjpeg),
+        ("screen.webm", "pc", "bt709", "yuv420p", vp9),
+        ("screen601.webm", "pc", "smpte170m", "yuv444p", vp9),
+        ("rgb.mkv", "", "", "", &["-c:v", "ffv1"]),
+    ];
+    for (name, range, space, format, encoder) in sources {
+        let mut filter = BANDS.to_owned();
+        let mut tags = Vec::new();
+        if !format.is_empty() {
+            filter += &format!(",scale=out_range={range}:out_color_matrix={space},format={format}");
+            tags = vec!["-color_range", range, "-colorspace", space];
+        }
+        let input = ["-filter_complex", &filter];
+        let path = directory.generate(name, &[&input[..], encoder, &tags].concat());
+        assert!(shown_off(&path) <= 6, "{name}: {}", shown_off(&path));
+
+        let graph = Graph {
+            nodes: [
+                NodeKind::Video {
+                    path: path.to_str().unwrap().into(),
+                    start: 0.0,
+                    end: None,
+                },
+                NodeKind::VideoOutput,
+            ]
+            .into_iter()
+            .zip(0..)
+            .map(|(kind, id)| Node {
+                id,
+                pos: [0.0; 2],
+                disabled: false,
+                kind,
+            })
+            .collect(),
+            connections: vec![Connection {
+                from: Port { node: 0, port: 0 },
+                to: Port { node: 1, port: 0 },
+            }],
+            ..Graph::default()
+        };
+        let clips = load_video_sources(&graph, RATE).unwrap().clips;
+        for format in [VideoFormat::Mp4, VideoFormat::Webm] {
+            let settings = VideoSettings {
+                format,
+                quality: Quality::High,
+                copy: false,
+            };
+            let mut job = VideoJob::new(&graph, &clips, RATE).unwrap();
+            let written = directory.0.join(format!("written-{name}"));
+            export_video(&mut job, settings, &written, &mut |_| true).unwrap();
+            let off = shown_off(&written);
+            assert!(off <= 8, "{name} as {format:?}: {off}");
+        }
+    }
+}

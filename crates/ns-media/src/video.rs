@@ -99,6 +99,20 @@ pub(crate) fn start_of(stream: &format::stream::Stream) -> f64 {
     }
 }
 
+/// The scaler only knows the full range by the format.
+fn tell_full_range(picture: &mut frame::Video) {
+    if picture.color_range() == color::Range::JPEG {
+        // The same pictures under another name.
+        picture.set_format(match picture.format() {
+            Pixel::YUV420P => Pixel::YUVJ420P,
+            Pixel::YUV422P => Pixel::YUVJ422P,
+            Pixel::YUV444P => Pixel::YUVJ444P,
+            Pixel::YUV440P => Pixel::YUVJ440P,
+            other => other,
+        });
+    }
+}
+
 /// Clockwise quarter turns asked for by a display matrix: nine 16.16 numbers.
 fn quarter_turns(matrix: &[u8]) -> u8 {
     let value = |index: usize| {
@@ -300,9 +314,10 @@ impl Reader {
     }
 
     fn scaled(&mut self, width: u32, height: u32) -> Result<Picture, MediaError> {
-        let Some(current) = &self.current else {
+        let Some(current) = &mut self.current else {
             return Err(MediaError::Empty);
         };
+        tell_full_range(&mut current.frame);
         let frame = &current.frame;
         let turns = self.info.quarter_turns;
         // The box to fit in, before turning.
