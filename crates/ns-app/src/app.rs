@@ -55,7 +55,6 @@ const THEME_KEY: &str = "theme";
 const PLACING: u8 = 3;
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
-const EXTENSION: &str = "nsound";
 /// How far the pins of a node may stand out.
 const PIN_MARGIN: f32 = 12.0;
 /// Files listed in a message.
@@ -379,9 +378,12 @@ impl App {
     fn save(&mut self, choose_path: bool) -> bool {
         let path = match &self.path {
             Some(path) if !choose_path => path.clone(),
-            _ => match dialog().save_file() {
-                Some(path) if path.extension().is_some() => path,
-                Some(path) => path.with_extension(EXTENSION),
+            _ => match dialog().save_file().map(files::project_file) {
+                Some(Ok(path)) => path,
+                Some(Err(message)) => {
+                    self.error = Some(message);
+                    return false;
+                }
                 None => return false,
             },
         };
@@ -800,7 +802,9 @@ impl App {
     fn add_files(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>, position: Pos2) {
         if let [path] = &paths[..]
             && path.is_file()
-            && path.extension().is_some_and(|found| found == EXTENSION)
+            && path
+                .extension()
+                .is_some_and(|found| found == files::PROJECT_EXTENSION)
         {
             self.request(Action::OpenRecent(paths.remove(0)), ctx);
             return;
@@ -1374,7 +1378,7 @@ fn system_locale() -> Option<String> {
 }
 
 fn dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("NodeSound", &[EXTENSION])
+    rfd::FileDialog::new().add_filter("NodeSound", &[files::PROJECT_EXTENSION])
 }
 
 impl eframe::App for App {

@@ -5,17 +5,43 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{Pos2, vec2};
 use egui_snarl::{InPinId, OutPinId, Snarl};
 use ns_core::NodeKind;
+use rust_i18n::t;
 
 use crate::{
     convert::EditorNode,
     viewer::{MEDIA_EXTENSIONS, VIDEO_EXTENSIONS},
 };
 
+/// Of the project files.
+pub const PROJECT_EXTENSION: &str = "nsound";
 /// From the top of a node to that of the next one below.
 const AUDIO_STEP: f32 = 130.0;
 const VIDEO_STEP: f32 = 420.0;
 /// From the file of a take to its offset, on the right.
 const OFFSET_STEP: f32 = 330.0;
+
+/// Appends `extension` to a name chosen in a dialog, unless it is `named` right
+/// already. Fails if this gives the name of another file: the dialog only asked
+/// about replacing the one that was typed.
+pub fn complete(chosen: PathBuf, extension: &str, named: bool) -> Result<PathBuf, String> {
+    if named {
+        return Ok(chosen);
+    }
+    let mut name = chosen.into_os_string();
+    name.push(".");
+    name.push(extension);
+    let path = PathBuf::from(name);
+    if path.exists() {
+        return Err(t!("export.exists", path = path.display()).into_owned());
+    }
+    Ok(path)
+}
+
+/// Where to write the project for a name chosen in a dialog.
+pub fn project_file(chosen: PathBuf) -> Result<PathBuf, String> {
+    let named = has_extension(&chosen, &[PROJECT_EXTENSION]);
+    complete(chosen, PROJECT_EXTENSION, named)
+}
 
 fn has_extension(path: &Path, extensions: &[&str]) -> bool {
     path.extension()
@@ -139,6 +165,27 @@ pub fn copied() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_completed_name_never_replaces_a_file() {
+        let folder = std::env::temp_dir().join(format!("nodesound-{}-names", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let named = |name: &str| project_file(folder.join(name));
+        for (typed, name) in [
+            ("episode", "episode.nsound"),
+            ("episode.2", "episode.2.nsound"),
+            ("Episode.NSOUND", "Episode.NSOUND"),
+        ] {
+            assert_eq!(named(typed), Ok(folder.join(name)));
+        }
+
+        std::fs::write(folder.join("episode.nsound"), "work").unwrap();
+        let refused = named("episode").unwrap_err();
+        assert!(refused.contains("episode.nsound"), "{refused}");
+        // Its full name was typed: the dialog asked.
+        assert!(named("episode.nsound").is_ok());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn addresses_are_decoded() {
