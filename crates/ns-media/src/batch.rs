@@ -10,7 +10,7 @@ use std::{
 
 use ns_core::{AudioBuffer, Graph, Info, NodeKind, Plan, numbered};
 
-use crate::{Cover, MediaError, Report, Settings, SourceError, export, load_heard};
+use crate::{Cover, Damaged, MediaError, Report, Settings, SourceError, export, load_heard};
 
 /// Files to pass through a project.
 pub struct Batch {
@@ -31,6 +31,8 @@ pub struct Outcome {
     pub file: PathBuf,
     /// The file written, or why there is none.
     pub result: Result<(PathBuf, Report), SourceError>,
+    /// The files it was made from of which some could not be read.
+    pub damaged: Vec<Damaged>,
 }
 
 /// The files that can be replaced in what `graph` exports, each once. An empty
@@ -69,11 +71,13 @@ pub fn run_batch(
         .collect();
     // What does not depend on the file, kept from one to the next.
     let mut kept: HashMap<u32, Arc<AudioBuffer>> = HashMap::new();
+    let mut kept_damaged: Vec<Damaged> = Vec::new();
     let mut outcomes = Vec::new();
     for (index, file) in batch.files.iter().enumerate() {
         if !progress(index, 0.0) {
             break;
         }
+        let mut damaged = kept_damaged.clone();
         let result = (|| {
             let failed = |error: MediaError| SourceError {
                 path: file.display().to_string(),
@@ -89,7 +93,11 @@ pub fn run_batch(
                     text.clone_into(path);
                 }
             }
-            let mut clips = load_heard(&graph, sample_rate, Plan::audio, kept.clone())?;
+            let sources = load_heard(&graph, sample_rate, Plan::audio, kept.clone())?;
+            let mut clips = sources.clips;
+            damaged.extend(sources.damaged);
+            kept_damaged = damaged.clone();
+            kept_damaged.retain(|known| known.path != text);
             let mut plan =
                 Plan::audio(&graph, &clips, sample_rate).map_err(|error| failed(error.into()))?;
             clips.retain(|&id, _| {
@@ -112,6 +120,7 @@ pub fn run_batch(
         outcomes.push(Outcome {
             file: file.clone(),
             result,
+            damaged,
         });
     }
     outcomes

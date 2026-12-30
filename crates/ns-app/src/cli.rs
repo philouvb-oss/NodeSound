@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Plan};
 use ns_media::{
-    Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
+    Damaged, Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
 };
 
 #[derive(Parser)]
@@ -125,6 +125,13 @@ pub fn render(arguments: &Render) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Tells of the files of which some could not be read.
+fn warn(damaged: &[Damaged]) {
+    for file in damaged {
+        eprintln!("warning: {file}");
+    }
+}
+
 fn render_video(
     arguments: &Render,
     format: VideoFormat,
@@ -139,20 +146,20 @@ fn render_video(
         },
     };
     let graph = project_to_render(arguments)?;
-    let clips = ns_media::load_video_sources(&graph, DEFAULT_SAMPLE_RATE)?;
-    let mut job = VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
+    let sources = ns_media::load_video_sources(&graph, DEFAULT_SAMPLE_RATE)?;
+    let mut job = VideoJob::new(&graph, &sources.clips, DEFAULT_SAMPLE_RATE)?;
     if arguments.copy {
         let key = job.key_picture()?;
         if (key - job.start()).abs() > 1e-3 {
             eprintln!("note: the video starts at {key:.3} s, on a key picture");
         }
     }
-    Ok(ns_media::export_video(
-        &mut job,
-        settings,
-        &arguments.output,
-        &mut |_| true,
-    )?)
+    let report = ns_media::export_video(&mut job, settings, &arguments.output, &mut |_| true)?;
+    warn(&sources.damaged);
+    if report.pictures_lost {
+        eprintln!("warning: some pictures of the video are damaged or missing");
+    }
+    Ok(report)
 }
 
 fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>> {
@@ -160,8 +167,8 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
         .encoding
         .settings(Format::from_path(&arguments.output)?);
     let graph = project_to_render(arguments)?;
-    let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)?;
-    let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
+    let sources = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)?;
+    let mut plan = Plan::audio(&graph, &sources.clips, DEFAULT_SAMPLE_RATE)?;
     let report = ns_media::export(
         &mut plan,
         DEFAULT_SAMPLE_RATE,
@@ -170,6 +177,7 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
         &arguments.output,
         &mut |_| true,
     )?;
+    warn(&sources.damaged);
     if !graph.info.chapters.is_empty() && !settings.format.keeps_chapters() {
         eprintln!(
             "warning: {} files do not keep chapters",
@@ -205,6 +213,7 @@ pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
         match outcome.result {
             Ok((written, report)) => {
                 println!("{file} -> {}", written.display());
+                warn(&outcome.damaged);
                 if report.clipped > 0 {
                     eprintln!("warning: {file}: {} samples were clipped", report.clipped);
                 }

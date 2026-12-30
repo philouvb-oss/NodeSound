@@ -12,11 +12,11 @@ use std::{
 use eframe::egui;
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Info, Plan};
 use ns_media::{
-    Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
+    Damaged, Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
 };
 use rust_i18n::t;
 
-use crate::{crash, files, format::duration};
+use crate::{crash, files, format::duration, viewer::damage_text};
 
 /// Of the name offered for a file, in characters: systems take 255 bytes.
 const LONGEST_NAME: usize = 60;
@@ -24,6 +24,8 @@ const LONGEST_NAME: usize = 60;
 /// A running export.
 struct Job {
     path: PathBuf,
+    /// The files used of which some could not be read.
+    damaged: Vec<Damaged>,
     /// Fraction done, as the bits of an `f32`.
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
@@ -36,6 +38,7 @@ impl Job {
     /// and stops when told to.
     fn start(
         path: PathBuf,
+        damaged: Vec<Damaged>,
         ctx: egui::Context,
         work: impl FnOnce(&Path, &mut dyn FnMut(f32) -> bool) -> Result<Report, MediaError>
         + Send
@@ -57,6 +60,7 @@ impl Job {
         };
         Self {
             path,
+            damaged,
             progress,
             cancel,
             thread: Some(thread),
@@ -80,6 +84,15 @@ impl Job {
                 let mut message = format!("{}\n{}", t!("export.done"), self.path.display());
                 if report.clipped > 0 {
                     message = format!("{message}\n\n{}", t!("export.clipped", n = report.clipped));
+                }
+                if !self.damaged.is_empty() {
+                    message = format!("{message}\n\n{}", t!("export.damaged"));
+                    for Damaged { path, damage } in &self.damaged {
+                        message = format!("{message}\n{path}: {}", damage_text(*damage));
+                    }
+                }
+                if report.pictures_lost {
+                    message = format!("{message}\n\n{}", t!("export.pictures_lost"));
                 }
                 Some(message)
             }
@@ -128,6 +141,8 @@ pub struct Export {
     window: Option<Window>,
     /// With its disabled nodes: none of its files can be written over.
     graph: Graph,
+    /// The files used of which some could not be read.
+    damaged: Vec<Damaged>,
     /// Remembered from one export to the next.
     settings: Option<Settings>,
     /// The same, for the sound of videos.
@@ -141,16 +156,25 @@ impl Export {
     }
 
     /// Opens the settings for the sound as it is now. `from_video` tells whether
-    /// that of a video is heard in it. `graph` is the whole project.
-    pub fn open(&mut self, plan: Plan, info: Info, from_video: bool, graph: Graph) {
+    /// that of a video is heard in it. `graph` is the whole project, and
+    /// `damaged` the files used of which some could not be read.
+    pub fn open(
+        &mut self,
+        plan: Plan,
+        info: Info,
+        from_video: bool,
+        graph: Graph,
+        damaged: Vec<Damaged>,
+    ) {
         self.graph = graph;
+        self.damaged = damaged;
         self.window = Some(Window::Settings(plan, info, from_video));
     }
 
-    /// Opens the settings for the video as it is now. `graph` is the whole
-    /// project.
-    pub fn open_video(&mut self, job: VideoJob, graph: Graph) {
+    /// The same for the video as it is now.
+    pub fn open_video(&mut self, job: VideoJob, graph: Graph, damaged: Vec<Damaged>) {
         self.graph = graph;
+        self.damaged = damaged;
         self.window = Some(Window::Video(job, None));
     }
 
@@ -187,6 +211,7 @@ impl Export {
                                 let mut plan = plan;
                                 Some(Window::Running(Job::start(
                                     path,
+                                    std::mem::take(&mut self.damaged),
                                     ctx.clone(),
                                     move |path, progress| {
                                         let rate = DEFAULT_SAMPLE_RATE;
@@ -232,6 +257,7 @@ impl Export {
                         ) {
                             Some(Ok(path)) => Some(Window::Running(Job::start(
                                 path,
+                                std::mem::take(&mut self.damaged),
                                 ctx.clone(),
                                 move |path, progress| {
                                     ns_media::export_video(&mut job, settings, path, progress)

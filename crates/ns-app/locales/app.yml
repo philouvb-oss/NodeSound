@@ -1834,3 +1834,33 @@ normalize.crushed_hint:
   en: "The loudness asked for would crush the sound. Choose a lower one, or put a Compressor before this node."
   fr: "Le volume demandé écraserait le son. Choisissez-en un plus bas, ou placez un Compresseur avant ce nœud."
   nl: "De gevraagde luidheid zou het geluid platdrukken. Kies een lagere, of zet een Compressor vóór dit knooppunt."
+
+file.damaged:
+  en: "Damaged or incomplete file"
+  fr: "Fichier abîmé ou incomplet"
+  nl: "Beschadigd of onvolledig bestand"
+
+file.damaged_for:
+  en: "Damaged or incomplete file: about %{n} missing"
+  fr: "Fichier abîmé ou incomplet : il manque environ %{n}"
+  nl: "Beschadigd of onvolledig bestand: ongeveer %{n} ontbreekt"
+
+file.damaged_help:
+  en: "What is missing is replaced by silence. If you can, copy the file again from where it came."
+  fr: "Ce qui manque est remplacé par du silence. Si possible, copiez à nouveau le fichier depuis son origine."
+  nl: "Wat ontbreekt is vervangen door stilte. Kopieer het bestand zo mogelijk opnieuw van de bron."
+
+file.interrupted:
+  en: "The disk stopped answering while the file was read"
+  fr: "Le disque n’a plus répondu pendant la lecture du fichier"
+  nl: "De schijf reageerde niet meer tijdens het lezen van het bestand"
+
+export.damaged:
+  en: "Warning: some of these files could not be read. Check the result."
+  fr: "Attention : une partie de ces fichiers n’a pas pu être lue. Vérifiez le résultat."
+  nl: "Let op: een deel van deze bestanden kon niet worden gelezen. Controleer het resultaat."
+
+export.pictures_lost:
+  en: "Warning: some pictures of the video are damaged or missing."
+  fr: "Attention : certaines images de la vidéo sont abîmées ou manquantes."
+  nl: "Let op: sommige beelden van de video zijn beschadigd of ontbreken."

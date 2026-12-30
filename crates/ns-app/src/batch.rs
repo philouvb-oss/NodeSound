@@ -12,13 +12,13 @@ use std::{
 
 use eframe::egui::{self, Ui};
 use ns_core::{DEFAULT_SAMPLE_RATE, Graph};
-use ns_media::{Batch, Format, Outcome, Settings, replaceable, run_batch};
+use ns_media::{Batch, Damaged, Format, Outcome, Settings, replaceable, run_batch};
 use rust_i18n::t;
 
 use crate::{
     crash,
     export::{buttons, settings_grid},
-    viewer::MEDIA_EXTENSIONS,
+    viewer::{MEDIA_EXTENSIONS, damage_text},
 };
 
 #[derive(Default)]
@@ -299,10 +299,23 @@ fn summary(outcomes: Vec<Outcome>, total: usize, folder: &Path) -> Summary {
     let mut lines = Vec::new();
     let mut written = 0;
     let mut failures = Vec::new();
-    for Outcome { file, result } in outcomes {
+    for Outcome {
+        file,
+        result,
+        damaged,
+    } in outcomes
+    {
         match result {
             Ok((_, report)) => {
                 written += 1;
+                for Damaged { path, damage } in damaged {
+                    let mut text = damage_text(damage);
+                    // That of another file of the project.
+                    if Path::new(&path) != file {
+                        text = format!("{path}: {text}");
+                    }
+                    lines.push(format!("⚠ {}: {text}", name(&file)));
+                }
                 if report.clipped > 0 {
                     let text = t!("batch.clipped", n = report.clipped);
                     lines.push(format!("{}: {text}", name(&file)));

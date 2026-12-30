@@ -21,7 +21,8 @@ use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 use crate::{
     MediaError, Report,
     export::{AudioSettings, AudioTrack, Chapters, Mix, describe, replace_on_success},
-    open, uses,
+    source::Source,
+    uses,
     video::{Decoded, Reader, start_of, video_stream},
 };
 
@@ -230,8 +231,8 @@ pub fn export_video(
 /// The time of the last key picture not after `time`, in seconds from the
 /// start of the video.
 fn key_picture_before(source: &Path, time: f64) -> Result<f64, MediaError> {
-    let mut input = open(source)?;
-    let stream = video_stream(&input)?;
+    let mut file = Source::open(source)?;
+    let stream = video_stream(&file.input)?;
     let (index, tick, begin) = (
         stream.index(),
         f64::from(stream.time_base()),
@@ -241,10 +242,10 @@ fn key_picture_before(source: &Path, time: f64) -> Result<f64, MediaError> {
     let mut back = 0.0;
     loop {
         let from = (time - back).max(0.0);
-        seek(&mut input, begin + from)?;
+        seek(&mut file.input, begin + from)?;
         let mut found = None;
-        for (stream, packet) in input.packets() {
-            if stream.index() != index {
+        while let Some(packet) = file.next()? {
+            if packet.stream() != index {
                 continue;
             }
             let Some(pts) = packet.pts().or(packet.dts()) else {
@@ -284,8 +285,8 @@ fn copy(
     path: &Path,
     progress: &mut dyn FnMut(f32) -> bool,
 ) -> Result<Report, MediaError> {
-    let mut input = open(&job.source)?;
-    let stream = video_stream(&input)?;
+    let mut file = Source::open(&job.source)?;
+    let stream = video_stream(&file.input)?;
     let index = stream.index();
     let time_base = stream.time_base();
     let tick = f64::from(time_base);
@@ -318,7 +319,7 @@ fn copy(
     // Where the part begins and ends, in ticks of the source.
     let first = ((begin + job.start) / tick).round() as i64;
     let end = (duration / tick).round() as i64;
-    seek(&mut input, begin + job.start)?;
+    seek(&mut file.input, begin + job.start)?;
 
     let mut copier = Copier {
         job,
@@ -342,8 +343,8 @@ fn copy(
     let mut last_dts = None;
     let mut started = false;
     let mut done = false;
-    for (stream, packet) in input.packets() {
-        if stream.index() != index {
+    while let Some(packet) = file.next()? {
+        if packet.stream() != index {
             continue;
         }
         let pts = packet
@@ -393,7 +394,10 @@ fn copy(
             copier.push(packet, pts, early, progress)?;
         }
     }
-    copier.finish(progress)
+    let mut report = copier.finish(progress)?;
+    // The pictures themselves are not looked at.
+    report.pictures_lost = !done && file.short().is_some();
+    Ok(report)
 }
 
 /// The most pictures a codec may reorder, with a margin.
@@ -471,6 +475,7 @@ impl Copier<'_> {
         progress(1.0);
         Ok(Report {
             clipped: self.mix.clipped,
+            pictures_lost: false,
         })
     }
 }
@@ -554,6 +559,7 @@ fn write(
     progress(1.0);
     Ok(Report {
         clipped: mix.clipped,
+        pictures_lost: reader.damaged(),
     })
 }
 

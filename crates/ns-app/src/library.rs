@@ -109,10 +109,12 @@ impl Library {
         self.entries.retain(|(known, _), _| known != path);
     }
 
-    /// Reads again the files that were missing and are back.
+    /// Reads again the files that were missing and are back, also those of a disk
+    /// that stopped answering.
     pub fn retry_missing(&mut self) {
         self.entries.retain(|(path, _), entry| {
-            let missing = matches!(&entry.state, State::Failed(error) if error.is_missing());
+            let missing = matches!(&entry.state, State::Failed(error)
+                if error.is_missing() || error.is_interrupted());
             !missing || !Path::new(path).exists()
         });
     }
