@@ -12,7 +12,10 @@ use ns_core::{
 };
 use rubberband::{Options, Stretcher};
 
-use crate::{MAX_SAMPLES, MediaError, PLANAR_F32, denoise, memory};
+use crate::{
+    MAX_SAMPLES, MediaError, PLANAR_F32, denoise,
+    memory::{self, INPUT},
+};
 
 /// Samples given to Rubber Band at once.
 const BLOCK: usize = 4096;
@@ -132,6 +135,11 @@ pub fn render_ahead(
     })
 }
 
+/// Tells how far the computation of a node is, its input being there.
+pub(crate) fn tell(stop: &Stop, at: usize, frames: usize) {
+    stop.reached(INPUT + (1.0 - INPUT) * (at as f64 / frames as f64) as f32);
+}
+
 /// Plays `audio` `speed` times as fast, pitch included: its samples are read
 /// as if recorded at another rate, then converted back.
 pub(crate) fn resample(
@@ -165,6 +173,7 @@ pub(crate) fn resample(
         if stop.asked() {
             return Err(MediaError::Cancelled);
         }
+        tell(stop, from, frames);
         let count = BLOCK.min(frames - from);
         let mut block = frame::Audio::new(PLANAR_F32, count, layout);
         block.set_rate(read_at);
@@ -239,6 +248,7 @@ fn stretch(
         if stop.asked() {
             return Err(MediaError::Cancelled);
         }
+        tell(stop, from / 5, frames);
         stretcher.study(&block(from), from + BLOCK >= frames);
     }
     let mut output = vec![Vec::with_capacity(length); channels];
@@ -247,6 +257,7 @@ fn stretch(
         if stop.asked() {
             return Err(MediaError::Cancelled);
         }
+        tell(stop, frames / 5 + from / 5 * 4, frames);
         stretcher.process(&block(from), from + BLOCK >= frames);
         // No more than what is ready, else Rubber Band complains.
         while let Some(ready) = stretcher.available().filter(|&ready| ready > 0) {
