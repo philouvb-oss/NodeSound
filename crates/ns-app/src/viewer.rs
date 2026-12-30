@@ -17,7 +17,7 @@ use ns_core::{
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
-use ns_media::{Clip, MediaError, VideoInfo};
+use ns_media::{Clip, Damage, MediaError, VideoInfo};
 use rust_i18n::t;
 
 use crate::{
@@ -324,10 +324,28 @@ fn unreadable(ui: &mut Ui, error: &MediaError) {
         _ if error.is_missing() => t!("file.missing"),
         MediaError::Memory => t!("error.memory"),
         MediaError::TooLong => t!("file.too_long"),
+        _ if error.is_interrupted() => t!("file.interrupted"),
         _ => t!("file.unreadable"),
     };
     ui.colored_label(ui.visuals().error_fg_color, text)
         .on_hover_text(error.to_string());
+}
+
+/// Warns if some of a file could not be read.
+fn damaged(ui: &mut Ui, clip: &Clip) {
+    if let Some(damage) = clip.damage {
+        let text = format!("⚠ {}", damage_text(damage));
+        ui.colored_label(ui.visuals().warn_fg_color, text)
+            .on_hover_text(t!("file.damaged_help"));
+    }
+}
+
+pub fn damage_text(damage: Damage) -> String {
+    match damage.seconds {
+        Some(seconds) => t!("file.damaged_for", n = duration(seconds)),
+        None => t!("file.damaged"),
+    }
+    .into_owned()
 }
 
 /// Fades what follows in `ui` if its node is disabled.
@@ -379,6 +397,7 @@ fn file_body(ui: &mut Ui, path: &mut String, library: &mut Library) {
             State::Loading => loading(ui),
             State::Ready(clip) => {
                 ui.weak(describe(clip));
+                damaged(ui, clip);
             }
             State::Failed(error) => unreadable(ui, error),
         }
@@ -410,6 +429,7 @@ fn video_body(
             State::Ready(clip) => {
                 if let Some(info) = &clip.video {
                     ui.weak(describe_video(info));
+                    damaged(ui, clip);
                     *cut = ui.button(t!("video.cut")).clicked();
                     return videos.show(ui, id, path, info, (start, end), clock);
                 }

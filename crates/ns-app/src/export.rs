@@ -10,13 +10,13 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::{DEFAULT_SAMPLE_RATE, Info, Plan};
+use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Info, Plan};
 use ns_media::{
-    Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
+    Damaged, Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
 };
 use rust_i18n::t;
 
-use crate::{crash, format::duration};
+use crate::{crash, files, format::duration, viewer::damage_text};
 
 /// Of the name offered for a file, in characters: systems take 255 bytes.
 const LONGEST_NAME: usize = 60;
@@ -24,6 +24,8 @@ const LONGEST_NAME: usize = 60;
 /// A running export.
 struct Job {
     path: PathBuf,
+    /// The files used of which some could not be read.
+    damaged: Vec<Damaged>,
     /// Fraction done, as the bits of an `f32`.
     progress: Arc<AtomicU32>,
     cancel: Arc<AtomicBool>,
@@ -36,6 +38,7 @@ impl Job {
     /// and stops when told to.
     fn start(
         path: PathBuf,
+        damaged: Vec<Damaged>,
         ctx: egui::Context,
         work: impl FnOnce(&Path, &mut dyn FnMut(f32) -> bool) -> Result<Report, MediaError>
         + Send
@@ -57,6 +60,7 @@ impl Job {
         };
         Self {
             path,
+            damaged,
             progress,
             cancel,
             thread: Some(thread),
@@ -80,6 +84,15 @@ impl Job {
                 let mut message = format!("{}\n{}", t!("export.done"), self.path.display());
                 if report.clipped > 0 {
                     message = format!("{message}\n\n{}", t!("export.clipped", n = report.clipped));
+                }
+                if !self.damaged.is_empty() {
+                    message = format!("{message}\n\n{}", t!("export.damaged"));
+                    for Damaged { path, damage } in &self.damaged {
+                        message = format!("{message}\n{path}: {}", damage_text(*damage));
+                    }
+                }
+                if report.pictures_lost {
+                    message = format!("{message}\n\n{}", t!("export.pictures_lost"));
                 }
                 Some(message)
             }
@@ -126,6 +139,10 @@ enum Window {
 #[derive(Default)]
 pub struct Export {
     window: Option<Window>,
+    /// With its disabled nodes: none of its files can be written over.
+    graph: Graph,
+    /// The files used of which some could not be read.
+    damaged: Vec<Damaged>,
     /// Remembered from one export to the next.
     settings: Option<Settings>,
     /// The same, for the sound of videos.
@@ -139,13 +156,25 @@ impl Export {
     }
 
     /// Opens the settings for the sound as it is now. `from_video` tells whether
-    /// that of a video is heard in it.
-    pub fn open(&mut self, plan: Plan, info: Info, from_video: bool) {
+    /// that of a video is heard in it. `graph` is the whole project, and
+    /// `damaged` the files used of which some could not be read.
+    pub fn open(
+        &mut self,
+        plan: Plan,
+        info: Info,
+        from_video: bool,
+        graph: Graph,
+        damaged: Vec<Damaged>,
+    ) {
+        self.graph = graph;
+        self.damaged = damaged;
         self.window = Some(Window::Settings(plan, info, from_video));
     }
 
-    /// Opens the settings for the video as it is now.
-    pub fn open_video(&mut self, job: VideoJob) {
+    /// The same for the video as it is now.
+    pub fn open_video(&mut self, job: VideoJob, graph: Graph, damaged: Vec<Damaged>) {
+        self.graph = graph;
+        self.damaged = damaged;
         self.window = Some(Window::Video(job, None));
     }
 
@@ -172,11 +201,17 @@ impl Export {
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
-                        match choose_file(Target::Audio(settings.format), project, &info) {
+                        match choose_file(
+                            Target::Audio(settings.format),
+                            project,
+                            &info,
+                            &self.graph,
+                        ) {
                             Some(Ok(path)) => {
                                 let mut plan = plan;
                                 Some(Window::Running(Job::start(
                                     path,
+                                    std::mem::take(&mut self.damaged),
                                     ctx.clone(),
                                     move |path, progress| {
                                         let rate = DEFAULT_SAMPLE_RATE;
@@ -214,10 +249,15 @@ impl Export {
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
-                        match choose_file(Target::Video(settings.format), project, &Info::default())
-                        {
+                        match choose_file(
+                            Target::Video(settings.format),
+                            project,
+                            &Info::default(),
+                            &self.graph,
+                        ) {
                             Some(Ok(path)) => Some(Window::Running(Job::start(
                                 path,
+                                std::mem::take(&mut self.damaged),
                                 ctx.clone(),
                                 move |path, progress| {
                                     ns_media::export_video(&mut job, settings, path, progress)
@@ -494,6 +534,7 @@ fn choose_file(
     target: Target,
     project: Option<&Path>,
     info: &Info,
+    graph: &Graph,
 ) -> Option<Result<PathBuf, String>> {
     let extension = target.extension();
     let stem = stem(project, info);
@@ -504,24 +545,14 @@ fn choose_file(
         dialog = dialog.set_directory(directory);
     }
     let chosen = dialog.save_file()?;
-    let path = with_extension(chosen.clone(), target);
-    // The dialog only asked about replacing the name that was typed.
-    Some(if path != chosen && path.exists() {
-        Err(t!("export.exists", path = path.display()).into_owned())
-    } else {
-        Ok(path)
-    })
-}
-
-/// Appends the extension of the format when the name does not have it.
-fn with_extension(path: PathBuf, target: Target) -> PathBuf {
-    if target.names(&path) {
-        return path;
-    }
-    let mut name = path.into_os_string();
-    name.push(".");
-    name.push(target.extension());
-    name.into()
+    let named = target.names(&chosen);
+    Some(files::complete(chosen, extension, named).and_then(|path| {
+        if ns_media::uses(graph, &path) {
+            Err(t!("export.same_file", path = path.display()).into_owned())
+        } else {
+            Ok(path)
+        }
+    }))
 }
 
 #[cfg(test)]
@@ -554,11 +585,15 @@ mod tests {
 
     #[test]
     fn completes_file_names() {
-        let complete = |name: &str| with_extension(name.into(), Target::Audio(Format::Flac));
-        assert_eq!(complete("song"), PathBuf::from("song.flac"));
-        assert_eq!(complete("take.2"), PathBuf::from("take.2.flac"));
-        assert_eq!(complete("Song.FLAC"), PathBuf::from("Song.FLAC"));
-        let video = with_extension("clip.mov".into(), Target::Video(VideoFormat::Mp4));
+        let complete = |name: &str, target: Target| {
+            let named = target.names(Path::new(name));
+            files::complete(name.into(), target.extension(), named).unwrap()
+        };
+        let flac = |name| complete(name, Target::Audio(Format::Flac));
+        assert_eq!(flac("song"), PathBuf::from("song.flac"));
+        assert_eq!(flac("take.2"), PathBuf::from("take.2.flac"));
+        assert_eq!(flac("Song.FLAC"), PathBuf::from("Song.FLAC"));
+        let video = complete("clip.mov", Target::Video(VideoFormat::Mp4));
         assert_eq!(video, PathBuf::from("clip.mov.mp4"));
     }
 

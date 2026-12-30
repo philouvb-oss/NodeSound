@@ -5,7 +5,9 @@ mod cover;
 mod denoise;
 mod export;
 mod memory;
+mod source;
 mod stretch;
+mod timeline;
 mod video;
 mod video_export;
 
@@ -19,6 +21,7 @@ pub use batch::{Batch, Outcome, replaceable, run_batch};
 pub use cover::{Cover, Square, cover_from_video, cover_preview};
 pub use export::{Format, Report, Settings, export};
 pub use memory::whole;
+pub use source::Damage;
 pub use stretch::{Rendered, prepare, render_ahead};
 pub use video::{Picture, Reader, VideoInfo};
 pub use video_export::{Quality, VideoFormat, VideoJob, VideoSettings, export_video};
@@ -30,6 +33,8 @@ use ffmpeg_next::{
     software::resampling,
 };
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
+use source::Source;
+use timeline::{Step, Timeline};
 
 /// The longest sound held in memory: 4 GiB, or three hours in stereo at 48 kHz.
 pub const MAX_SAMPLES: usize = 1 << 30;
@@ -44,6 +49,8 @@ pub struct Clip {
     pub source: SourceInfo,
     /// Set when loaded as a video.
     pub video: Option<VideoInfo>,
+    /// Set if some of the file could not be read.
+    pub damage: Option<Damage>,
 }
 
 /// What the file contained, before conversion.
@@ -66,7 +73,7 @@ pub enum MediaError {
     NoVideo,
     #[error("nothing is wired to the picture input of a video output")]
     NoVideoOutput,
-    #[error("the file to write is the video being read")]
+    #[error("the file to write is used by the project")]
     SameFile,
     #[error("the video carries no timestamps and cannot be copied")]
     NoTimestamps,
@@ -90,6 +97,8 @@ pub enum MediaError {
     Silent,
     #[error("the cover image {path} cannot be used: {error}")]
     Cover { path: String, error: String },
+    #[error("the file could not be read to its end: {0}")]
+    Interrupted(std::io::Error),
     #[error("cancelled")]
     Cancelled,
 }
@@ -112,6 +121,11 @@ impl MediaError {
             _ => false,
         }
     }
+
+    /// Whether the disk stopped answering while the file was read.
+    pub fn is_interrupted(&self) -> bool {
+        matches!(self, Self::Interrupted(_))
+    }
 }
 
 /// A file of the project that could not be loaded.
@@ -122,23 +136,43 @@ pub struct SourceError {
     pub error: MediaError,
 }
 
+/// A file of the project of which some could not be read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Damaged {
+    pub path: String,
+    pub damage: Damage,
+}
+
+impl std::fmt::Display for Damaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{}: damaged or incomplete, ", self.path)?;
+        match self.damage.seconds {
+            Some(seconds) => write!(f, "about {seconds:.1} s are missing"),
+            None => write!(f, "some of it may be missing"),
+        }
+    }
+}
+
+/// The decoded files of a graph.
+#[derive(Debug, Default)]
+pub struct Sources {
+    /// By node id.
+    pub clips: HashMap<u32, Arc<AudioBuffer>>,
+    /// Each once.
+    pub damaged: Vec<Damaged>,
+}
+
 /// Which of a graph's two sounds is wanted.
 type Compile =
     fn(&Graph, &HashMap<u32, Arc<AudioBuffer>>, u32) -> Result<Plan, ns_core::GraphError>;
 
-/// Decodes the files needed to export the audio of a graph, by node id.
-pub fn load_sources(
-    graph: &Graph,
-    sample_rate: u32,
-) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+/// Decodes the files needed to export the audio of a graph.
+pub fn load_sources(graph: &Graph, sample_rate: u32) -> Result<Sources, SourceError> {
     load_heard(graph, sample_rate, Plan::audio, HashMap::new())
 }
 
-/// Decodes the files needed to export the video of a graph, by node id.
-pub fn load_video_sources(
-    graph: &Graph,
-    sample_rate: u32,
-) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+/// Decodes the files needed to export the video of a graph.
+pub fn load_video_sources(graph: &Graph, sample_rate: u32) -> Result<Sources, SourceError> {
     load_heard(graph, sample_rate, Plan::new, HashMap::new())
 }
 
@@ -148,7 +182,8 @@ fn load_heard(
     sample_rate: u32,
     compile: Compile,
     mut clips: HashMap<u32, Arc<AudioBuffer>>,
-) -> Result<HashMap<u32, Arc<AudioBuffer>>, SourceError> {
+) -> Result<Sources, SourceError> {
+    let mut damaged: Vec<Damaged> = Vec::new();
     // With what is upstream of the sources rendered ahead.
     let heard: HashSet<u32> = match compile(graph, &HashMap::new(), sample_rate) {
         Ok(plan) => plan
@@ -182,6 +217,12 @@ fn load_heard(
                     path: path.clone(),
                     error,
                 })?;
+                if let Some(damage) = clip.damage
+                    && damaged.iter().all(|known| known.path != *path)
+                {
+                    let path = path.clone();
+                    damaged.push(Damaged { path, damage });
+                }
                 loaded.insert((path, video), clip.audio.clone());
                 clip.audio
             }
@@ -198,7 +239,7 @@ fn load_heard(
             clips.insert(node, Arc::new(rendered.audio));
         }
     }
-    Ok(clips)
+    Ok(Sources { clips, damaged })
 }
 
 /// The version of libavutil, which tells that of FFmpeg.
@@ -206,6 +247,18 @@ pub fn ffmpeg_version() -> String {
     let version = ffmpeg::util::version();
     let (major, minor) = (version >> 16, version >> 8 & 0xff);
     format!("{major}.{minor}.{}", version & 0xff)
+}
+
+/// Whether `path` is a file that `graph` reads, whatever way leads to it:
+/// writing there would lose it.
+pub fn uses(graph: &Graph, path: &Path) -> bool {
+    path.canonicalize().is_ok_and(|path| {
+        graph.paths().any(|used| {
+            Path::new(used)
+                .canonicalize()
+                .is_ok_and(|used| used == path)
+        })
+    })
 }
 
 /// Opens a local file.
@@ -230,18 +283,23 @@ pub fn load_video(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
 ///
 /// The result is mono for a mono source and stereo otherwise, at `sample_rate`.
 pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
-    let (audio, source) = decode_audio(&mut open(path)?, sample_rate)?;
+    let (audio, source, damage) = decode_audio(&mut Source::open(path)?, sample_rate)?;
+    if audio.frames() == 0 {
+        return Err(MediaError::Empty);
+    }
     Ok(Clip {
         audio: Arc::new(audio),
         source,
         video: None,
+        damage,
     })
 }
 
 fn decode_audio(
-    input: &mut format::context::Input,
+    file: &mut Source,
     sample_rate: u32,
-) -> Result<(AudioBuffer, SourceInfo), MediaError> {
+) -> Result<(AudioBuffer, SourceInfo, Option<Damage>), MediaError> {
+    let input = &file.input;
     let stream = input
         .streams()
         .best(media::Type::Audio)
@@ -258,32 +316,140 @@ fn decode_audio(
         sample_rate: decoder.rate(),
         channels,
     };
-    let mut converter = Converter::new(channels.min(2), sample_rate);
+    let time_base = f64::from(stream.time_base());
+    let known = |ticks: i64| ticks != ffmpeg::ffi::AV_NOPTS_VALUE;
+    let start = Some(stream.start_time()).filter(|&ticks| known(ticks));
+    let length = Some(stream.duration()).filter(|&ticks| known(ticks) && ticks > 0);
+    let length = length.map(|ticks| ticks as f64 * time_base);
+    // Some containers only know the length of the whole file.
+    let whole = Some(input.duration()).filter(|&ticks| known(ticks) && ticks > 0);
+    let length = length.or(whole.map(|ticks| ticks as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE)));
+    let mut placer = Placer {
+        time_base,
+        timeline: Timeline::new(start.map(|ticks| ticks as f64 * time_base), length),
+        held: None,
+        silence: 0.0,
+        converter: Converter::new(channels.min(2), sample_rate),
+    };
     let mut decoded = frame::Audio::empty();
+    let mut faults = Faults::default();
 
-    for (stream, packet) in input.packets() {
-        if stream.index() != index {
+    while let Some(packet) = file.next()? {
+        if packet.stream() != index {
             continue;
         }
-        match decoder.send_packet(&packet) {
-            // A damaged packet is skipped, the rest of the file is still usable.
-            Ok(()) | Err(ffmpeg::Error::InvalidData) => {}
-            Err(error) => return Err(error.into()),
-        }
-        while decoder.receive_frame(&mut decoded).is_ok() {
-            converter.push(&mut decoded)?;
+        // A damaged packet is skipped, the rest of the file is still usable.
+        faults.see(decoder.send_packet(&packet))?;
+        while faults.see(decoder.receive_frame(&mut decoded))? {
+            faults.decoded(false);
+            placer.push(&mut decoded)?;
         }
     }
     decoder.send_eof()?;
-    while decoder.receive_frame(&mut decoded).is_ok() {
-        converter.push(&mut decoded)?;
+    while faults.see(decoder.receive_frame(&mut decoded))? {
+        faults.decoded(false);
+        placer.push(&mut decoded)?;
     }
 
-    let audio = converter.finish()?;
-    if audio.frames() == 0 {
-        return Err(MediaError::Empty);
+    let silence = placer.silence;
+    let audio = placer.finish()?;
+    // Nothing at all came out.
+    let lost = faults.inside || (!faults.started && faults.last.is_some());
+    let short = file.short();
+    let missing = silence + short.unwrap_or(0.0);
+    let damage = (short.is_some() || silence > PAUSE || lost).then_some(Damage {
+        seconds: (missing >= 0.1).then_some(missing),
+    });
+    Ok((audio, source, damage))
+}
+
+/// Missing sound, in seconds, up to which nothing is said: recorders lose a
+/// little.
+const PAUSE: f64 = 0.5;
+
+/// The errors of a decoder. Those before the first frame or after the last one
+/// tell nothing: a file may be a part of another, or end with something else.
+#[derive(Default)]
+struct Faults {
+    started: bool,
+    /// Since the last frame.
+    last: Option<ffmpeg::Error>,
+    /// Some frames were lost between others.
+    inside: bool,
+}
+
+impl Faults {
+    /// Returns whether it went well. Fails if going on is of no use.
+    fn see(&mut self, result: Result<(), ffmpeg::Error>) -> Result<bool, MediaError> {
+        use ffmpeg::{Error, error};
+        match result {
+            Ok(()) => return Ok(true),
+            // Nothing more for now.
+            Err(Error::Eof) => {}
+            Err(Error::Other { errno }) if errno == error::EAGAIN => {}
+            Err(Error::Other { errno }) if errno == error::ENOMEM => {
+                return Err(MediaError::Memory);
+            }
+            Err(error) => self.last = Some(error),
+        }
+        Ok(false)
     }
-    Ok((audio, source))
+
+    /// A frame came out, maybe with some of it made up.
+    fn decoded(&mut self, corrupt: bool) {
+        self.inside |= self.started && (corrupt || self.last.is_some());
+        self.started |= !corrupt;
+        self.last = None;
+    }
+
+    /// The decoder starts again somewhere else.
+    fn restart(&mut self) {
+        self.started = false;
+        self.last = None;
+    }
+}
+
+/// Puts decoded frames at their times.
+struct Placer {
+    /// Seconds per tick of the times of the frames.
+    time_base: f64,
+    timeline: Timeline,
+    /// Until the next frame tells whether its time is right.
+    held: Option<frame::Audio>,
+    /// Seconds of silence put where sound is missing.
+    silence: f64,
+    converter: Converter,
+}
+
+impl Placer {
+    /// Takes the frame, or what it holds.
+    fn push(&mut self, frame: &mut frame::Audio) -> Result<(), MediaError> {
+        let time = frame.timestamp().map(|ticks| ticks as f64 * self.time_base);
+        let seconds = frame.samples() as f64 / f64::from(frame.rate().max(1));
+        loop {
+            match self.timeline.next(time, seconds, self.converter.seconds()) {
+                Step::Append => return self.converter.push(frame),
+                Step::Hold => {
+                    self.held = Some(std::mem::replace(frame, frame::Audio::empty()));
+                    return Ok(());
+                }
+                Step::Release(shift) => {
+                    self.converter.shift(shift)?;
+                    self.silence += shift.max(0.0);
+                    if let Some(mut held) = self.held.take() {
+                        self.converter.push(&mut held)?;
+                    }
+                }
+            }
+        }
+    }
+
+    fn finish(mut self) -> Result<AudioBuffer, MediaError> {
+        if let Some(mut held) = self.held.take() {
+            self.converter.push(&mut held)?;
+        }
+        self.converter.finish()
+    }
 }
 
 /// The format of the frames a resampler was built for.
@@ -294,6 +460,8 @@ struct Converter {
     layout: ChannelLayout,
     audio: AudioBuffer,
     resampler: Option<(InputFormat, resampling::Context)>,
+    /// Frames to leave out of what comes next: they are there already.
+    skip: usize,
 }
 
 impl Converter {
@@ -310,7 +478,40 @@ impl Converter {
                 channels: vec![Vec::new(); channels],
             },
             resampler: None,
+            skip: 0,
         }
+    }
+
+    /// The length of the sound so far.
+    fn seconds(&self) -> f64 {
+        let pending = self.resampler.as_ref().and_then(|(_, r)| r.delay());
+        let pending = pending.map_or(0, |delay| delay.output.max(0));
+        let frames = self.audio.frames() as f64 + pending as f64 - self.skip as f64;
+        frames / f64::from(self.audio.sample_rate)
+    }
+
+    /// Makes what comes next start later, after silence, or earlier: its start
+    /// is then left out.
+    fn shift(&mut self, seconds: f64) -> Result<(), MediaError> {
+        if seconds == 0.0 {
+            return Ok(());
+        }
+        let end = (self.seconds() + seconds) * f64::from(self.audio.sample_rate);
+        let end = end.round().max(0.0) as usize;
+        self.drain()?;
+        self.resampler = None;
+        let there = self.audio.frames();
+        self.skip = there.saturating_sub(end);
+        let silence = end.saturating_sub(there);
+        let channels = self.audio.channels.len();
+        if (there + silence).saturating_mul(channels) > MAX_SAMPLES {
+            return Err(MediaError::TooLong);
+        }
+        memory::room(silence * channels)?;
+        for channel in &mut self.audio.channels {
+            channel.resize(there + silence, 0.0);
+        }
+        Ok(())
     }
 
     fn push(&mut self, input: &mut frame::Audio) -> Result<(), MediaError> {
@@ -358,14 +559,16 @@ impl Converter {
 
     fn append(&mut self, output: &frame::Audio) -> Result<(), MediaError> {
         let channels = self.audio.channels.len();
+        let skipped = self.skip.min(output.samples());
+        self.skip -= skipped;
         let held = self.audio.frames() * channels;
-        let total = held + output.samples() * channels;
+        let total = held + (output.samples() - skipped) * channels;
         if total > MAX_SAMPLES {
             return Err(MediaError::TooLong);
         }
         memory::room_to_grow(held, total)?;
         for (index, channel) in self.audio.channels.iter_mut().enumerate() {
-            let samples = &output.plane::<f32>(index)[..output.samples()];
+            let samples = &output.plane::<f32>(index)[skipped..output.samples()];
             // A damaged file can hold what is not a number: an echo would never
             // forget it.
             channel.extend(samples.iter().map(|&s| if s.is_finite() { s } else { 0.0 }));

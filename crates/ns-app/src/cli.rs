@@ -3,8 +3,10 @@
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
-use ns_core::{DEFAULT_SAMPLE_RATE, Plan};
-use ns_media::{Format, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings};
+use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Plan};
+use ns_media::{
+    Damaged, Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
+};
 
 #[derive(Parser)]
 #[command(
@@ -123,6 +125,13 @@ pub fn render(arguments: &Render) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// Tells of the files of which some could not be read.
+fn warn(damaged: &[Damaged]) {
+    for file in damaged {
+        eprintln!("warning: {file}");
+    }
+}
+
 fn render_video(
     arguments: &Render,
     format: VideoFormat,
@@ -136,30 +145,30 @@ fn render_video(
             PictureQuality::Low => Quality::Low,
         },
     };
-    let graph = load_project(&arguments.project)?;
-    let clips = ns_media::load_video_sources(&graph, DEFAULT_SAMPLE_RATE)?;
-    let mut job = VideoJob::new(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
+    let graph = project_to_render(arguments)?;
+    let sources = ns_media::load_video_sources(&graph, DEFAULT_SAMPLE_RATE)?;
+    let mut job = VideoJob::new(&graph, &sources.clips, DEFAULT_SAMPLE_RATE)?;
     if arguments.copy {
         let key = job.key_picture()?;
         if (key - job.start()).abs() > 1e-3 {
             eprintln!("note: the video starts at {key:.3} s, on a key picture");
         }
     }
-    Ok(ns_media::export_video(
-        &mut job,
-        settings,
-        &arguments.output,
-        &mut |_| true,
-    )?)
+    let report = ns_media::export_video(&mut job, settings, &arguments.output, &mut |_| true)?;
+    warn(&sources.damaged);
+    if report.pictures_lost {
+        eprintln!("warning: some pictures of the video are damaged or missing");
+    }
+    Ok(report)
 }
 
 fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>> {
     let settings = arguments
         .encoding
         .settings(Format::from_path(&arguments.output)?);
-    let graph = load_project(&arguments.project)?;
-    let clips = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)?;
-    let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE)?;
+    let graph = project_to_render(arguments)?;
+    let sources = ns_media::load_sources(&graph, DEFAULT_SAMPLE_RATE)?;
+    let mut plan = Plan::audio(&graph, &sources.clips, DEFAULT_SAMPLE_RATE)?;
     let report = ns_media::export(
         &mut plan,
         DEFAULT_SAMPLE_RATE,
@@ -168,6 +177,7 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
         &arguments.output,
         &mut |_| true,
     )?;
+    warn(&sources.damaged);
     if !graph.info.chapters.is_empty() && !settings.format.keeps_chapters() {
         eprintln!(
             "warning: {} files do not keep chapters",
@@ -186,7 +196,7 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
 pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
     let settings = arguments.encoding.settings(arguments.format);
     settings.check()?;
-    let graph = load_project(&arguments.project)?;
+    let graph = load_project(&arguments.project)?.active();
     let replaced = replaced(&ns_media::replaceable(&graph), arguments.replace.as_deref())?;
     std::fs::create_dir_all(&arguments.output)
         .map_err(|error| format!("{}: {error}", arguments.output.display()))?;
@@ -203,6 +213,7 @@ pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
         match outcome.result {
             Ok((written, report)) => {
                 println!("{file} -> {}", written.display());
+                warn(&outcome.damaged);
                 if report.clipped > 0 {
                     eprintln!("warning: {file}: {} samples were clipped", report.clipped);
                 }
@@ -257,9 +268,17 @@ fn replaced(files: &[String], wanted: Option<&str>) -> Result<String, String> {
     }
 }
 
-/// What the project plays, without its disabled nodes.
-fn load_project(path: &Path) -> Result<ns_core::Graph, String> {
-    ns_core::load(path)
-        .map(|graph| graph.active())
-        .map_err(|error| format!("{}: {error}", path.display()))
+/// What the project plays, without its disabled nodes. Fails if the file to
+/// write is one of the project, even of a disabled node.
+fn project_to_render(arguments: &Render) -> Result<Graph, Box<dyn std::error::Error>> {
+    let graph = load_project(&arguments.project)?;
+    if ns_media::uses(&graph, &arguments.output) {
+        let output = arguments.output.display();
+        return Err(format!("{output}: {}", MediaError::SameFile).into());
+    }
+    Ok(graph.active())
+}
+
+fn load_project(path: &Path) -> Result<Graph, String> {
+    ns_core::load(path).map_err(|error| format!("{}: {error}", path.display()))
 }

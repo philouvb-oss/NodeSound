@@ -55,6 +55,19 @@ fn renders_a_project() {
     assert!((clip.audio.seconds() - 2.0).abs() < 0.1);
     assert_eq!(clip.source.codec, "flac");
 
+    // One cut short is written, with a warning.
+    let whole = fs::read(&input).unwrap();
+    fs::write(&input, &whole[..whole.len() / 2]).unwrap();
+    let result = nodesound(&[
+        "render".as_ref(),
+        &project(&directory, &input, -6.0),
+        "-o".as_ref(),
+        &output,
+    ]);
+    assert!(result.status.success(), "{result:?}");
+    let told = String::from_utf8_lossy(&result.stderr);
+    assert!(told.contains("tone.wav: damaged or incomplete, about 1.0 s"));
+
     // A missing input is an error, not a silent file.
     let output = directory.join("none.wav");
     let result = nodesound(&[
@@ -66,6 +79,52 @@ fn renders_a_project() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("absent.wav"));
     assert!(!output.exists());
+
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn never_writes_over_a_file_of_the_project() {
+    let directory =
+        std::env::temp_dir().join(format!("nodesound-{}-render-over", std::process::id()));
+    fs::create_dir_all(&directory).unwrap();
+    let input = directory.join("tone.wav");
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "sine=duration=1"])
+        .arg(&input)
+        .status()
+        .expect("the ffmpeg command is needed to run the tests");
+    assert!(status.success());
+    let link = directory.join("link.wav");
+    std::os::unix::fs::symlink(&input, &link).unwrap();
+    // Only a disabled node uses it.
+    let unheard = directory.join("unheard.wav");
+    fs::copy(&input, &unheard).unwrap();
+    let project = project(&directory, &input, -6.0);
+    let node = format!(
+        r#""nodes":[{{"id":3,"kind":{{"type":"file","path":"{}"}},"pos":[0,0],"disabled":true}},"#,
+        unheard.to_str().unwrap()
+    );
+    let json = fs::read_to_string(&project).unwrap();
+    fs::write(&project, json.replace(r#""nodes":["#, &node)).unwrap();
+
+    let before = fs::read(&input).unwrap();
+    for output in [&input, &link, &unheard] {
+        let result = nodesound(&["render".as_ref(), &project, "-o".as_ref(), output]);
+        assert!(!result.status.success(), "{}", output.display());
+        let error = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(error.contains("used by the project"), "{error}");
+        assert_eq!(fs::read(output).unwrap(), before);
+    }
+    assert!(link.is_symlink());
+
+    // A file that the project does not use can still be replaced.
+    let output = directory.join("out.wav");
+    fs::write(&output, "old").unwrap();
+    let result = nodesound(&["render".as_ref(), &project, "-o".as_ref(), &output]);
+    assert!(result.status.success(), "{result:?}");
+    assert!(fs::metadata(&output).unwrap().len() > 1_000);
 
     fs::remove_dir_all(directory).unwrap();
 }

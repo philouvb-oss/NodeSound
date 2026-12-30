@@ -170,7 +170,7 @@ fn every_file_goes_through_the_project() {
     // Each one is what a normal export gives.
     for (source, name) in [(0, "one.wav"), (2, "two 2.wav"), (3, "one 2.wav")] {
         let graph = project(sources[source].to_str().unwrap(), &music);
-        let clips = load_sources(&graph, RATE).unwrap();
+        let clips = load_sources(&graph, RATE).unwrap().clips;
         let mut plan = Plan::audio(&graph, &clips, RATE).unwrap();
         let path = directory.0.join("alone.wav");
         let settings = Settings::new(Format::Wav);
@@ -220,4 +220,37 @@ fn a_missing_file_of_the_project_is_named() {
     assert_eq!(error.path, "/nowhere/music.wav");
     assert!(matches!(&error.error, MediaError::Ffmpeg(_)) && error.error.is_missing());
     assert!(directory.out().is_empty());
+}
+
+#[test]
+fn damaged_files_are_told_with_what_they_were_used_for() {
+    let directory = Directory::new("damaged");
+    let cut = |name: &str| {
+        let path = directory.tone(name, 440.0);
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        path
+    };
+    let (music, bad) = (cut("music.wav"), cut("bad.wav"));
+    let batch = Batch {
+        graph: project("a", &music),
+        replaced: "a".into(),
+        files: vec![
+            directory.tone("one.wav", 440.0),
+            bad.clone(),
+            directory.tone("two.wav", 440.0),
+        ],
+        folder: directory.0.join("out"),
+        settings: Settings::new(Format::Flac),
+    };
+    let outcomes = run_batch(&batch, RATE, &mut |_, _| true);
+    let told = |index: usize| {
+        let mut paths: Vec<_> = outcomes[index].damaged.iter().map(|d| &d.path).collect();
+        paths.sort();
+        paths
+    };
+    let (music, bad) = (music.to_str().unwrap(), bad.to_str().unwrap());
+    assert_eq!(told(0), [music]);
+    assert_eq!(told(1), [bad, music]);
+    assert_eq!(told(2), [music]);
 }

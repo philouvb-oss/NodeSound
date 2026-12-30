@@ -13,7 +13,7 @@ use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{
     Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, from_text, to_text,
 };
-use ns_media::VideoJob;
+use ns_media::{Damaged, VideoJob};
 use rust_i18n::t;
 
 use crate::{
@@ -55,7 +55,6 @@ const THEME_KEY: &str = "theme";
 const PLACING: u8 = 3;
 /// The languages of the interface, with their own names.
 const LANGUAGES: [(&str, &str); 3] = [("fr", "Français"), ("en", "English"), ("nl", "Nederlands")];
-const EXTENSION: &str = "nsound";
 /// How far the pins of a node may stand out.
 const PIN_MARGIN: f32 = 12.0;
 /// Files listed in a message.
@@ -379,9 +378,12 @@ impl App {
     fn save(&mut self, choose_path: bool) -> bool {
         let path = match &self.path {
             Some(path) if !choose_path => path.clone(),
-            _ => match dialog().save_file() {
-                Some(path) if path.extension().is_some() => path,
-                Some(path) => path.with_extension(EXTENSION),
+            _ => match dialog().save_file().map(files::project_file) {
+                Some(Ok(path)) => path,
+                Some(Err(message)) => {
+                    self.error = Some(message);
+                    return false;
+                }
                 None => return false,
             },
         };
@@ -800,7 +802,9 @@ impl App {
     fn add_files(&mut self, ctx: &egui::Context, mut paths: Vec<PathBuf>, position: Pos2) {
         if let [path] = &paths[..]
             && path.is_file()
-            && path.extension().is_some_and(|found| found == EXTENSION)
+            && path
+                .extension()
+                .is_some_and(|found| found == files::PROJECT_EXTENSION)
         {
             self.request(Action::OpenRecent(paths.remove(0)), ctx);
             return;
@@ -1135,7 +1139,9 @@ impl App {
                 .sources()
                 .flat_map(|id| graph.upstream(id).nodes)
                 .any(|node| matches!(node.kind, NodeKind::Video { .. }));
-            self.export.open(plan, graph.info, from_video);
+            let damaged = self.damaged(&graph, plan.sources(), ctx);
+            self.export
+                .open(plan, graph.info, from_video, self.graph(), damaged);
         }
     }
 
@@ -1158,7 +1164,11 @@ impl App {
             Ok(job) if job.is_empty() => {
                 self.export.refuse(t!("export.no_video").into_owned());
             }
-            Ok(job) => self.export.open_video(job),
+            Ok(job) => {
+                let output = graph.video_output().map(|(output, _)| output);
+                let damaged = self.damaged(&graph, output, ctx);
+                self.export.open_video(job, self.graph(), damaged);
+            }
             Err(error) => {
                 self.export
                     .refuse(format!("{}\n{error}", t!("error.graph")));
@@ -1205,6 +1215,27 @@ impl App {
         }
         self.stretches.update(graph, &mut clips, ctx);
         clips
+    }
+
+    /// The files upstream of `nodes` of which some could not be read, each once.
+    fn damaged(
+        &mut self,
+        graph: &Graph,
+        nodes: impl IntoIterator<Item = u32>,
+        ctx: &egui::Context,
+    ) -> Vec<Damaged> {
+        let mut damaged: Vec<Damaged> = Vec::new();
+        for node in nodes.into_iter().flat_map(|id| graph.upstream(id).nodes) {
+            if let Some((path, video)) = source(&node.kind)
+                && let State::Ready(clip) = self.library.get(path, video, ctx)
+                && let Some(damage) = clip.damage
+                && damaged.iter().all(|known| known.path != path)
+            {
+                let path = path.to_owned();
+                damaged.push(Damaged { path, damage });
+            }
+        }
+        damaged
     }
 
     /// Loads the files of the graph and passes it on to the audio output.
@@ -1374,7 +1405,7 @@ fn system_locale() -> Option<String> {
 }
 
 fn dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("NodeSound", &[EXTENSION])
+    rfd::FileDialog::new().add_filter("NodeSound", &[files::PROJECT_EXTENSION])
 }
 
 impl eframe::App for App {

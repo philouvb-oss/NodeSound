@@ -405,6 +405,7 @@ mod tests {
                 codec: String::new(),
                 has_audio: true,
             }),
+            damage: None,
         })
     }
 

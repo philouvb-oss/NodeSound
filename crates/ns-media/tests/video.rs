@@ -250,6 +250,43 @@ fn sound_that_starts_late_stays_in_step() {
 }
 
 #[test]
+fn sound_missing_in_a_video_stays_missing() {
+    let directory = Directory::new("gaps");
+    let cut = "aselect='not(between(t,1,2))'";
+    for (name, codec) in [
+        ("a.mkv", "pcm_s16le"),
+        ("b.mkv", "libopus"),
+        ("a.mp4", "aac"),
+        ("a.ts", "aac"),
+    ] {
+        let source = ["-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE];
+        let options = ["-af", cut, "-c:v", "libx264", "-c:a", codec];
+        let path = directory.generate(name, &[&source[..], &options].concat());
+        let video = load_video(&path, RATE).unwrap();
+        let sound = &video.audio.channels[0];
+        assert_eq!(
+            sound.len(),
+            (video.video.unwrap().duration * f64::from(RATE)).round() as usize
+        );
+        // The loudest sample around a time.
+        let level = |time: f64| {
+            let start = (time * f64::from(RATE)) as usize;
+            let part = &sound[start..start + 2_400];
+            part.iter().fold(0.0f32, |level, s| level.max(s.abs()))
+        };
+        for (time, heard) in [
+            (0.8, true),
+            (1.2, false),
+            (1.8, false),
+            (2.2, true),
+            (2.8, true),
+        ] {
+            assert_eq!(level(time) > 0.05, heard, "{name} at {time} s");
+        }
+    }
+}
+
+#[test]
 fn refuses_what_has_no_pictures() {
     let directory = Directory::new("nopictures");
     let path = directory.generate("tone.wav", &["-f", "lavfi", "-i", TONE]);
@@ -281,7 +318,7 @@ fn project(path: &Path, start: f64, end: Option<f64>) -> Graph {
 }
 
 fn job(graph: &Graph) -> VideoJob {
-    let clips = load_video_sources(graph, RATE).unwrap();
+    let clips = load_video_sources(graph, RATE).unwrap().clips;
     VideoJob::new(graph, &clips, RATE).unwrap()
 }
 
@@ -440,7 +477,16 @@ fn a_cancelled_or_refused_export_loses_nothing() {
     assert!(matches!(onto_itself, Err(MediaError::SameFile)));
     assert_eq!(fs::metadata(&source).unwrap().len(), size);
 
+    // Nor onto any other file of the project.
     let path = directory.0.join("out.mp4");
+    let mut with_cover = graph.clone();
+    fs::write(&path, "a cover").unwrap();
+    with_cover.info.cover = path.to_str().unwrap().into();
+    let onto_cover = export_video(&mut job(&with_cover), mp4, &path, &mut |_| true);
+    assert!(matches!(onto_cover, Err(MediaError::SameFile)));
+    assert_eq!(fs::read(&path).unwrap(), b"a cover");
+    fs::remove_file(&path).unwrap();
+
     let cancelled = export_video(&mut job(&graph), mp4, &path, &mut |done| done < 0.3);
     assert!(matches!(cancelled, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
@@ -587,5 +633,148 @@ fn videos_keep_information_and_chapters() {
         }
         assert_eq!(lines[2], "Un été", "{name}");
         assert!(load_video(&path, RATE).is_ok(), "{name}");
+    }
+}
+
+#[test]
+fn a_video_cut_short_is_told() {
+    let directory = Directory::new("cut-short");
+    let pictures = "testsrc2=size=64x32:rate=10:duration=10";
+    let noise = "anoisesrc=duration=10:amplitude=0.3";
+    let sound = &["-f", "lavfi", "-i", noise][..];
+    let formats = ["-c:v", "libx264", "-g", "10", "-c:a", "aac"];
+    for (name, sound) in [("heard.mkv", sound), ("silent.mkv", &[])] {
+        let input = ["-f", "lavfi", "-i", pictures];
+        let formats = &formats[..if sound.is_empty() { 4 } else { 6 }];
+        let path = directory.generate(name, &[&input, sound, formats].concat());
+        let source = path.to_str().unwrap();
+        let graph = Graph {
+            nodes: vec![
+                Node {
+                    id: 0,
+                    pos: [0.0; 2],
+                    disabled: false,
+                    kind: NodeKind::Video {
+                        path: source.into(),
+                        start: 0.0,
+                        end: None,
+                    },
+                },
+                Node {
+                    id: 1,
+                    pos: [0.0; 2],
+                    disabled: false,
+                    kind: NodeKind::VideoOutput,
+                },
+            ],
+            connections: vec![Connection {
+                from: Port { node: 0, port: 0 },
+                to: Port { node: 1, port: 0 },
+            }],
+            ..Graph::default()
+        };
+        let lost = |copy| {
+            let clips = load_video_sources(&graph, RATE).unwrap().clips;
+            let mut job = VideoJob::new(&graph, &clips, RATE).unwrap();
+            let settings = VideoSettings {
+                format: VideoFormat::Mkv,
+                quality: Quality::Low,
+                copy,
+            };
+            let written = directory.0.join("written.mkv");
+            let report = export_video(&mut job, settings, &written, &mut |_| true);
+            report.unwrap().pictures_lost
+        };
+        assert_eq!(load_video(&path, RATE).unwrap().damage, None, "{name}");
+        assert!(!lost(false) && !lost(true), "{name}");
+
+        let whole = fs::read(&path).unwrap();
+        fs::write(&path, &whole[..whole.len() / 2]).unwrap();
+        assert!(load_video(&path, RATE).unwrap().damage.is_some(), "{name}");
+        assert!(lost(false) && lost(true), "{name}");
+    }
+}
+
+/// White, black, grey and orange.
+const BANDS: &str = "color=white:s=64x64:r=10:d=1[a];color=black:s=64x64:r=10:d=1[b];\
+                     color=0x808080:s=64x64:r=10:d=1[c];color=0xE06020:s=64x64:r=10:d=1[d];\
+                     [a][b][c][d]hstack=4,format=gbrp";
+
+/// The most that the colours of `path` differ from those of `BANDS`, as shown in
+/// the editor.
+fn shown_off(path: &Path) -> i32 {
+    let picture = Reader::open(path).unwrap().picture(0.0, 256, 64).unwrap();
+    let wanted = [[255; 3], [0; 3], [128; 3], [0xE0, 0x60, 0x20]];
+    let at = |band: usize| &picture.rgb[(32 * picture.width + band * 64 + 32) * 3..][..3];
+    let off = |band: usize| {
+        let pairs = at(band).iter().zip(wanted[band]);
+        pairs.map(|(&got, wanted)| (i32::from(got) - wanted).abs())
+    };
+    (0..4).flat_map(off).max().unwrap()
+}
+
+#[test]
+fn colours_do_not_depend_on_the_levels_of_the_source() {
+    let directory = Directory::new("levels");
+    let x264 = &["-c:v", "libx264", "-crf", "5"][..];
+    let mjpeg = &["-c:v", "mjpeg", "-q:v", "2"][..];
+    let vp9 = &["-c:v", "libvpx-vp9", "-crf", "5", "-b:v", "0"][..];
+    let sources = [
+        ("limited.mp4", "tv", "bt709", "yuv420p", x264),
+        ("full.mp4", "pc", "bt709", "yuvj420p", x264),
+        ("full601.mp4", "pc", "smpte170m", "yuvj420p", x264),
+        ("camera.avi", "pc", "smpte170m", "yuvj422p", mjpeg),
+        ("screen.webm", "pc", "bt709", "yuv420p", vp9),
+        ("screen601.webm", "pc", "smpte170m", "yuv444p", vp9),
+        ("rgb.mkv", "", "", "", &["-c:v", "ffv1"]),
+    ];
+    for (name, range, space, format, encoder) in sources {
+        let mut filter = BANDS.to_owned();
+        let mut tags = Vec::new();
+        if !format.is_empty() {
+            filter += &format!(",scale=out_range={range}:out_color_matrix={space},format={format}");
+            tags = vec!["-color_range", range, "-colorspace", space];
+        }
+        let input = ["-filter_complex", &filter];
+        let path = directory.generate(name, &[&input[..], encoder, &tags].concat());
+        assert!(shown_off(&path) <= 6, "{name}: {}", shown_off(&path));
+
+        let graph = Graph {
+            nodes: [
+                NodeKind::Video {
+                    path: path.to_str().unwrap().into(),
+                    start: 0.0,
+                    end: None,
+                },
+                NodeKind::VideoOutput,
+            ]
+            .into_iter()
+            .zip(0..)
+            .map(|(kind, id)| Node {
+                id,
+                pos: [0.0; 2],
+                disabled: false,
+                kind,
+            })
+            .collect(),
+            connections: vec![Connection {
+                from: Port { node: 0, port: 0 },
+                to: Port { node: 1, port: 0 },
+            }],
+            ..Graph::default()
+        };
+        let clips = load_video_sources(&graph, RATE).unwrap().clips;
+        for format in [VideoFormat::Mp4, VideoFormat::Webm] {
+            let settings = VideoSettings {
+                format,
+                quality: Quality::High,
+                copy: false,
+            };
+            let mut job = VideoJob::new(&graph, &clips, RATE).unwrap();
+            let written = directory.0.join(format!("written-{name}"));
+            export_video(&mut job, settings, &written, &mut |_| true).unwrap();
+            let off = shown_off(&written);
+            assert!(off <= 8, "{name} as {format:?}: {off}");
+        }
     }
 }
