@@ -325,12 +325,6 @@ fn a_folder_that_cannot_be_written_leaves_everything_alone() {
     assert!(ns_core::save(&taken, &Graph::default()).is_err());
     let left: Vec<_> = fs::read_dir(&folder.0).unwrap().collect();
     assert_eq!(left.len(), 1, "a temporary file is left");
-    // A full disk: the project saved before stays.
-    let project = folder.0.join("q.nsound");
-    fs::write(&project, "old").unwrap();
-    std::os::unix::fs::symlink("/dev/full", folder.0.join("q.nsound.tmp")).unwrap();
-    assert!(ns_core::save(&project, &Graph::default()).is_err());
-    assert_eq!(fs::read(&project).unwrap(), b"old");
     assert!(matches!(
         ns_media::load(&taken, DEFAULT_SAMPLE_RATE),
         Err(MediaError::Ffmpeg(_))

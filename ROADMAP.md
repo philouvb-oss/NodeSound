@@ -69,3 +69,4 @@
 - [x] 66. Sound stays at its time when some is missing in a file
 - [x] 67. Damaged, cut or unreadable files are told
 - [x] 68. Colours of full-range and RGB videos when exporting (v1.1.1)
+- [x] 69. Links and permissions stay when a file is replaced, temporary files never take the name of another

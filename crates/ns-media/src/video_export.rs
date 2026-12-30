@@ -17,11 +17,11 @@ use ffmpeg_next::{
     software::scaling,
     util::color,
 };
-use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
+use ns_core::{AudioBuffer, Graph, NodeKind, Plan, replace};
 
 use crate::{
     MediaError, Report,
-    export::{AudioSettings, AudioTrack, Chapters, Mix, describe, replace_on_success},
+    export::{AudioSettings, AudioTrack, Chapters, Mix, describe},
     source::Source,
     uses,
     video::{Decoded, Reader, start_of, video_stream},
@@ -221,11 +221,11 @@ pub fn export_video(
     }
     if settings.copy {
         let mut job = job.starting_on_key_picture()?;
-        replace_on_success(path, |partial| {
+        replace(path, |partial, _| {
             copy(&mut job, settings.format, partial, progress)
         })
     } else {
-        replace_on_success(path, |partial| write(job, settings, partial, progress))
+        replace(path, |partial, _| write(job, settings, partial, progress))
     }
 }
 

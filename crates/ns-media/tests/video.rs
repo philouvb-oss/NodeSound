@@ -491,6 +491,17 @@ fn a_cancelled_or_refused_export_loses_nothing() {
     assert!(matches!(cancelled, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
+    // A link leads to the file to write.
+    let link = directory.0.join("link.mp4");
+    std::os::unix::fs::symlink("out.mp4", &link).unwrap();
+    for settings in [mp4, copy_to(VideoFormat::Mp4)] {
+        export_video(&mut job(&graph), settings, &link, &mut |_| true).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(load_video(&path, RATE).is_ok());
+        assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 3);
+        fs::remove_file(&path).unwrap();
+    }
+
     let nothing = Graph::default();
     assert!(matches!(
         VideoJob::new(&nothing, &Default::default(), RATE),

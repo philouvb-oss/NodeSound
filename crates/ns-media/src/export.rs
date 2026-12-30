@@ -1,6 +1,6 @@
 //! Rendering a plan to an audio file.
 
-use std::{ffi::OsString, fs, path::Path};
+use std::path::Path;
 
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, Packet, codec, encoder, format,
@@ -8,7 +8,7 @@ use ffmpeg_next::{
     frame,
     software::resampling,
 };
-use ns_core::{Info, Plan, engine::MAX_BLOCK};
+use ns_core::{Info, Plan, engine::MAX_BLOCK, replace};
 
 use crate::{Cover, MediaError};
 
@@ -202,29 +202,13 @@ pub fn export(
     }
     // Read first, not to find out at the end that it cannot be.
     let cover = Cover::wanted(settings.format, info)?;
-    replace_on_success(path, |partial| {
+    replace(path, |partial, _| {
         let report = write(plan, plan_rate, settings, info, partial, progress)?;
         if let Some(cover) = cover {
             cover.write(settings.format, partial)?;
         }
         Ok(report)
     })
-}
-
-/// Has `write` produce a file next to `path`, which then takes its place.
-pub(crate) fn replace_on_success<T>(
-    path: &Path,
-    write: impl FnOnce(&Path) -> Result<T, MediaError>,
-) -> Result<T, MediaError> {
-    let mut partial = OsString::from(path);
-    partial.push(".nodesound-part");
-    let partial = Path::new(&partial);
-    let result = write(partial).and_then(|value| Ok(fs::rename(partial, path).map(|()| value)?));
-    if result.is_err() {
-        // It may not have been created.
-        let _ = fs::remove_file(partial);
-    }
-    result
 }
 
 fn write(
