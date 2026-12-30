@@ -15,6 +15,7 @@ use ffmpeg_next::{
     },
     frame,
     software::scaling,
+    util::color,
 };
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 
@@ -592,6 +593,29 @@ fn turn(
 }
 
 /// Encodes pictures into the first stream of a file.
+/// How to read the colours of a picture once it is in 4:2:0. The scaler gives
+/// the limited range for the formats that always use the full one, and turns red,
+/// green and blue into the colours of standard definition.
+fn converted_colours(picture: &frame::Video) -> (color::Space, color::Range) {
+    let format = picture.format();
+    let name = format.descriptor().map_or("", |known| known.name());
+    let has = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
+    let rgb = has(&["rgb", "bgr", "gbr", "pal8", "mono"]);
+    let full = rgb || has(&["yuvj", "gray", "ya8", "ya16"]);
+    let space = match picture.color_space() {
+        _ if rgb => color::Space::SMPTE170M,
+        // Said of some grey pictures.
+        color::Space::RGB => color::Space::SMPTE170M,
+        space => space,
+    };
+    let range = if full {
+        color::Range::MPEG
+    } else {
+        picture.color_range()
+    };
+    (space, range)
+}
+
 struct PictureTrack {
     encoder: encoder::Video,
     time_base: Rational,
@@ -635,8 +659,9 @@ impl PictureTrack {
             context.set_aspect_ratio(if turned { shape.invert() } else { shape });
         }
         // Tell players how the colours were meant to be read.
-        context.set_colorspace(first.color_space());
-        context.set_color_range(first.color_range());
+        let (space, range) = converted_colours(first);
+        context.set_colorspace(space);
+        context.set_color_range(range);
         context.set_color_primaries(first.color_primaries());
         context.set_color_transfer_characteristic(first.color_transfer_characteristic());
         if output
