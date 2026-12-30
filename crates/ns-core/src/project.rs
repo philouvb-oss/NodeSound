@@ -20,6 +20,9 @@ struct ProjectFile {
     /// In a copy of unsaved work, the file of its project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    /// In the same copy, what that file held when the work on it began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<Stamp>,
     /// The files of the nodes, by node id, from the folder of the project: they
     /// are found again if they move together. The graph has their whole paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -100,7 +103,27 @@ pub enum ProjectError {
     Version(u32),
 }
 
-pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
+/// Tells what a project file holds from anything else it may hold later. Not its
+/// date: copying or synchronizing a file may change it alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stamp(u64);
+
+impl Stamp {
+    /// FNV-1a. It is stored: another version must find the same.
+    fn of(content: &[u8]) -> Self {
+        Self(content.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        }))
+    }
+}
+
+/// The stamp of a project file, as it is now.
+pub fn stamp(path: &Path) -> io::Result<Stamp> {
+    Ok(Stamp::of(&fs::read(path)?))
+}
+
+/// Returns the stamp of what was written.
+pub fn save(path: &Path, graph: &Graph) -> Result<Stamp, ProjectError> {
     let folder = folder(path);
     let way = |file: &str| relative_text(folder.as_deref()?, file);
     let files = graph.nodes.iter();
@@ -108,6 +131,7 @@ pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
         version: VERSION,
         graph: graph.clone(),
         project: None,
+        stamp: None,
         relative: files
             .filter_map(|node| Some((node.id, way(node.kind.path()?)?)))
             .collect(),
@@ -117,23 +141,31 @@ pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
 }
 
 /// Writes a copy of unsaved work to `path`. It remembers the file of the
-/// `project`, if it has one and its path is text.
-pub fn save_backup(path: &Path, graph: &Graph, project: Option<&Path>) -> Result<(), ProjectError> {
+/// `project`, if it has one and its path is text, and its `stamp` when the work
+/// began.
+pub fn save_backup(
+    path: &Path,
+    graph: &Graph,
+    project: Option<&Path>,
+    stamp: Option<Stamp>,
+) -> Result<(), ProjectError> {
     let file = ProjectFile {
         version: VERSION,
         graph: graph.clone(),
         project: project.and_then(Path::to_str).map(str::to_owned),
+        stamp,
         // It is not where the project is.
         relative: BTreeMap::new(),
         relative_cover: None,
     };
     // Often written by the interface, which is not to wait for the disk.
-    write(path, &file, false)
+    write(path, &file, false)?;
+    Ok(())
 }
 
 /// `flush` makes sure that the file is on the disk before it takes the place of
 /// the old one, in case of a power cut.
-fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectError> {
+fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<Stamp, ProjectError> {
     file.graph.validate()?;
     let json = serde_json::to_string_pretty(file)?;
     replace(path, |_, file| {
@@ -141,7 +173,7 @@ fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectErro
         if flush {
             file.sync_all()?;
         }
-        Ok(())
+        Ok(Stamp::of(json.as_bytes()))
     })
 }
 
@@ -188,10 +220,11 @@ pub fn load(path: &Path) -> Result<Graph, ProjectError> {
     Ok(graph)
 }
 
-/// Reads a copy of unsaved work, and the file of its project.
-pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>), ProjectError> {
+/// Reads a copy of unsaved work, with the file of its project and the stamp that
+/// it had.
+pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>, Option<Stamp>), ProjectError> {
     let file = read(path)?;
-    Ok((file.graph, file.project.map(PathBuf::from)))
+    Ok((file.graph, file.project.map(PathBuf::from), file.stamp))
 }
 
 /// Nodes on their way to another window, as text.
@@ -256,6 +289,25 @@ mod tests {
         let path = temporary("round-trip.nsound");
         save(&path, &graph).unwrap();
         assert_eq!(load(&path).unwrap(), graph);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stamps_tell_contents_apart() {
+        // Never to change: they are stored.
+        assert_eq!(Stamp::of(b"a"), Stamp(0xaf63_dc4c_8601_ec8c));
+        let path = temporary("stamp.nsound");
+        assert!(stamp(&path).is_err());
+        let first = save(&path, &Graph::default()).unwrap();
+        assert_eq!(stamp(&path).unwrap(), first);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text + " ").unwrap();
+        assert_ne!(stamp(&path).unwrap(), first);
+        // A copy of the work remembers it.
+        let project = Some(Path::new("/x/a.nsound"));
+        save_backup(&path, &Graph::default(), project, Some(first)).unwrap();
+        let (_, file, found) = load_backup(&path).unwrap();
+        assert_eq!((file.as_deref(), found), (project, Some(first)));
         fs::remove_file(path).unwrap();
     }
 

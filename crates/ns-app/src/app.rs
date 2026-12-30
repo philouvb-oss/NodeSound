@@ -11,7 +11,8 @@ use eframe::egui::{
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{
-    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, from_text, to_text,
+    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, Stamp, from_text,
+    to_text,
 };
 use ns_media::{Damaged, VideoJob};
 use rust_i18n::t;
@@ -120,6 +121,11 @@ pub struct App {
     videos: Videos,
     cutter: Cutter,
     path: Option<PathBuf>,
+    /// What the file of the project held when last read or written here, to
+    /// notice changes made by others.
+    stamp: Option<Stamp>,
+    /// Others changed that file: the user is asked before it is replaced.
+    conflict: bool,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
     /// An action waiting for the user to accept losing unsaved changes.
@@ -228,11 +234,13 @@ impl App {
             Action::New => {
                 self.replace(Snarl::new(), Info::default());
                 self.path = None;
+                self.stamp = None;
                 self.saved = Graph::default();
             }
             Action::Template(template) => {
                 self.replace(from_graph(&template.graph()), Info::default());
                 self.path = None;
+                self.stamp = None;
                 self.saved = self.graph();
                 self.placing = PLACING;
             }
@@ -269,7 +277,8 @@ impl App {
     }
 
     /// Goes on with work left by a crash, unsaved, in its project if it has one.
-    fn recover(&mut self, graph: &Graph, path: Option<PathBuf>) {
+    /// `stamp` is what is known of its file: it may have changed since.
+    fn recover(&mut self, graph: &Graph, path: Option<PathBuf>, stamp: Option<Stamp>) {
         self.replace(restore(graph), graph.info.clone());
         self.saved = path
             .as_deref()
@@ -280,10 +289,13 @@ impl App {
             })
             .unwrap_or_default();
         self.path = path;
+        self.stamp = stamp;
         self.relink.check(graph);
     }
 
     fn open(&mut self, path: PathBuf) {
+        // First: a change made meanwhile is noticed.
+        let stamp = ns_core::stamp(&path).ok();
         match ns_core::load(&path) {
             Ok(graph) => {
                 self.replace(from_graph(&graph), graph.info);
@@ -292,6 +304,7 @@ impl App {
                 self.relink.check(&self.saved);
                 self.recent.add(&path);
                 self.path = Some(path);
+                self.stamp = stamp;
             }
             Err(error) => self.report("error.open", &path, &error),
         }
@@ -330,6 +343,7 @@ impl App {
         self.relocate(moves);
         self.saved = self.graph();
         self.recent.add(&collected.project);
+        self.stamp = ns_core::stamp(&collected.project).ok();
         self.path = Some(collected.project);
     }
 
@@ -374,10 +388,26 @@ impl App {
         }
     }
 
-    /// Returns whether the project was written: the user may choose no file.
+    /// Whether others changed the file of the project since it was read or
+    /// written here. If it is gone, nothing can be lost.
+    fn changed_elsewhere(&self, path: &Path) -> bool {
+        match ns_core::stamp(path) {
+            Ok(stamp) => self.stamp != Some(stamp),
+            Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+        }
+    }
+
+    /// Returns whether the project was written: the user may choose no file, or
+    /// has to be asked first.
     fn save(&mut self, choose_path: bool) -> bool {
         let path = match &self.path {
-            Some(path) if !choose_path => path.clone(),
+            Some(path) if !choose_path => {
+                if self.changed_elsewhere(path) {
+                    self.conflict = true;
+                    return false;
+                }
+                path.clone()
+            }
             _ => match dialog().save_file().map(files::project_file) {
                 Some(Ok(path)) => path,
                 Some(Err(message)) => {
@@ -394,7 +424,8 @@ impl App {
     fn save_to(&mut self, path: PathBuf) -> bool {
         let graph = self.graph();
         match ns_core::save(&path, &graph) {
-            Ok(()) => {
+            Ok(stamp) => {
+                self.stamp = Some(stamp);
                 self.saved = graph;
                 self.recent.add(&path);
                 self.path = Some(path);
@@ -612,8 +643,8 @@ impl App {
             self.use_take(taken);
             ctx.request_repaint();
         }
-        if let Some((graph, path)) = self.recovery.show(ctx) {
-            self.recover(&graph, path);
+        if let Some((graph, path, stamp)) = self.recovery.show(ctx) {
+            self.recover(&graph, path, stamp);
         }
         // The work first.
         if !self.recovery.is_open() {
@@ -628,7 +659,8 @@ impl App {
             self.move_files(&moves);
             ctx.request_repaint();
         }
-        if let Some(action) = self.pending.clone() {
+        self.ask_about_conflict(ctx);
+        if let Some(action) = self.pending.clone().filter(|_| !self.conflict) {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label(t!("dialog.unsaved"));
                 ui.horizontal(|ui| {
@@ -658,6 +690,38 @@ impl App {
             if response.inner || response.should_close() {
                 self.error = None;
             }
+        }
+    }
+
+    /// Asks before replacing a project that others changed. Then goes on with
+    /// what saving was for, such as quitting.
+    fn ask_about_conflict(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.path.clone().filter(|_| self.conflict) else {
+            return;
+        };
+        let mut saved = false;
+        let response = egui::Modal::new(egui::Id::unique("conflict")).show(ctx, |ui| {
+            ui.label(t!("conflict.changed", path = path.display()));
+            ui.horizontal(|ui| {
+                if ui.button(t!("conflict.save_as")).clicked() {
+                    // Still asks if no file is chosen.
+                    saved = self.save(true);
+                    self.conflict = !saved;
+                }
+                if ui.button(t!("conflict.replace")).clicked() {
+                    self.conflict = false;
+                    saved = self.save_to(path.clone());
+                }
+                if ui.button(t!("dialog.cancel")).clicked() {
+                    self.conflict = false;
+                }
+            });
+        });
+        if response.should_close() {
+            self.conflict = false;
+        }
+        if saved && let Some(action) = self.pending.take() {
+            self.perform(action, ctx);
         }
     }
 
@@ -1108,6 +1172,7 @@ impl App {
 
     fn modal_open(&self) -> bool {
         self.pending.is_some()
+            || self.conflict
             || self.error.is_some()
             || self.export.is_open()
             || self.batch.is_open()
@@ -1575,10 +1640,12 @@ impl App {
         self.show_quick_add(&ctx);
         self.record(&ctx);
         let graph = self.graph();
-        if let Some(error) = self
-            .recovery
-            .update(&graph, &self.saved, self.path.as_deref(), &ctx)
-        {
+        if let Some(error) = self.recovery.update(
+            &graph,
+            &self.saved,
+            (self.path.as_deref(), self.stamp),
+            &ctx,
+        ) {
             self.error = Some(error);
         }
         self.release_unused_files();
@@ -1938,7 +2005,7 @@ mod tests {
         // Nor are they lost by a crash.
         let copy = app.graph();
         app.perform(Action::New, &ctx);
-        app.recover(&copy, Some(project));
+        app.recover(&copy, Some(project), None);
         assert_eq!(times(&app), [half]);
         assert!(!app.modified());
         std::fs::remove_dir_all(folder).unwrap();
@@ -2938,6 +3005,81 @@ mod tests {
         assert_eq!(app.recent.paths(), [a.as_path()]);
         app.save_to(b.clone());
         assert_eq!(app.recent.paths(), [b, a]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_project_changed_by_others_is_not_replaced_without_asking() {
+        let folder = projects("conflict", &["a.nsound"]);
+        let (a, copies) = (folder.join("a.nsound"), folder.join("copies"));
+        let ctx = egui::Context::default();
+        let theirs = || {
+            let graph = Graph {
+                info: Info {
+                    title: "theirs".into(),
+                    ..Info::default()
+                },
+                ..Graph::default()
+            };
+            ns_core::save(&a, &graph).unwrap();
+        };
+        let is_theirs = || ns_core::load(&a).unwrap().info.title == "theirs";
+        let change = |app: &mut App| {
+            app.snarl
+                .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        };
+        let mut app = App::default();
+        app.open(a.clone());
+        // Our own changes ask nothing, nor does a date alone.
+        change(&mut app);
+        assert!(app.save(false));
+        let file = std::fs::File::options().write(true).open(&a).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        change(&mut app);
+        assert!(app.save(false));
+
+        theirs();
+        change(&mut app);
+        assert!(!app.save(false));
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("dialog.cancel"));
+        assert!(!app.modal_open() && app.modified() && is_theirs());
+
+        // The same when leaving the project: it goes on once saved.
+        app.request(Action::New, &ctx);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("dialog.save"));
+        assert!(app.conflict && app.pending.is_some() && is_theirs());
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("conflict.replace"));
+        assert!(!app.modal_open() && app.path.is_none());
+        assert_eq!(ns_core::load(&a).unwrap().nodes.len(), 4);
+
+        // Changed after a crash, before the work is recovered.
+        app.open(a.clone());
+        app.recovery = Recovery::new(Some(copies.clone()));
+        change(&mut app);
+        window(&mut app, &ctx, vec![]);
+        drop(app);
+        theirs();
+        let mut app = App {
+            recovery: Recovery::new(Some(copies.clone())),
+            ..App::default()
+        };
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("recovery.recover"));
+        assert!(!app.save(false));
+        assert!(app.conflict && is_theirs());
+        app.conflict = false;
+
+        // Gone: there is nothing to lose.
+        std::fs::remove_file(&a).unwrap();
+        assert!(app.save(false) && app.save(false));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

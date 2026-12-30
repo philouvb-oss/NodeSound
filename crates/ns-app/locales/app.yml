@@ -255,6 +255,21 @@ dialog.cancel:
   fr: "Annuler"
   nl: "Annuleren"
 
+conflict.changed:
+  en: "This project was changed by another window or program since it was opened here:\n%{path}\nReplacing it loses those changes."
+  fr: "Ce projet a été modifié par une autre fenêtre ou un autre programme depuis son ouverture ici :\n%{path}\nLe remplacer fait perdre ces modifications."
+  nl: "Dit project is door een ander venster of programma gewijzigd sinds het hier is geopend:\n%{path}\nAls u het vervangt, gaan die wijzigingen verloren."
+
+conflict.save_as:
+  en: "Save as…"
+  fr: "Enregistrer sous…"
+  nl: "Opslaan als…"
+
+conflict.replace:
+  en: "Replace"
+  fr: "Remplacer"
+  nl: "Vervangen"
+
 error.open:
   en: "Could not open the project"
   fr: "Impossible d’ouvrir le projet"
