@@ -139,3 +139,19 @@ fn reports_unusable_files() {
 
     assert!(load(&directory.0.join("missing.wav"), RATE).is_err());
 }
+
+#[test]
+fn whole_files_get_no_silence() {
+    let directory = Directory::new("whole");
+    // Their decoders give the first pieces late.
+    for (name, rate) in [("a.wma", "44100"), ("a.mp3", "8000"), ("a.opus", "48000")] {
+        let path = directory.generate(name, &[&TONE[..], &["-ar", rate]].concat());
+        let clip = load(&path, RATE).unwrap();
+        let sound = &clip.audio.channels[0];
+        let sound = &sound[960..sound.len() - 9_600];
+        // Longer than a turn of the wave.
+        for part in sound.as_chunks::<480>().0 {
+            assert!(part.iter().any(|s| s.abs() > 0.01), "{name}");
+        }
+    }
+}

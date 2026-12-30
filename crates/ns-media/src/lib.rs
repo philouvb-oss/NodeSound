@@ -6,6 +6,7 @@ mod denoise;
 mod export;
 mod memory;
 mod stretch;
+mod timeline;
 mod video;
 mod video_export;
 
@@ -30,6 +31,7 @@ use ffmpeg_next::{
     software::resampling,
 };
 use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
+use timeline::{Step, Timeline};
 
 /// The longest sound held in memory: 4 GiB, or three hours in stereo at 48 kHz.
 pub const MAX_SAMPLES: usize = 1 << 30;
@@ -270,7 +272,20 @@ fn decode_audio(
         sample_rate: decoder.rate(),
         channels,
     };
-    let mut converter = Converter::new(channels.min(2), sample_rate);
+    let time_base = f64::from(stream.time_base());
+    let known = |ticks: i64| ticks != ffmpeg::ffi::AV_NOPTS_VALUE;
+    let start = Some(stream.start_time()).filter(|&ticks| known(ticks));
+    let length = Some(stream.duration()).filter(|&ticks| known(ticks) && ticks > 0);
+    let length = length.map(|ticks| ticks as f64 * time_base);
+    // Some containers only know the length of the whole file.
+    let whole = Some(input.duration()).filter(|&ticks| known(ticks) && ticks > 0);
+    let length = length.or(whole.map(|ticks| ticks as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE)));
+    let mut placer = Placer {
+        time_base,
+        timeline: Timeline::new(start.map(|ticks| ticks as f64 * time_base), length),
+        held: None,
+        converter: Converter::new(channels.min(2), sample_rate),
+    };
     let mut decoded = frame::Audio::empty();
 
     for (stream, packet) in input.packets() {
@@ -283,19 +298,59 @@ fn decode_audio(
             Err(error) => return Err(error.into()),
         }
         while decoder.receive_frame(&mut decoded).is_ok() {
-            converter.push(&mut decoded)?;
+            placer.push(&mut decoded)?;
         }
     }
     decoder.send_eof()?;
     while decoder.receive_frame(&mut decoded).is_ok() {
-        converter.push(&mut decoded)?;
+        placer.push(&mut decoded)?;
     }
 
-    let audio = converter.finish()?;
+    let audio = placer.finish()?;
     if audio.frames() == 0 {
         return Err(MediaError::Empty);
     }
     Ok((audio, source))
+}
+
+/// Puts decoded frames at their times.
+struct Placer {
+    /// Seconds per tick of the times of the frames.
+    time_base: f64,
+    timeline: Timeline,
+    /// Until the next frame tells whether its time is right.
+    held: Option<frame::Audio>,
+    converter: Converter,
+}
+
+impl Placer {
+    /// Takes the frame, or what it holds.
+    fn push(&mut self, frame: &mut frame::Audio) -> Result<(), MediaError> {
+        let time = frame.timestamp().map(|ticks| ticks as f64 * self.time_base);
+        let seconds = frame.samples() as f64 / f64::from(frame.rate().max(1));
+        loop {
+            match self.timeline.next(time, seconds, self.converter.seconds()) {
+                Step::Append => return self.converter.push(frame),
+                Step::Hold => {
+                    self.held = Some(std::mem::replace(frame, frame::Audio::empty()));
+                    return Ok(());
+                }
+                Step::Release(shift) => {
+                    self.converter.shift(shift)?;
+                    if let Some(mut held) = self.held.take() {
+                        self.converter.push(&mut held)?;
+                    }
+                }
+            }
+        }
+    }
+
+    fn finish(mut self) -> Result<AudioBuffer, MediaError> {
+        if let Some(mut held) = self.held.take() {
+            self.converter.push(&mut held)?;
+        }
+        self.converter.finish()
+    }
 }
 
 /// The format of the frames a resampler was built for.
@@ -306,6 +361,8 @@ struct Converter {
     layout: ChannelLayout,
     audio: AudioBuffer,
     resampler: Option<(InputFormat, resampling::Context)>,
+    /// Frames to leave out of what comes next: they are there already.
+    skip: usize,
 }
 
 impl Converter {
@@ -322,7 +379,40 @@ impl Converter {
                 channels: vec![Vec::new(); channels],
             },
             resampler: None,
+            skip: 0,
         }
+    }
+
+    /// The length of the sound so far.
+    fn seconds(&self) -> f64 {
+        let pending = self.resampler.as_ref().and_then(|(_, r)| r.delay());
+        let pending = pending.map_or(0, |delay| delay.output.max(0));
+        let frames = self.audio.frames() as f64 + pending as f64 - self.skip as f64;
+        frames / f64::from(self.audio.sample_rate)
+    }
+
+    /// Makes what comes next start later, after silence, or earlier: its start
+    /// is then left out.
+    fn shift(&mut self, seconds: f64) -> Result<(), MediaError> {
+        if seconds == 0.0 {
+            return Ok(());
+        }
+        let end = (self.seconds() + seconds) * f64::from(self.audio.sample_rate);
+        let end = end.round().max(0.0) as usize;
+        self.drain()?;
+        self.resampler = None;
+        let there = self.audio.frames();
+        self.skip = there.saturating_sub(end);
+        let silence = end.saturating_sub(there);
+        let channels = self.audio.channels.len();
+        if (there + silence).saturating_mul(channels) > MAX_SAMPLES {
+            return Err(MediaError::TooLong);
+        }
+        memory::room(silence * channels)?;
+        for channel in &mut self.audio.channels {
+            channel.resize(there + silence, 0.0);
+        }
+        Ok(())
     }
 
     fn push(&mut self, input: &mut frame::Audio) -> Result<(), MediaError> {
@@ -370,14 +460,16 @@ impl Converter {
 
     fn append(&mut self, output: &frame::Audio) -> Result<(), MediaError> {
         let channels = self.audio.channels.len();
+        let skipped = self.skip.min(output.samples());
+        self.skip -= skipped;
         let held = self.audio.frames() * channels;
-        let total = held + output.samples() * channels;
+        let total = held + (output.samples() - skipped) * channels;
         if total > MAX_SAMPLES {
             return Err(MediaError::TooLong);
         }
         memory::room_to_grow(held, total)?;
         for (index, channel) in self.audio.channels.iter_mut().enumerate() {
-            let samples = &output.plane::<f32>(index)[..output.samples()];
+            let samples = &output.plane::<f32>(index)[skipped..output.samples()];
             // A damaged file can hold what is not a number: an echo would never
             // forget it.
             channel.extend(samples.iter().map(|&s| if s.is_finite() { s } else { 0.0 }));

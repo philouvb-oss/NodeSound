@@ -250,6 +250,43 @@ fn sound_that_starts_late_stays_in_step() {
 }
 
 #[test]
+fn sound_missing_in_a_video_stays_missing() {
+    let directory = Directory::new("gaps");
+    let cut = "aselect='not(between(t,1,2))'";
+    for (name, codec) in [
+        ("a.mkv", "pcm_s16le"),
+        ("b.mkv", "libopus"),
+        ("a.mp4", "aac"),
+        ("a.ts", "aac"),
+    ] {
+        let source = ["-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE];
+        let options = ["-af", cut, "-c:v", "libx264", "-c:a", codec];
+        let path = directory.generate(name, &[&source[..], &options].concat());
+        let video = load_video(&path, RATE).unwrap();
+        let sound = &video.audio.channels[0];
+        assert_eq!(
+            sound.len(),
+            (video.video.unwrap().duration * f64::from(RATE)).round() as usize
+        );
+        // The loudest sample around a time.
+        let level = |time: f64| {
+            let start = (time * f64::from(RATE)) as usize;
+            let part = &sound[start..start + 2_400];
+            part.iter().fold(0.0f32, |level, s| level.max(s.abs()))
+        };
+        for (time, heard) in [
+            (0.8, true),
+            (1.2, false),
+            (1.8, false),
+            (2.2, true),
+            (2.8, true),
+        ] {
+            assert_eq!(level(time) > 0.05, heard, "{name} at {time} s");
+        }
+    }
+}
+
+#[test]
 fn refuses_what_has_no_pictures() {
     let directory = Directory::new("nopictures");
     let path = directory.generate("tone.wav", &["-f", "lavfi", "-i", TONE]);
