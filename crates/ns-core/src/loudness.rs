@@ -3,7 +3,7 @@
 
 use std::f64::consts::PI;
 
-use crate::AudioBuffer;
+use crate::{AudioBuffer, Stop, engine::MAX_BLOCK};
 
 /// Below this, in LUFS, a block is silence.
 const SILENCE: f64 = -70.0;
@@ -332,11 +332,16 @@ impl Meter {
 /// How loud the whole sound seems, in LUFS: silences and quiet passages do not
 /// count. None if there is nothing but silence. A mono sound counts as both
 /// sides, as it is played.
-pub fn integrated(audio: &AudioBuffer) -> Option<f32> {
+pub fn integrated(audio: &AudioBuffer, stop: &Stop) -> Option<f32> {
     let left = audio.channels.first()?;
     let right = audio.channels.get(1).unwrap_or(left);
     let mut energies = Energies::new(audio.sample_rate);
-    energies.push(left, right);
+    for (left, right) in left.chunks(MAX_BLOCK).zip(right.chunks(MAX_BLOCK)) {
+        if stop.asked() {
+            return None;
+        }
+        energies.push(left, right);
+    }
     energies.integrated().map(|level| level as f32)
 }
 

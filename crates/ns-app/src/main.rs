@@ -13,6 +13,7 @@ mod format;
 mod help;
 mod history;
 mod info;
+mod job;
 mod library;
 mod playback;
 mod quick_add;

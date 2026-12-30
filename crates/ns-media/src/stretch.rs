@@ -5,7 +5,7 @@ use std::{collections::HashMap, sync::Arc};
 
 use ffmpeg_next::{ChannelLayout, frame, software::resampling};
 use ns_core::{
-    AudioBuffer, DenoiseMode, Graph, NodeKind, Plan,
+    AudioBuffer, DenoiseMode, Graph, NodeKind, Plan, Stop,
     analysis::Normalization,
     denoise::{Print, reduce},
     normalize::normalize,
@@ -25,7 +25,7 @@ pub fn prepare(
     sample_rate: u32,
 ) -> Result<(), MediaError> {
     for node in graph.rendered_ahead() {
-        let rendered = render_ahead(graph, node, clips, sample_rate)?;
+        let rendered = render_ahead(graph, node, clips, sample_rate, &Stop::default())?;
         clips.insert(node, Arc::new(rendered.audio));
     }
     Ok(())
@@ -39,12 +39,14 @@ pub struct Rendered {
 }
 
 /// The result of node `id`. `clips` holds the decoded files and the results of
-/// the nodes rendered ahead that come before it.
+/// the nodes rendered ahead that come before it. Given up with
+/// [`MediaError::Cancelled`] once `stop` is asked.
 pub fn render_ahead(
     graph: &Graph,
     id: u32,
     clips: &HashMap<u32, Arc<AudioBuffer>>,
     sample_rate: u32,
+    stop: &Stop,
 ) -> Result<Rendered, MediaError> {
     let kind = graph
         .nodes
@@ -55,7 +57,7 @@ pub fn render_ahead(
     let mut input = match graph.connections.iter().find(|wire| wire.to.node == id) {
         Some(wire) => {
             let mut plan = Plan::probe(graph, clips, sample_rate, wire.from.node)?;
-            memory::whole(&mut plan, sample_rate)?
+            memory::whole(&mut plan, sample_rate, stop)?
         }
         // Nothing comes out of nothing.
         None => AudioBuffer {
@@ -72,12 +74,12 @@ pub fn render_ahead(
         } => {
             let semitones = semitones.clamp(-24.0, 24.0) + cents.clamp(-100.0, 100.0) / 100.0;
             let scale = 2f64.powf(f64::from(semitones) / 12.0);
-            stretch(input, 1.0, scale, formants)?
+            stretch(input, 1.0, scale, formants, stop)?
         }
-        NodeKind::Speed { speed } => resample(input, f64::from(speed.clamp(0.25, 4.0)))?,
+        NodeKind::Speed { speed } => resample(input, f64::from(speed.clamp(0.25, 4.0)), stop)?,
         NodeKind::Tempo { tempo } => {
             let time = 1.0 / f64::from(tempo.clamp(0.5, 2.0));
-            stretch(input, time, 1.0, false)?
+            stretch(input, time, 1.0, false, stop)?
         }
         NodeKind::Reverse => {
             for channel in &mut input.channels {
@@ -91,14 +93,14 @@ pub fn render_ahead(
             lufs,
             ceiling,
         } => {
-            applied = Some(normalize(&mut input, measure, peak, lufs, ceiling));
+            applied = Some(normalize(&mut input, measure, peak, lufs, ceiling, stop));
             input
         }
         NodeKind::Denoise {
             mode: DenoiseMode::Voice,
             strength,
             ..
-        } => denoise::voice(input, strength)?,
+        } => denoise::voice(input, strength, stop)?,
         NodeKind::Denoise {
             mode: DenoiseMode::Print,
             reduction,
@@ -113,13 +115,17 @@ pub fn render_ahead(
                 reduction,
                 sensitivity,
             };
-            reduce(&mut input, print);
+            reduce(&mut input, print, stop);
             input
         }
         // The engine repeats it: once is enough in memory.
         NodeKind::Loop { .. } => input,
         _ => input,
     };
+    // Some of these leave their sound half done.
+    if stop.asked() {
+        return Err(MediaError::Cancelled);
+    }
     Ok(Rendered {
         audio,
         normalization: applied,
@@ -128,7 +134,11 @@ pub fn render_ahead(
 
 /// Plays `audio` `speed` times as fast, pitch included: its samples are read
 /// as if recorded at another rate, then converted back.
-pub(crate) fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, MediaError> {
+pub(crate) fn resample(
+    audio: AudioBuffer,
+    speed: f64,
+    stop: &Stop,
+) -> Result<AudioBuffer, MediaError> {
     let frames = audio.frames();
     if frames == 0 || speed == 1.0 {
         return Ok(audio);
@@ -152,6 +162,9 @@ pub(crate) fn resample(audio: AudioBuffer, speed: f64) -> Result<AudioBuffer, Me
         }
     };
     for from in (0..frames).step_by(BLOCK) {
+        if stop.asked() {
+            return Err(MediaError::Cancelled);
+        }
         let count = BLOCK.min(frames - from);
         let mut block = frame::Audio::new(PLANAR_F32, count, layout);
         block.set_rate(read_at);
@@ -191,6 +204,7 @@ fn stretch(
     time: f64,
     pitch: f64,
     formants: bool,
+    stop: &Stop,
 ) -> Result<AudioBuffer, MediaError> {
     let frames = audio.frames();
     if frames == 0 || (time == 1.0 && pitch == 1.0) {
@@ -222,11 +236,17 @@ fn stretch(
     };
     // Offline, the whole sound is looked at first, then processed.
     for from in (0..frames).step_by(BLOCK) {
+        if stop.asked() {
+            return Err(MediaError::Cancelled);
+        }
         stretcher.study(&block(from), from + BLOCK >= frames);
     }
     let mut output = vec![Vec::with_capacity(length); channels];
     let mut buffers = vec![vec![0.0; BLOCK]; channels];
     for from in (0..frames).step_by(BLOCK) {
+        if stop.asked() {
+            return Err(MediaError::Cancelled);
+        }
         stretcher.process(&block(from), from + BLOCK >= frames);
         // No more than what is ready, else Rubber Band complains.
         while let Some(ready) = stretcher.available().filter(|&ready| ready > 0) {
@@ -496,6 +516,42 @@ mod tests {
             let mut graph = chain(&[kind]);
             graph.connections.clear();
             assert_eq!(result(&graph).frames(), 0);
+        }
+    }
+
+    #[test]
+    fn a_node_no_longer_needed_is_given_up() {
+        // Ten minutes, different on each side.
+        let side = |level: f32| (0..600 * RATE).map(move |i| level * ((i % 109) as f32 / 109.0));
+        let sound = AudioBuffer {
+            sample_rate: RATE,
+            channels: vec![side(0.5).collect(), side(0.25).collect()],
+        };
+        let stop = Stop::default();
+        stop.ask();
+        let print = Print {
+            from: 0.0,
+            to: 600.0,
+            reduction: 12.0,
+            sensitivity: 6.0,
+        };
+        let mut left = [sound.clone(), sound.clone(), sound.clone()];
+        let start = std::time::Instant::now();
+        let cancelled = |result| matches!(result, Err(MediaError::Cancelled));
+        assert!(cancelled(stretch(sound.clone(), 1.0, 1.5, true, &stop)));
+        assert!(cancelled(resample(sound.clone(), 1.5, &stop)));
+        assert!(cancelled(denoise::voice(sound.clone(), 1.0, &stop)));
+        reduce(&mut left[0], print, &stop);
+        for (sound, ceiling) in left[1..].iter_mut().zip([None, Some(-1.0)]) {
+            ns_core::normalize::normalize(sound, Measure::Loudness, 0.0, -14.0, ceiling, &stop);
+        }
+        assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+
+        // Whatever the node, nothing half done comes out.
+        let nodes = [pitch(3.0), NodeKind::Reverse, normalize(-6.0)];
+        for graph in nodes.map(|kind| chain(&[kind])) {
+            let rendered = render_ahead(&graph, 1, &HashMap::new(), RATE, &stop);
+            assert!(matches!(rendered, Err(MediaError::Cancelled)));
         }
     }
 }

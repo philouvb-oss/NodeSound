@@ -231,8 +231,8 @@ fn load_heard(
     }
     for node in graph.rendered_ahead() {
         if heard.contains(&node) && !clips.contains_key(&node) {
-            let rendered =
-                render_ahead(graph, node, &clips, sample_rate).map_err(|error| SourceError {
+            let rendered = render_ahead(graph, node, &clips, sample_rate, &Stop::default())
+                .map_err(|error| SourceError {
                     path: format!("node {node}"),
                     error,
                 })?;
