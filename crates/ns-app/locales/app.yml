@@ -260,6 +260,21 @@ conflict.changed:
   fr: "Ce projet a été modifié par une autre fenêtre ou un autre programme depuis son ouverture ici :\n%{path}\nLe remplacer fait perdre ces modifications."
   nl: "Dit project is door een ander venster of programma gewijzigd sinds het hier is geopend:\n%{path}\nAls u het vervangt, gaan die wijzigingen verloren."
 
+conflict.newer:
+  en: "This project was made by NodeSound %{version}, and has settings that this version does not know:\n%{path}\nReplacing it loses them."
+  fr: "Ce projet a été fait avec NodeSound %{version} et contient des réglages que cette version ne connaît pas :\n%{path}\nLe remplacer les fait perdre."
+  nl: "Dit project is gemaakt met NodeSound %{version} en bevat instellingen die deze versie niet kent:\n%{path}\nAls u het vervangt, gaan ze verloren."
+
+newer.opened:
+  en: "This project was made by NodeSound %{version}, and has settings that this version does not know:\n%{path}\nThey are ignored: it may sound different. To keep them, update NodeSound or save under another name."
+  fr: "Ce projet a été fait avec NodeSound %{version} et contient des réglages que cette version ne connaît pas :\n%{path}\nIls sont ignorés : le son peut être différent. Pour les garder, mettez NodeSound à jour ou enregistrez sous un autre nom."
+  nl: "Dit project is gemaakt met NodeSound %{version} en bevat instellingen die deze versie niet kent:\n%{path}\nZe worden genegeerd: het kan anders klinken. Werk NodeSound bij of sla op onder een andere naam om ze te behouden."
+
+error.newer:
+  en: "It was made by NodeSound %{version}, which is newer. Update NodeSound to open it."
+  fr: "Il a été fait avec NodeSound %{version}, plus récent. Mettez NodeSound à jour pour l’ouvrir."
+  nl: "Het is gemaakt met NodeSound %{version}, dat nieuwer is. Werk NodeSound bij om het te openen."
+
 conflict.save_as:
   en: "Save as…"
   fr: "Enregistrer sous…"

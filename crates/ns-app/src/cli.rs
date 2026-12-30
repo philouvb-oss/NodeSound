@@ -280,5 +280,12 @@ fn project_to_render(arguments: &Render) -> Result<Graph, Box<dyn std::error::Er
 }
 
 fn load_project(path: &Path) -> Result<Graph, String> {
-    ns_core::load(path).map_err(|error| format!("{}: {error}", path.display()))
+    let opened = ns_core::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if let Some(version) = opened.newer {
+        eprintln!(
+            "warning: {}: made by NodeSound {version}, some of its settings are unknown to this version",
+            path.display()
+        );
+    }
+    Ok(opened.graph)
 }
