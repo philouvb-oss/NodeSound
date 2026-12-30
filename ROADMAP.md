@@ -73,3 +73,4 @@
 - [x] 70. Asks before replacing a project changed by another window or program
 - [x] 71. Projects made by a newer version are told, and keep their settings
 - [x] 72. A wrong length in a video no longer fills the memory
+- [x] 73. Videos that do not give their length, such as those written live
