@@ -475,7 +475,8 @@ impl Copier<'_> {
         self.output.write_trailer()?;
         progress(1.0);
         Ok(Report {
-            clipped: self.mix.clipped,
+            clipped: self.sound.clipped,
+            decoded_peak: self.sound.decoded_peak(),
             pictures_lost: false,
         })
     }
@@ -559,7 +560,8 @@ fn write(
     output.write_trailer()?;
     progress(1.0);
     Ok(Report {
-        clipped: mix.clipped,
+        clipped: sound.clipped,
+        decoded_peak: sound.decoded_peak(),
         pictures_lost: reader.damaged(),
     })
 }

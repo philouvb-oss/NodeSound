@@ -760,6 +760,11 @@ export.failed:
   fr: "L’export a échoué"
   nl: "Het exporteren is mislukt"
 
+export.overshoot:
+  en: "Compression raised some peaks to %{excess} dB above the maximum: they may distort in some players. Lower the level by %{lower} dB to avoid it."
+  fr: "La compression a fait monter des crêtes à %{excess} dB au-dessus du maximum : elles peuvent saturer dans certains lecteurs. Baissez le niveau de %{lower} dB pour l’éviter."
+  nl: "Door de compressie komen sommige pieken %{excess} dB boven het maximum: ze kunnen in sommige spelers vervormen. Verlaag het niveau met %{lower} dB om dit te vermijden."
+
 export.clipped:
   en: "Warning: %{n} samples were too loud and were cut off. Lower the gain."
   fr: "Attention : %{n} échantillons trop forts ont été écrêtés. Baissez le gain."

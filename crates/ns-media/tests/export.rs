@@ -20,6 +20,11 @@ fn plan(amplitude: f32, gain: f32) -> Plan {
     let tone = (0..RATE)
         .map(|i| amplitude * (TAU * 440.0 * i as f32 / RATE as f32).sin())
         .collect();
+    plan_of(tone, gain)
+}
+
+/// This sound, through a gain node.
+fn plan_of(tone: Vec<f32>, gain: f32) -> Plan {
     let node = |id, kind| Node {
         id,
         kind,
@@ -166,6 +171,52 @@ fn counts_clipped_samples() {
     )
     .unwrap();
     assert!(report.clipped > 10_000, "{report:?}");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn peaks_made_by_the_export_are_told() {
+    let directory = directory("peaks");
+    // As loud as can be without clipping: nothing but full scale, one way or the
+    // other, which no other rate nor any compression can keep.
+    let mut state = 1u32;
+    let mut noise = |level: f32| {
+        let mut side = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if state >> 31 == 0 { level } else { -level }
+        };
+        plan_of((0..2 * RATE).map(|_| side()).collect(), 0.0)
+    };
+    let mut try_out = |level, format: Format, rate| {
+        let mut settings = Settings::new(format);
+        settings.sample_rate = rate;
+        let path = directory.join(format!("out.{}", format.extension()));
+        let info = Info::default();
+        let report = export(&mut noise(level), RATE, settings, &info, &path, &mut |_| {
+            true
+        });
+        let sides = &load(&path, rate).unwrap().audio.channels;
+        let samples = sides.iter().flatten();
+        let peak = samples.fold(0.0f32, |peak, s| peak.max(s.abs()));
+        (report.unwrap(), peak)
+    };
+    let (report, _) = try_out(0.99, Format::Wav, 48_000);
+    assert_eq!((report.clipped, report.overshoot()), (0, None));
+    let (report, _) = try_out(0.99, Format::Wav, 44_100);
+    assert!(report.clipped > 1_000, "{report:?}");
+    for format in [Format::Mp3, Format::Ogg, Format::Opus, Format::M4a] {
+        let (report, peak) = try_out(0.99, format, 48_000);
+        assert_eq!(report.clipped, 0);
+        let excess = report.overshoot().expect("a warning");
+        assert!(excess > 1.0, "{format:?}: {excess}");
+        // As in the file, once read again.
+        let read = 20.0 * peak.log10();
+        assert!((excess - read).abs() < 0.1, "{format:?}: {excess}, {read}");
+        // With the room asked for.
+        let lower = 10f32.powf(-excess.ceil() / 20.0);
+        let (report, _) = try_out(0.99 * lower, format, 48_000);
+        assert_eq!(report.overshoot(), None, "{format:?}: {report:?}");
+    }
     fs::remove_dir_all(directory).unwrap();
 }
 
