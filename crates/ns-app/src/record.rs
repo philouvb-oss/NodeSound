@@ -5,7 +5,9 @@ use std::{
     env,
     fs::{self, File},
     path::{Path, PathBuf},
+    sync::mpsc::{Receiver, RecvTimeoutError},
     thread::{self, JoinHandle},
+    time::Duration,
 };
 
 use eframe::{
@@ -16,7 +18,12 @@ use ns_audio::{AudioError, Microphone, Over, Recorder, Take, measure, microphone
 use ns_core::{DEFAULT_SAMPLE_RATE, analysis::decibels, numbered};
 use rust_i18n::t;
 
-use crate::{format::duration, playback::Playback, theme::Colors};
+use crate::{
+    format::duration,
+    job::{grace, waiting},
+    playback::Playback,
+    theme::Colors,
+};
 
 const KEY: &str = "record";
 
@@ -45,6 +52,9 @@ struct Window {
     recorder: Result<Recorder, String>,
     /// The file of the running take.
     taking: Option<PathBuf>,
+    /// The take whose file is being completed, and whether the microphone was
+    /// lost.
+    ending: Option<(PathBuf, Receiver<Take>, bool)>,
     /// Level shown, in dB.
     level: f32,
     too_loud: Option<f64>,
@@ -138,12 +148,21 @@ impl Window {
         self.connect(choices);
     }
 
-    /// Ends the running take, if any.
-    fn stop(&mut self) -> Option<Taken> {
-        let path = self.taking.take()?;
-        let recorder = self.recorder.as_ref().ok()?;
-        let failed = recorder.failed();
-        Some(taken(path, recorder.stop(), failed))
+    /// Ends the running take, if any, and gives it once its file is complete. If
+    /// `wait` is not enough, this is to be called again.
+    fn stop(&mut self, wait: Duration) -> Option<Taken> {
+        if let Some(path) = self.taking.take() {
+            let recorder = self.recorder.as_ref().ok()?;
+            self.ending = Some((path, recorder.end(), recorder.failed()));
+        }
+        let (path, answer, failed) = self.ending.take()?;
+        match answer.recv_timeout(wait) {
+            Err(RecvTimeoutError::Timeout) => {
+                self.ending = Some((path, answer, failed));
+                None
+            }
+            take => Some(taken(path, take.unwrap_or_default(), failed)),
+        }
     }
 }
 
@@ -279,6 +298,7 @@ impl Record {
             microphones,
             recorder: Err(String::new()),
             taking: None,
+            ending: None,
             level: LOWEST,
             too_loud: None,
             measuring: None,
@@ -291,9 +311,15 @@ impl Record {
         self.window = Some(window);
     }
 
-    /// Ends the running take, as when the program is about to close.
+    /// Whether the file of a take is still being completed.
+    pub fn is_ending(&self) -> bool {
+        self.window.as_ref().is_some_and(|w| w.ending.is_some())
+    }
+
+    /// Ends the running take, as when the program is about to close. If its disk
+    /// is slow, [`Self::show`] gives it later.
     pub fn interrupt(&mut self) -> Option<Taken> {
-        let taken = self.window.as_mut()?.stop()?;
+        let taken = self.window.as_mut()?.stop(grace())?;
         self.window = None;
         Some(taken)
     }
@@ -308,6 +334,18 @@ impl Record {
     ) -> Option<Taken> {
         let choices = &mut self.choices;
         let window = self.window.as_mut()?;
+        if window.ending.is_some() {
+            let taken = window.stop(Duration::ZERO);
+            if taken.is_some() {
+                self.window = None;
+            } else {
+                egui::Modal::new(egui::Id::unique("record")).show(ctx, |ui| {
+                    waiting(ui, &t!("record.ending"));
+                });
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            return taken;
+        }
         window.end_measure(choices);
         let (time, elapsed) = ctx.input(|input| (input.time, input.stable_dt));
         window.measure(time, elapsed);

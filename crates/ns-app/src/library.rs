@@ -312,12 +312,12 @@ impl Library {
 
     /// Reads again the files that were missing and are back, also those of a disk
     /// that stopped answering.
-    pub fn retry_missing(&mut self) {
-        self.entries.retain(|(path, _), entry| {
-            let missing = matches!(&entry.state, State::Failed(error)
-                if error.is_missing() || error.is_interrupted());
-            !missing || !Path::new(path).exists()
-        });
+    pub fn retry_missing(&mut self, ctx: &egui::Context) {
+        self.entries.retain(
+            |_, entry| !matches!(&entry.state, State::Failed(error) if error.is_interrupted()),
+        );
+        // Those that are back are among the changed ones.
+        self.check(ctx);
     }
 
     /// Releases the files no node uses any more.

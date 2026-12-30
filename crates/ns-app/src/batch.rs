@@ -16,7 +16,7 @@ use ns_media::{Batch, Damaged, Format, Outcome, Settings, replaceable, run_batch
 use rust_i18n::t;
 
 use crate::{
-    crash,
+    choose, crash,
     export::{buttons, overshoot_text, settings_grid},
     viewer::{MEDIA_EXTENSIONS, damage_text},
 };
@@ -224,12 +224,17 @@ fn form_fields(ui: &mut Ui, form: &mut Form, settings: &mut Settings) -> Option<
         .show(ui, |ui| {
             ui.label(t!("batch.files"));
             ui.horizontal(|ui| {
-                if ui.button(t!("node.browse")).clicked()
-                    && let Some(files) = rfd::FileDialog::new()
-                        .add_filter(t!("dialog.media_files"), MEDIA_EXTENSIONS)
-                        .add_filter(t!("dialog.all_files"), &["*"])
-                        .pick_files()
-                {
+                let key = egui::Id::unique("choose batch files");
+                if ui.button(t!("node.browse")).clicked() {
+                    choose::ask(ui.ctx(), key, || {
+                        let files = rfd::FileDialog::new()
+                            .add_filter(t!("dialog.media_files"), MEDIA_EXTENSIONS)
+                            .add_filter(t!("dialog.all_files"), &["*"])
+                            .pick_files();
+                        files.unwrap_or_default()
+                    });
+                }
+                if let Some(files) = choose::answer(ui.ctx(), key).filter(|f| !f.is_empty()) {
                     form.files = files;
                 }
                 if !form.files.is_empty() {
@@ -257,9 +262,11 @@ fn form_fields(ui: &mut Ui, form: &mut Form, settings: &mut Settings) -> Option<
 
             ui.label(t!("batch.folder"));
             ui.horizontal(|ui| {
-                if ui.button(t!("node.browse")).clicked()
-                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
-                {
+                let key = egui::Id::unique("choose batch folder");
+                if ui.button(t!("node.browse")).clicked() {
+                    choose::ask_one(ui.ctx(), key, || rfd::FileDialog::new().pick_folder());
+                }
+                if let Some(folder) = choose::answer_one(ui.ctx(), key) {
                     form.folder = Some(folder);
                 }
                 if let Some(folder) = &form.folder {

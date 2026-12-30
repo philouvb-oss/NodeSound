@@ -79,3 +79,4 @@
 - [x] 76. A few files are loaded at a time, those of removed nodes are given up
 - [x] 77. An outdated computation stops, instead of delaying the right one
 - [x] 78. Copying a video tells what it computes first, and can be cancelled meanwhile
+- [x] 79. The window keeps answering while a slow disk or a choice of file is waited for

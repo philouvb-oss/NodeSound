@@ -164,6 +164,14 @@ impl VideoJob {
         key_picture_before(&self.source, self.start, &Stop::default())
     }
 
+    /// The same for another thread: gives up once asked to stop.
+    pub fn find_key_picture(
+        &self,
+    ) -> impl FnOnce(&Stop) -> Result<f64, MediaError> + Send + 'static {
+        let (source, start) = (self.source.clone(), self.start);
+        move |stop| key_picture_before(&source, start, stop)
+    }
+
     /// The containers that can take a copy of the pictures.
     pub fn copy_formats(&self) -> Vec<VideoFormat> {
         let same = match VideoFormat::from_path(&self.source) {

@@ -175,11 +175,14 @@ fn cover(ui: &mut Ui, path: &str, shown: &mut Option<Shown>) {
     if shown.as_ref().is_none_or(|shown| shown.path != path) {
         *shown = Some(Shown::read(path, ui.ctx()));
     }
-    match shown.as_ref().map(|shown| &shown.image) {
+    match shown.as_mut().and_then(Shown::image) {
+        None => {
+            ui.spinner();
+        }
         Some(Ok((texture, ..))) => {
             ui.add(egui::Image::new(texture).max_size([COVER; 2].into()));
         }
-        _ => {
+        Some(Err(_)) => {
             ui.colored_label(ui.visuals().warn_fg_color, "⚠")
                 .on_hover_text(t!("info.cover_unreadable"));
         }
@@ -239,8 +242,8 @@ impl Cutter {
     }
 
     /// Puts the cover that was taken in the project. Fails if there is none.
-    pub fn poll(&mut self, about: &mut Info) -> Result<(), String> {
-        self.take.poll(about)
+    pub fn poll(&mut self, about: &mut Info, ctx: &egui::Context) -> Result<(), String> {
+        self.take.poll(about, ctx)
     }
 
     /// The node being cut, if the window is open.

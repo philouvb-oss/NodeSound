@@ -1899,3 +1899,33 @@ export.pictures_lost:
   en: "Warning: some pictures of the video are damaged or missing."
   fr: "Attention : certaines images de la vidéo sont abîmées ou manquantes."
   nl: "Let op: sommige beelden van de video zijn beschadigd of ontbreken."
+
+choose.waiting:
+  en: "Choose in the window that just opened."
+  fr: "Faites votre choix dans la fenêtre qui vient de s’ouvrir."
+  nl: "Maak uw keuze in het venster dat net is geopend."
+
+disk.opening:
+  en: "Opening the project…"
+  fr: "Ouverture du projet…"
+  nl: "Project openen…"
+
+disk.saving:
+  en: "Saving the project…"
+  fr: "Enregistrement du projet…"
+  nl: "Project opslaan…"
+
+record.ending:
+  en: "Saving the recording…"
+  fr: "Enregistrement de la prise…"
+  nl: "Opname opslaan…"
+
+relink.looking:
+  en: "Looking for the files of the project…"
+  fr: "Recherche des fichiers du projet…"
+  nl: "Bestanden van het project zoeken…"
+
+export.copy_search:
+  en: "Looking for the key picture…"
+  fr: "Recherche de l’image clé…"
+  nl: "Sleutelbeeld zoeken…"
