@@ -222,6 +222,7 @@ cargo test -p ns-audio -- --ignored  # needs a sound card
 
 - `main` holds releases, `develop` is the integration branch.
 - Each feature lives on a `feature/*` branch and reaches `develop` through a pull request with a green CI.
+- Bug fixes do the same from `bugfix/*` branches.
 
 ## License
 

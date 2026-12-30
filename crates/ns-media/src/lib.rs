@@ -66,7 +66,7 @@ pub enum MediaError {
     NoVideo,
     #[error("nothing is wired to the picture input of a video output")]
     NoVideoOutput,
-    #[error("the file to write is the video being read")]
+    #[error("the file to write is used by the project")]
     SameFile,
     #[error("the video carries no timestamps and cannot be copied")]
     NoTimestamps,
@@ -206,6 +206,18 @@ pub fn ffmpeg_version() -> String {
     let version = ffmpeg::util::version();
     let (major, minor) = (version >> 16, version >> 8 & 0xff);
     format!("{major}.{minor}.{}", version & 0xff)
+}
+
+/// Whether `path` is a file that `graph` reads, whatever way leads to it:
+/// writing there would lose it.
+pub fn uses(graph: &Graph, path: &Path) -> bool {
+    path.canonicalize().is_ok_and(|path| {
+        graph.paths().any(|used| {
+            Path::new(used)
+                .canonicalize()
+                .is_ok_and(|used| used == path)
+        })
+    })
 }
 
 /// Opens a local file.

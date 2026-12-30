@@ -1135,7 +1135,7 @@ impl App {
                 .sources()
                 .flat_map(|id| graph.upstream(id).nodes)
                 .any(|node| matches!(node.kind, NodeKind::Video { .. }));
-            self.export.open(plan, graph.info, from_video);
+            self.export.open(plan, graph.info, from_video, self.graph());
         }
     }
 
@@ -1158,7 +1158,7 @@ impl App {
             Ok(job) if job.is_empty() => {
                 self.export.refuse(t!("export.no_video").into_owned());
             }
-            Ok(job) => self.export.open_video(job),
+            Ok(job) => self.export.open_video(job, self.graph()),
             Err(error) => {
                 self.export
                     .refuse(format!("{}\n{error}", t!("error.graph")));

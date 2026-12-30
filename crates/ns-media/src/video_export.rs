@@ -21,7 +21,7 @@ use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
 use crate::{
     MediaError, Report,
     export::{AudioSettings, AudioTrack, Chapters, Mix, describe, replace_on_success},
-    open,
+    open, uses,
     video::{Decoded, Reader, start_of, video_stream},
 };
 
@@ -214,10 +214,7 @@ pub fn export_video(
     if job.is_empty() {
         return Err(MediaError::Silent);
     }
-    // Replacing the video being read would lose it.
-    if let (Ok(a), Ok(b)) = (path.canonicalize(), job.source.canonicalize())
-        && a == b
-    {
+    if uses(&job.graph, path) {
         return Err(MediaError::SameFile);
     }
     if settings.copy {
