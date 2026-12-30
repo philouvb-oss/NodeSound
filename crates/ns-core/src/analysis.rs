@@ -4,7 +4,7 @@ use std::{f32::consts::TAU, sync::Arc};
 
 use realfft::{RealFftPlanner, RealToComplex, num_complex::Complex};
 
-use crate::{AudioBuffer, Measure, loudness::integrated};
+use crate::{AudioBuffer, Measure, Stop, loudness::integrated};
 
 /// Samples in one spectrum: about 85 ms at 48 kHz.
 pub const WINDOW: usize = 4096;
@@ -223,8 +223,14 @@ pub struct Normalization {
 }
 
 /// What brings `audio` to `peak` dB or to `lufs`, without exceeding 0 dB. What
-/// cannot be measured is left as it is.
-pub fn normalization(audio: &AudioBuffer, measure: Measure, peak: f32, lufs: f32) -> Normalization {
+/// cannot be measured is left as it is. Means nothing once `stop` is asked.
+pub fn normalization(
+    audio: &AudioBuffer,
+    measure: Measure,
+    peak: f32,
+    lufs: f32,
+    stop: &Stop,
+) -> Normalization {
     let from_decibels = |decibels: f32| 10f32.powf(decibels / 20.0);
     let samples = audio.channels.iter().flatten();
     let highest = samples.fold(0.0f32, |highest, s| highest.max(s.abs()));
@@ -242,7 +248,7 @@ pub fn normalization(audio: &AudioBuffer, measure: Measure, peak: f32, lufs: f32
             limited: false,
             reduction: 0.0,
         },
-        Measure::Loudness => integrated(audio).map_or(untouched, |loudness| {
+        Measure::Loudness => integrated(audio, stop).map_or(untouched, |loudness| {
             let wanted = from_decibels(lufs - loudness);
             Normalization {
                 gain: wanted.min(1.0 / highest),
@@ -378,32 +384,32 @@ mod tests {
         // By definition, a full tone on one side is -3.01 LUFS: 0 on both.
         for rate in [44_100, 48_000, 96_000] {
             for (level, expected) in [(1.0, 0.0), (0.1, -20.0)] {
-                let found = integrated(&steady(level, 3.0, rate)).unwrap();
+                let found = integrated(&steady(level, 3.0, rate), &Stop::default()).unwrap();
                 assert!((found - expected).abs() < 0.05, "{rate}: {found}");
             }
         }
         // One channel is played on both sides.
         let mut mono = steady(0.1, 3.0, 48_000);
         mono.channels.pop();
-        assert!((integrated(&mono).unwrap() + 20.0).abs() < 0.05);
+        assert!((integrated(&mono, &Stop::default()).unwrap() + 20.0).abs() < 0.05);
         // Shorter than a block.
-        let short = integrated(&steady(0.1, 0.2, 48_000)).unwrap();
+        let short = integrated(&steady(0.1, 0.2, 48_000), &Stop::default()).unwrap();
         assert!((short + 20.0).abs() < 0.2, "{short}");
         // Silence around does not count.
         let mut padded = steady(0.1, 10.0, 48_000);
         for channel in &mut padded.channels {
             channel.extend(vec![0.0; 480_000]);
         }
-        assert!((integrated(&padded).unwrap() + 20.0).abs() < 0.1);
+        assert!((integrated(&padded, &Stop::default()).unwrap() + 20.0).abs() < 0.1);
         for nothing in [steady(0.0, 1.0, 48_000), steady(0.0, 0.0, 48_000)] {
-            assert_eq!(integrated(&nothing), None);
+            assert_eq!(integrated(&nothing, &Stop::default()), None);
         }
     }
 
     #[test]
     fn normalizes_by_peak_or_loudness() {
         let sound = steady(0.1, 3.0, 48_000);
-        let by = |measure, lufs| normalization(&sound, measure, -6.0, lufs);
+        let by = |measure, lufs| normalization(&sound, measure, -6.0, lufs, &Stop::default());
         let peak = by(Measure::Peak, 0.0);
         assert!((peak.gain - 5.01).abs() < 0.02, "{peak:?}");
         let loud = by(Measure::Loudness, -14.0);
@@ -413,7 +419,10 @@ mod tests {
         assert!((limited.gain - 10.0).abs() < 0.02 && limited.limited);
         let silence = steady(0.0, 1.0, 48_000);
         for measure in [Measure::Peak, Measure::Loudness] {
-            assert_eq!(normalization(&silence, measure, 0.0, -14.0).gain, 1.0);
+            assert_eq!(
+                normalization(&silence, measure, 0.0, -14.0, &Stop::default()).gain,
+                1.0
+            );
         }
     }
 }

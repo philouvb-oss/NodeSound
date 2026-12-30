@@ -21,6 +21,7 @@ use ns_media::{Clip, Damage, MediaError, VideoInfo};
 use rust_i18n::t;
 
 use crate::{
+    choose,
     clipboard::Edit,
     convert::EditorNode,
     format::duration,
@@ -288,7 +289,13 @@ pub fn name(kind: &NodeKind) -> String {
 }
 
 /// The name of the chosen file and the button to choose another one.
-fn choose_file(ui: &mut Ui, path: &mut String, filter: &str, extensions: &[&str]) -> bool {
+fn choose_file(
+    ui: &mut Ui,
+    id: u32,
+    path: &mut String,
+    filter: &'static str,
+    extensions: &'static [&str],
+) -> bool {
     ui.horizontal(|ui| {
         if path.is_empty() {
             ui.label(t!("node.no_file"));
@@ -298,12 +305,16 @@ fn choose_file(ui: &mut Ui, path: &mut String, filter: &str, extensions: &[&str]
                 .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
             ui.label(name).on_hover_text(path.as_str());
         }
-        if ui.button(t!("node.browse")).clicked()
-            && let Some(chosen) = rfd::FileDialog::new()
-                .add_filter(t!(filter), extensions)
-                .add_filter(t!("dialog.all_files"), &["*"])
-                .pick_file()
-        {
+        let key = egui::Id::unique(("choose file", id));
+        if ui.button(t!("node.browse")).clicked() {
+            choose::ask_one(ui.ctx(), key, move || {
+                rfd::FileDialog::new()
+                    .add_filter(t!(filter), extensions)
+                    .add_filter(t!("dialog.all_files"), &["*"])
+                    .pick_file()
+            });
+        }
+        if let Some(chosen) = choose::answer_one(ui.ctx(), key) {
             *path = chosen.to_string_lossy().into_owned();
             return true;
         }
@@ -382,11 +393,11 @@ fn rendering_state(ui: &mut Ui, state: Rendering) {
     }
 }
 
-fn file_body(ui: &mut Ui, path: &mut String, library: &mut Library) {
+fn file_body(ui: &mut Ui, id: u32, path: &mut String, library: &mut Library) {
     ui.vertical(|ui| {
         // The node grows to fit its text.
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        if choose_file(ui, path, "dialog.media_files", MEDIA_EXTENSIONS) {
+        if choose_file(ui, id, path, "dialog.media_files", MEDIA_EXTENSIONS) {
             // Choosing a file again reloads it.
             library.forget(path);
         }
@@ -415,7 +426,7 @@ fn video_body(
 ) -> Option<f64> {
     ui.vertical(|ui| {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-        if choose_file(ui, path, "dialog.video_files", VIDEO_EXTENSIONS) {
+        if choose_file(ui, id, path, "dialog.video_files", VIDEO_EXTENSIONS) {
             // Another video is played whole.
             (*start, *end) = (0.0, None);
             library.forget(path);
@@ -999,7 +1010,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
         let disabled = snarl[node].disabled;
         dim(ui, disabled);
         match &mut snarl[node].kind {
-            NodeKind::File { path } => file_body(ui, path, self.library),
+            NodeKind::File { path } => file_body(ui, id, path, self.library),
             NodeKind::Video { path, start, end } => {
                 let rate = f64::from(DEFAULT_SAMPLE_RATE);
                 let offset = self.playback.heard(id);

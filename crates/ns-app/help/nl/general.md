@@ -82,10 +82,12 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
 - Ctrl+N nieuw project, Ctrl+O openen, Ctrl+S opslaan.
 - Nog niet opgeslagen wijzigingen worden om de paar seconden apart gekopieerd. Als NodeSound of de computer plots stopt, biedt de volgende start aan ze te herstellen.
+- Heeft een ander venster of programma het project intussen gewijzigd, bijvoorbeeld in een gesynchroniseerde map, dan vraagt NodeSound het voordat het wordt vervangen. Sla uw versie onder een andere naam op om beide te bekijken.
 - Als NodeSound door een fout stopt, toont de volgende start een rapport ervan. Help > Foutenlogboek toont op elk moment de laatste tien, ook van mislukte exports. Er wordt niets verstuurd: kopieer een rapport om het door te geven. Uw naam wordt uit de paden gehaald, de namen van uw bestanden niet.
 - Bestand > Recent project openen toont de laatste tien geopende of opgeslagen projecten. Een grijs project is verplaatst of verwijderd, of de schijf is niet aangesloten.
 - Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf. Verplaats of kopieer ze samen met het project, in dezelfde mappen, en het vindt ze terug.
 - Als er bij het openen van een project bestanden ontbreken, kies dan een map: NodeSound zoekt ze daar op naam, ook in de mappen erin. Bestand > Ontbrekende bestanden zoeken doet dat op elk moment opnieuw.
+- Als een ander programma een geluid of video wijzigt, leest NodeSound het bestand opnieuw wanneer u terugkeert naar het venster, en vóór een export.
 - Bestand > Project verzamelen kopieert het project en al zijn bestanden naar een nieuwe map, om het te archiveren of door te geven. U werkt daarna in die kopie; de originelen blijven zoals ze zijn.
 
 ## Informatie en hoofdstukken
@@ -98,6 +100,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 
 ## Exporteren
 - Bestand > Exporteren (Ctrl+E) schrijft wat de Uitgangen geven: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) of AIFF.
+- NodeSound werkt op 48 kHz: exporteren op 88,2 of 96 kHz geeft een groter bestand, geen beter. In 16 bits houdt een heel zwakke ruis de stilste geluiden zuiver.
 - Bestand > Video exporteren (Ctrl+Shift+E) schrijft wat de Video-uitgang geeft, als MP4 of WebM. Beeld kopiëren zonder opnieuw te coderen is snel en verliesvrij, maar de video begint dan op het sleutelbeeld vóór het gekozen begin.
 
 ## Lange projecten

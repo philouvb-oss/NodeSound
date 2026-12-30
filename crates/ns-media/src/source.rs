@@ -9,6 +9,8 @@ use std::{
 
 use ffmpeg_next::{self as ffmpeg, Packet, format};
 
+use ns_core::Stop;
+
 use crate::{MediaError, open};
 
 /// Containers that store their length. That of the others is only guessed from
@@ -48,6 +50,8 @@ pub(crate) struct Source {
     position: u64,
     /// The disk was seen to answer.
     checked: bool,
+    /// Whoever reads may be asked to stop.
+    stop: Stop,
 }
 
 impl Source {
@@ -77,13 +81,23 @@ impl Source {
             end: 0.0,
             position: 0,
             checked: false,
+            stop: Stop::default(),
             input,
         })
     }
 
+    /// Has [`Self::next`] fail once `stop` is asked.
+    pub fn until(mut self, stop: &Stop) -> Self {
+        self.stop = stop.clone();
+        self
+    }
+
     /// The next packet, or none at the end. What is damaged is passed over.
-    /// Fails if the file can no longer be read.
+    /// Fails if the file can no longer be read, or if asked to stop.
     pub fn next(&mut self) -> Result<Option<Packet>, MediaError> {
+        if self.stop.asked() {
+            return Err(MediaError::Cancelled);
+        }
         let mut packet = Packet::empty();
         let mut tries = 0;
         let ended = loop {
@@ -123,6 +137,12 @@ impl Source {
         Ok(self.short().map(|seconds| Damage {
             seconds: Some(seconds),
         }))
+    }
+
+    /// When the packets read so far end, as timed in the file. None if they have
+    /// no times.
+    pub fn read_until(&self) -> Option<f64> {
+        (self.end > 0.0).then_some(self.start + self.end)
     }
 
     /// How much is missing at the end, once everything was read.

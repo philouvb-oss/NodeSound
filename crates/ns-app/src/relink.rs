@@ -10,11 +10,17 @@ use std::{
         mpsc::{Receiver, TryRecvError, channel},
     },
     thread,
+    time::Duration,
 };
 
 use eframe::egui;
 use ns_core::Graph;
 use rust_i18n::t;
+
+use crate::{
+    choose,
+    job::{self, Job, grace, waiting},
+};
 
 /// The new path of each missing file.
 pub type Moves = HashMap<String, String>;
@@ -51,8 +57,20 @@ struct Missing {
     several: bool,
 }
 
+/// The files are being looked for where they were.
+struct Look {
+    job: Job<Vec<Missing>>,
+    /// The user may go on meanwhile.
+    quiet: bool,
+    /// Tells also that nothing is missing.
+    tell: bool,
+}
+
 #[derive(Default)]
 pub struct Relink {
+    look: Option<Look>,
+    /// The user waited for the last look, which found every file.
+    complete: bool,
     open: bool,
     missing: Vec<Missing>,
     search: Option<Search>,
@@ -60,19 +78,24 @@ pub struct Relink {
     searched: bool,
 }
 
-/// The files of a graph that are not there, each once.
-fn missing(graph: &Graph) -> Vec<Missing> {
-    let mut paths: Vec<&str> = Vec::new();
+/// The files of a graph, each once.
+fn files(graph: &Graph) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
     for path in graph.paths() {
-        if !paths.contains(&path) {
-            paths.push(path);
+        if paths.iter().all(|known| known != path) {
+            paths.push(path.to_owned());
         }
     }
+    paths
+}
+
+/// Those that are not there.
+fn missing(paths: Vec<String>) -> Vec<Missing> {
     paths
         .into_iter()
         .filter(|path| !Path::new(path).exists())
         .map(|path| Missing {
-            path: path.to_owned(),
+            path,
             several: false,
         })
         .collect()
@@ -136,22 +159,52 @@ fn search(folder: &Path, wanted: &[String], progress: &Progress) -> HashMap<Stri
 
 impl Relink {
     /// Asks where the missing files of a project just opened are, if any.
-    pub fn check(&mut self, graph: &Graph) {
-        self.ask(graph);
-        self.open = !self.missing.is_empty();
+    pub fn check(&mut self, graph: &Graph, ctx: &egui::Context) {
+        self.look(graph, ctx, true, false);
     }
 
     /// The same, and says so if nothing is missing.
-    pub fn ask(&mut self, graph: &Graph) {
-        *self = Self {
-            open: true,
-            missing: missing(graph),
-            ..Self::default()
-        };
+    pub fn ask(&mut self, graph: &Graph, ctx: &egui::Context) {
+        self.look(graph, ctx, false, true);
+    }
+
+    /// The same for what needs every file: [`Self::take_complete`] tells once
+    /// they are all there.
+    pub fn need(&mut self, graph: &Graph, ctx: &egui::Context) {
+        self.look(graph, ctx, false, false);
+    }
+
+    /// Whether all the files needed are there. Told once.
+    pub fn take_complete(&mut self) -> bool {
+        std::mem::take(&mut self.complete)
     }
 
     pub fn is_open(&self) -> bool {
-        self.open
+        self.open || self.look.as_ref().is_some_and(|look| !look.quiet)
+    }
+
+    fn look(&mut self, graph: &Graph, ctx: &egui::Context, quiet: bool, tell: bool) {
+        let paths = files(graph);
+        let job = Job::start(ctx, move |_| Some(missing(paths)));
+        *self = Self {
+            look: Some(Look { job, quiet, tell }),
+            ..Self::default()
+        };
+        self.end_look(grace());
+    }
+
+    fn end_look(&mut self, wait: Duration) {
+        let Some(look) = &self.look else {
+            return;
+        };
+        match look.job.wait(wait) {
+            job::Progress::Working => return,
+            job::Progress::Done(missing) => self.missing = missing,
+            job::Progress::Stopped | job::Progress::Failed => {}
+        }
+        self.open = look.tell || !self.missing.is_empty();
+        self.complete = !look.quiet && self.missing.is_empty();
+        self.look = None;
     }
 
     /// Searches `folder` in the background.
@@ -194,8 +247,21 @@ impl Relink {
 
     /// The dialog. Gives the files that were found.
     pub fn show(&mut self, ctx: &egui::Context) -> Option<Moves> {
+        self.end_look(Duration::ZERO);
+        if self.is_open() && self.look.is_some() {
+            let response = egui::Modal::new(egui::Id::unique("relink")).show(ctx, |ui| {
+                waiting(ui, &t!("relink.looking"));
+                ui.button(t!("dialog.cancel")).clicked()
+            });
+            if response.inner || response.should_close() {
+                self.look = None;
+            }
+        }
         if !self.open {
             return None;
+        }
+        if let Some(folder) = choose::answer_one(ctx, egui::Id::unique("choose search")) {
+            self.start(folder, ctx);
         }
         let moves = self.poll();
         if !self.open {
@@ -238,10 +304,10 @@ impl Relink {
                     cancel = ui.button(t!("dialog.cancel")).clicked();
                     return;
                 }
-                if ui.button(t!("relink.search")).clicked()
-                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
-                {
-                    self.start(folder, ctx);
+                if ui.button(t!("relink.search")).clicked() {
+                    choose::ask_one(ctx, egui::Id::unique("choose search"), || {
+                        rfd::FileDialog::new().pick_folder()
+                    });
                 }
                 close = ui.button(t!("relink.close")).clicked();
             });

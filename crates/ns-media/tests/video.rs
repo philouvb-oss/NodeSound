@@ -6,7 +6,7 @@ use std::{
     process::Command,
 };
 
-use ns_core::{Connection, Graph, Node, NodeKind, Port};
+use ns_core::{Connection, DenoiseMode, Graph, Node, NodeKind, Port, Waveshape};
 use ns_media::{
     Cover, MediaError, Picture, Quality, Reader, Square, VideoFormat, VideoJob, VideoSettings,
     cover_from_video, export_video, load_video, load_video_sources,
@@ -491,6 +491,17 @@ fn a_cancelled_or_refused_export_loses_nothing() {
     assert!(matches!(cancelled, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
 
+    // A link leads to the file to write.
+    let link = directory.0.join("link.mp4");
+    std::os::unix::fs::symlink("out.mp4", &link).unwrap();
+    for settings in [mp4, copy_to(VideoFormat::Mp4)] {
+        export_video(&mut job(&graph), settings, &link, &mut |_| true).unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(load_video(&path, RATE).is_ok());
+        assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 3);
+        fs::remove_file(&path).unwrap();
+    }
+
     let nothing = Graph::default();
     assert!(matches!(
         VideoJob::new(&nothing, &Default::default(), RATE),
@@ -695,6 +706,67 @@ fn a_video_cut_short_is_told() {
     }
 }
 
+#[test]
+fn a_wrong_length_does_not_make_a_video_longer() {
+    let directory = Directory::new("wrong-length");
+    let tone = &["-f", "lavfi", "-i", TONE, "-c:a", "pcm_s16le"][..];
+    for (name, sound) in [("heard.mkv", tone), ("silent.mkv", &[])] {
+        let pictures = ["-f", "lavfi", "-i", COLOURS];
+        let path = directory.generate(name, &[&pictures, sound].concat());
+        let mut bytes = fs::read(&path).unwrap();
+        // The length, in milliseconds.
+        let id = [0x44, 0x89, 0x88];
+        let place = bytes.windows(3).position(|found| found == id).unwrap() + 3;
+        let mut says = |seconds: f64| {
+            let length = (seconds * 1000.0).to_be_bytes();
+            bytes[place..place + 8].copy_from_slice(&length);
+            fs::write(&path, &bytes).unwrap();
+            let clip = load_video(&path, RATE).unwrap();
+            let duration = clip.video.unwrap().duration;
+            let frames = (duration * f64::from(RATE)).round() as usize;
+            assert_eq!(clip.audio.frames(), frames, "{name}");
+            (duration, clip.damage.is_some())
+        };
+        // Longer than can be held in memory, for the second one.
+        for wrong in [10_000.0, 1e6] {
+            let (duration, told) = says(wrong);
+            assert!((duration - 3.0).abs() < 0.15, "{name}: {duration}");
+            assert!(told, "{name}");
+        }
+        // The last picture may stay.
+        assert_eq!(says(20.0), (20.0, true), "{name}");
+        assert_eq!(says(3.0), (3.0, false), "{name}");
+    }
+}
+
+#[test]
+fn a_video_without_a_length_lasts_as_long_as_what_is_in_it() {
+    let directory = Directory::new("no-length");
+    let tone = &["-f", "lavfi", "-i", TONE, "-c:a", "libopus"][..];
+    let pictures = ["-f", "lavfi", "-i", COLOURS];
+    let live = ["-c:v", "libvpx-vp9", "-live", "1"];
+    for (name, sound) in [("heard.webm", tone), ("silent.webm", &[])] {
+        let path = directory.generate(name, &[&pictures, sound, &live].concat());
+        assert_eq!(Reader::open(&path).unwrap().info().duration, 0.0, "{name}");
+        let clip = load_video(&path, RATE).unwrap();
+        let duration = clip.video.unwrap().duration;
+        assert!((duration - 3.0).abs() < 0.15, "{name}: {duration}");
+        let frames = (duration * f64::from(RATE)).round() as usize;
+        assert_eq!(clip.audio.frames(), frames, "{name}");
+        assert_eq!(clip.damage, None, "{name}");
+        let heard = clip.audio.channels[0].iter().any(|s| s.abs() > 0.05);
+        assert_eq!(heard, !sound.is_empty(), "{name}");
+        // Its pictures are written to the end, in a file with a length.
+        let graph = project(&path, 0.0, None);
+        for settings in [settings(VideoFormat::Mp4), copy_to(VideoFormat::Mkv)] {
+            let written = directory.0.join("written");
+            export_video(&mut job(&graph), settings, &written, &mut |_| true).unwrap();
+            let duration = load_video(&written, RATE).unwrap().video.unwrap().duration;
+            assert!((duration - 3.0).abs() < 0.15, "{name}: {duration}");
+        }
+    }
+}
+
 /// White, black, grey and orange.
 const BANDS: &str = "color=white:s=64x64:r=10:d=1[a];color=black:s=64x64:r=10:d=1[b];\
                      color=0x808080:s=64x64:r=10:d=1[c];color=0xE06020:s=64x64:r=10:d=1[d];\
@@ -777,4 +849,114 @@ fn colours_do_not_depend_on_the_levels_of_the_source() {
             assert!(off <= 8, "{name} as {format:?}: {off}");
         }
     }
+}
+
+/// The sound of the video goes through a node computed ahead.
+fn through(path: &Path, start: f64, kind: NodeKind) -> Graph {
+    let mut graph = project(path, start, None);
+    graph.nodes.push(Node {
+        id: 2,
+        kind,
+        pos: [0.0, 0.0],
+        disabled: false,
+    });
+    let wire = graph
+        .connections
+        .iter_mut()
+        .find(|wire| wire.from.port != 0)
+        .unwrap();
+    let to = std::mem::replace(&mut wire.to, Port { node: 2, port: 0 });
+    let from = Port { node: 2, port: 0 };
+    graph.connections.push(Connection { from, to });
+    graph
+}
+
+fn pitch(semitones: f32) -> NodeKind {
+    NodeKind::Pitch {
+        semitones,
+        cents: 0.0,
+        formants: false,
+    }
+}
+
+#[test]
+fn a_copy_tells_what_it_computes_first_and_can_be_cancelled() {
+    let directory = Directory::new("copyahead");
+    let pictures = ["-f", "lavfi", "-i", "color=red:s=64x32:r=10:d=15"];
+    let sound = ["-f", "lavfi", "-i", "sine=duration=15"];
+    let source = directory.generate("long.mp4", &[&pictures[..], &sound[..]].concat());
+    let path = directory.0.join("out.mp4");
+    let voice = NodeKind::Denoise {
+        mode: DenoiseMode::Voice,
+        strength: 1.0,
+        reduction: 12.0,
+        sensitivity: 6.0,
+        from: 0.0,
+        to: 1.0,
+    };
+    let mp4 = copy_to(VideoFormat::Mp4);
+    let mut ready = job(&through(&source, 0.5, voice));
+    let mut told = Vec::new();
+    export_video(&mut ready, mp4, &path, &mut |done| {
+        told.push(done);
+        true
+    })
+    .unwrap();
+    assert!(told.is_sorted(), "{told:?}");
+    assert_eq!(told.last(), Some(&1.0));
+    let ahead = told.iter().filter(|&&done| 0.0 < done && done < 0.5);
+    assert!(ahead.count() > 1, "{told:?}");
+
+    fs::remove_file(&path).unwrap();
+    let mut last = 0.0;
+    let cancelled = export_video(&mut ready, mp4, &path, &mut |done| {
+        last = done;
+        done == 0.0
+    });
+    assert!(matches!(cancelled, Err(MediaError::Cancelled)));
+    // Before any picture was copied.
+    assert!(last < 0.5, "{last}");
+    assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_copy_does_not_compute_what_is_not_heard() {
+    let directory = Directory::new("copyunheard");
+    let inputs = ["-f", "lavfi", "-i", COLOURS, "-f", "lavfi", "-i", TONE];
+    let source = directory.generate("colours.mp4", &inputs);
+    let path = directory.0.join("out.mp4");
+    let mut graph = project(&source, 0.5, None);
+    // It would take minutes to compute, and leads nowhere.
+    let tone = NodeKind::Oscillator {
+        wave: Waveshape::Sine,
+        frequency: 440.0,
+        level: -6.0,
+        duration: 30_000.0,
+        pitch: 0.0,
+        depth: 0.0,
+    };
+    for (id, kind) in [(5, tone), (6, pitch(3.0))] {
+        graph.nodes.push(Node {
+            id,
+            kind,
+            pos: [0.0, 0.0],
+            disabled: false,
+        });
+    }
+    graph.connections.push(Connection {
+        from: Port { node: 5, port: 0 },
+        to: Port { node: 6, port: 0 },
+    });
+    let mut told = Vec::new();
+    let mut ready = job(&graph);
+    export_video(&mut ready, copy_to(VideoFormat::Mp4), &path, &mut |done| {
+        told.push(done);
+        true
+    })
+    .unwrap();
+    // Nothing comes before the copy.
+    assert!(
+        told.iter().any(|&done| 0.0 < done && done < 0.4),
+        "{told:?}"
+    );
 }

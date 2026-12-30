@@ -1,6 +1,14 @@
 //! Writes files and reads them back.
 
-use std::{collections::HashMap, f32::consts::TAU, fs, path::PathBuf, process::Command, sync::Arc};
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+    process::Command,
+    sync::Arc,
+};
 
 use ns_core::{AudioBuffer, Connection, Graph, Info, Node, NodeKind, Plan, Port};
 use ns_media::{Format, MediaError, Settings, cover_preview, export, load};
@@ -12,6 +20,11 @@ fn plan(amplitude: f32, gain: f32) -> Plan {
     let tone = (0..RATE)
         .map(|i| amplitude * (TAU * 440.0 * i as f32 / RATE as f32).sin())
         .collect();
+    plan_of(tone, gain)
+}
+
+/// This sound, through a gain node.
+fn plan_of(tone: Vec<f32>, gain: f32) -> Plan {
     let node = |id, kind| Node {
         id,
         kind,
@@ -162,6 +175,52 @@ fn counts_clipped_samples() {
 }
 
 #[test]
+fn peaks_made_by_the_export_are_told() {
+    let directory = directory("peaks");
+    // As loud as can be without clipping: nothing but full scale, one way or the
+    // other, which no other rate nor any compression can keep.
+    let mut state = 1u32;
+    let mut noise = |level: f32| {
+        let mut side = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            if state >> 31 == 0 { level } else { -level }
+        };
+        plan_of((0..2 * RATE).map(|_| side()).collect(), 0.0)
+    };
+    let mut try_out = |level, format: Format, rate| {
+        let mut settings = Settings::new(format);
+        settings.sample_rate = rate;
+        let path = directory.join(format!("out.{}", format.extension()));
+        let info = Info::default();
+        let report = export(&mut noise(level), RATE, settings, &info, &path, &mut |_| {
+            true
+        });
+        let sides = &load(&path, rate).unwrap().audio.channels;
+        let samples = sides.iter().flatten();
+        let peak = samples.fold(0.0f32, |peak, s| peak.max(s.abs()));
+        (report.unwrap(), peak)
+    };
+    let (report, _) = try_out(0.99, Format::Wav, 48_000);
+    assert_eq!((report.clipped, report.overshoot()), (0, None));
+    let (report, _) = try_out(0.99, Format::Wav, 44_100);
+    assert!(report.clipped > 1_000, "{report:?}");
+    for format in [Format::Mp3, Format::Ogg, Format::Opus, Format::M4a] {
+        let (report, peak) = try_out(0.99, format, 48_000);
+        assert_eq!(report.clipped, 0);
+        let excess = report.overshoot().expect("a warning");
+        assert!(excess > 1.0, "{format:?}: {excess}");
+        // As in the file, once read again.
+        let read = 20.0 * peak.log10();
+        assert!((excess - read).abs() < 0.1, "{format:?}: {excess}, {read}");
+        // With the room asked for.
+        let lower = 10f32.powf(-excess.ceil() / 20.0);
+        let (report, _) = try_out(0.99 * lower, format, 48_000);
+        assert_eq!(report.overshoot(), None, "{format:?}: {report:?}");
+    }
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn a_cancelled_export_leaves_files_alone() {
     let directory = directory("cancel");
     let path = directory.join("kept.wav");
@@ -178,6 +237,33 @@ fn a_cancelled_export_leaves_files_alone() {
     assert!(matches!(result, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_to_string(&path).unwrap(), "previous content");
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn an_export_to_a_link_changes_its_file() {
+    let directory = directory("link");
+    let (real, link) = (directory.join("real.mp3"), directory.join("link.mp3"));
+    fs::write(&real, "previous content").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink("real.mp3", &link).unwrap();
+    // The cover is added to the file once written.
+    let cover = directory.join("cover.png");
+    image(&cover, "64x64");
+    let info = Info {
+        cover: cover.to_str().unwrap().into(),
+        ..Info::default()
+    };
+    let settings = Settings::new(Format::Mp3);
+    let plan = &mut plan(0.5, 0.0);
+    export(plan, RATE, settings, &info, &link, &mut |_| true).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(
+        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert!(load(&real, RATE).unwrap().audio.frames() >= RATE as usize);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 3);
     fs::remove_dir_all(directory).unwrap();
 }
 
@@ -383,5 +469,56 @@ fn unusable_covers_are_refused_before_writing() {
     let (picture, width, height) = cover_preview(good.to_str().unwrap(), 96).unwrap();
     assert_eq!((width, height), (400, 200));
     assert_eq!((picture.width, picture.height), (96, 48));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn quiet_sounds_stay_clean_in_16_bits() {
+    let directory = directory("dither");
+    let step = 1.0 / 32_768.0;
+    let written = |plan: &mut Plan, format, bits| {
+        let settings = Settings {
+            bits,
+            ..Settings::new(format)
+        };
+        let path = directory.join(format!("a.{}", format.extension()));
+        export(plan, RATE, settings, &Info::default(), &path, &mut |_| true).unwrap();
+        load(&path, RATE).unwrap().audio.channels[0].clone()
+    };
+    let wave = |i: usize| (TAU * 440.0 * i as f32 / RATE as f32).sin();
+    // How much of a tone is left, and of another that only rounding makes.
+    let level = |sound: &[f32], times: usize| {
+        let sum: f64 = (0..RATE as usize)
+            .map(|i| f64::from(sound[i] * wave(i * times)))
+            .sum();
+        2.0 * sum / f64::from(RATE) / f64::from(step)
+    };
+    for format in [Format::Wav, Format::Flac, Format::Aiff] {
+        // Under half a step, rounding alone would leave silence.
+        let faint = written(&mut plan(0.4 * step, 0.0), format, 16);
+        assert!((level(&faint, 1) - 0.4).abs() < 0.03, "{format:?}");
+        assert!(faint.iter().all(|s| s.abs() <= 2.0 * step));
+        // Rounding alone would add a third of a step or so at three times the
+        // frequency.
+        let quiet = written(&mut plan(0.7 * step, 0.0), format, 16);
+        assert!((level(&quiet, 1) - 0.7).abs() < 0.03, "{format:?}");
+        assert!(level(&quiet, 3).abs() < 0.03, "{format:?}");
+    }
+
+    // What 16 bits hold is written as it is, silence included.
+    let exact: Vec<f32> = (0..RATE as usize)
+        .map(|i| {
+            if i < 1000 {
+                0.0
+            } else {
+                (wave(i) * 9000.0).round() * step
+            }
+        })
+        .collect();
+    let again = written(&mut plan_of(exact.clone(), 0.0), Format::Wav, 16);
+    assert!(again == exact);
+    // More bits need nothing.
+    let float = written(&mut plan(0.4 * step, 0.0), Format::Wav, 32);
+    assert!((0..1000).all(|i| (float[i] - 0.4 * step * wave(i)).abs() < 1e-3 * step));
     fs::remove_dir_all(directory).unwrap();
 }

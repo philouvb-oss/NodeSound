@@ -3,7 +3,7 @@
 
 use std::fs;
 
-use ns_core::{AudioBuffer, Plan, engine::MAX_BLOCK};
+use ns_core::{AudioBuffer, Plan, Stop, engine::MAX_BLOCK};
 
 use crate::{MAX_SAMPLES, MediaError};
 
@@ -47,9 +47,13 @@ pub(crate) fn room_to_grow(before: usize, after: usize) -> Result<(), MediaError
     room(OFTEN)
 }
 
+/// The part that [`whole`] takes in the computation of a node.
+pub(crate) const INPUT: f32 = 0.3;
+
 /// Everything that `plan` plays. A sound with both sides alike comes with only
-/// one, which takes half the memory.
-pub fn whole(plan: &mut Plan, sample_rate: u32) -> Result<AudioBuffer, MediaError> {
+/// one, which takes half the memory. Given up with [`MediaError::Cancelled`]
+/// once `stop` is asked.
+pub fn whole(plan: &mut Plan, sample_rate: u32, stop: &Stop) -> Result<AudioBuffer, MediaError> {
     let frames = usize::try_from(plan.frames()).map_err(|_| MediaError::TooLong)?;
     if frames > MAX_SAMPLES {
         return Err(MediaError::TooLong);
@@ -58,6 +62,10 @@ pub fn whole(plan: &mut Plan, sample_rate: u32) -> Result<AudioBuffer, MediaErro
     let mut right: Option<Vec<f32>> = None;
     let mut other = [0.0; MAX_BLOCK];
     for start in (0..frames).step_by(MAX_BLOCK) {
+        if stop.asked() {
+            return Err(MediaError::Cancelled);
+        }
+        stop.reached(INPUT * (start as f64 / frames as f64) as f32);
         let end = (start + MAX_BLOCK).min(frames);
         let block = &mut left[start..end];
         if let Some(right) = &mut right {
@@ -140,7 +148,7 @@ mod tests {
             });
             let clips = HashMap::from([(0, audio)]);
             let mut plan = Plan::audio(&graph, &clips, rate).unwrap();
-            let found = whole(&mut plan, rate).unwrap();
+            let found = whole(&mut plan, rate, &Stop::default()).unwrap();
             assert_eq!(found.channels, channels[..sides]);
         }
     }

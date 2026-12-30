@@ -3,21 +3,24 @@
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use eframe::egui::{
-    self, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, ViewportCommand,
+    self, Id, Key, KeyboardShortcut, Modifiers, PointerButton, Pos2, Rect, ViewportCommand,
     emath::TSTransform, pos2,
 };
 use egui_snarl::{NodeId, Snarl, ui::SnarlWidget};
 use ns_core::{
-    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Plan, PortKind, from_text, to_text,
+    Connection, DEFAULT_SAMPLE_RATE, Graph, Info, NodeKind, Opened, Plan, PortKind, ProjectError,
+    Stamp, from_text, to_text,
 };
 use ns_media::{Damaged, VideoJob};
 use rust_i18n::t;
 
 use crate::{
     batch::BatchWindow,
+    choose,
     clipboard::{self, Edit},
     collect::{self, Collect, Collected},
     convert::{EditorNode, from_graph, restore, to_graph},
@@ -28,6 +31,7 @@ use crate::{
     help::{self, Help},
     history::History,
     info::{self, InfoWindow},
+    job::{Job, Progress, grace, waiting},
     library::{Library, State},
     playback::{Clips, Playback},
     quick_add::{Outcome, QuickAdd},
@@ -86,6 +90,38 @@ enum Action {
     Quit,
 }
 
+/// The keys of what the user chooses in windows of the desktop.
+const CHOOSE_OPEN: &str = "choose project";
+const CHOOSE_SAVE: &str = "choose project file";
+const CHOOSE_COLLECT: &str = "choose collect folder";
+const CHOOSE_MEDIA: &str = "choose media";
+
+/// A project being read or written, which only shows if the disk is slow.
+enum Disk {
+    Open(PathBuf, Job<Read>),
+    /// With what is written.
+    Save(PathBuf, Box<Graph>, Job<Result<Stamp, Refused>>),
+}
+
+/// What the file held before it was read, and what was read.
+type Read = (Option<Stamp>, Result<Opened, ProjectError>);
+
+/// Why a project was not written.
+enum Refused {
+    /// The user is to be asked first.
+    Conflict(Conflict),
+    Error(ProjectError),
+}
+
+/// Why the user is asked before the file of the project is replaced.
+#[derive(Clone)]
+enum Conflict {
+    /// Others changed it.
+    Changed,
+    /// It has settings that only this newer version of NodeSound knows.
+    Newer(String),
+}
+
 /// Where the nodes were drawn, to find what is under the pointer.
 struct Nodes {
     to_global: TSTransform,
@@ -120,12 +156,23 @@ pub struct App {
     videos: Videos,
     cutter: Cutter,
     path: Option<PathBuf>,
+    /// What the file of the project held when last read or written here, to
+    /// notice changes made by others.
+    stamp: Option<Stamp>,
+    /// The newer version of NodeSound that made that file, if it has settings
+    /// unknown to this one.
+    newer: Option<String>,
+    /// The user is asked before that file is replaced.
+    conflict: Option<Conflict>,
     /// The graph as last saved or loaded, to detect unsaved changes.
     saved: Graph,
     /// An action waiting for the user to accept losing unsaved changes.
     pending: Option<Action>,
     error: Option<String>,
     quitting: bool,
+    disk: Option<Disk>,
+    /// The project is to be collected once its files are found.
+    collecting: bool,
     nodes_added: usize,
     quick_add: Option<QuickAdd>,
     /// "a" was typed and is still held: where the list opens, on screen and in
@@ -191,7 +238,7 @@ impl App {
             ..Self::default()
         };
         if let Some(path) = project {
-            app.open(path);
+            app.open(path, &cc.egui_ctx);
         }
         app
     }
@@ -216,7 +263,7 @@ impl App {
 
     /// Runs `action`, after confirmation if changes would be lost.
     fn request(&mut self, action: Action, ctx: &egui::Context) {
-        if self.modified() {
+        if self.modified() || self.disk.is_some() {
             self.pending = Some(action);
         } else {
             self.perform(action, ctx);
@@ -228,20 +275,20 @@ impl App {
             Action::New => {
                 self.replace(Snarl::new(), Info::default());
                 self.path = None;
+                self.stamp = None;
                 self.saved = Graph::default();
             }
             Action::Template(template) => {
                 self.replace(from_graph(&template.graph()), Info::default());
                 self.path = None;
+                self.stamp = None;
                 self.saved = self.graph();
                 self.placing = PLACING;
             }
             Action::Open => {
-                if let Some(path) = dialog().pick_file() {
-                    self.open(path);
-                }
+                choose::ask_one(ctx, Id::unique(CHOOSE_OPEN), || dialog().pick_file());
             }
-            Action::OpenRecent(path) => self.open(path),
+            Action::OpenRecent(path) => self.open(path, ctx),
             Action::Quit => {
                 self.quitting = true;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -258,6 +305,9 @@ impl App {
         self.selected.clear();
         self.snarl = snarl;
         self.info = info;
+        self.newer = None;
+        self.relink = Relink::default();
+        self.collecting = false;
         self.history.reset(self.graph());
         self.library.clear();
         self.views.clear();
@@ -269,46 +319,112 @@ impl App {
     }
 
     /// Goes on with work left by a crash, unsaved, in its project if it has one.
-    fn recover(&mut self, graph: &Graph, path: Option<PathBuf>) {
+    /// `stamp` is what is known of its file: it may have changed since.
+    fn recover(
+        &mut self,
+        graph: &Graph,
+        path: Option<PathBuf>,
+        stamp: Option<Stamp>,
+        ctx: &egui::Context,
+    ) {
         self.replace(restore(graph), graph.info.clone());
-        self.saved = path
-            .as_deref()
-            .and_then(|path| ns_core::load(path).ok())
-            .map(|graph| Graph {
-                info: graph.info.clone(),
-                ..to_graph(&from_graph(&graph))
-            })
-            .unwrap_or_default();
+        let opened = path.as_deref().and_then(|path| ns_core::open(path).ok());
+        self.saved = match opened {
+            Some(Opened { graph, newer }) => {
+                self.newer = newer;
+                Graph {
+                    info: graph.info.clone(),
+                    ..to_graph(&from_graph(&graph))
+                }
+            }
+            None => Graph::default(),
+        };
         self.path = path;
-        self.relink.check(graph);
+        self.stamp = stamp;
+        self.relink.check(graph, ctx);
     }
 
-    fn open(&mut self, path: PathBuf) {
-        match ns_core::load(&path) {
-            Ok(graph) => {
+    fn open(&mut self, path: PathBuf, ctx: &egui::Context) {
+        let file = path.clone();
+        let job = Job::start(ctx, move |_| {
+            // First: a change made meanwhile is noticed.
+            let stamp = ns_core::stamp(&file).ok();
+            Some((stamp, ns_core::open(&file)))
+        });
+        self.disk = Some(Disk::Open(path, job));
+        self.poll_disk(grace(), ctx);
+    }
+
+    /// Goes on once a project is read or written, after `wait` at most. Returns
+    /// whether it was, without error.
+    fn poll_disk(&mut self, wait: Duration, ctx: &egui::Context) -> bool {
+        // The thread ends without a result if it panics.
+        let broken = || ProjectError::Io(std::io::ErrorKind::Other.into());
+        match self.disk.take() {
+            None => false,
+            Some(Disk::Open(path, job)) => match job.wait(wait) {
+                Progress::Working => {
+                    self.disk = Some(Disk::Open(path, job));
+                    false
+                }
+                Progress::Done((stamp, read)) => self.opened(path, stamp, read, ctx),
+                Progress::Stopped | Progress::Failed => self.opened(path, None, Err(broken()), ctx),
+            },
+            Some(Disk::Save(path, graph, job)) => match job.wait(wait) {
+                Progress::Working => {
+                    self.disk = Some(Disk::Save(path, graph, job));
+                    false
+                }
+                Progress::Done(result) => self.written(path, *graph, result),
+                Progress::Stopped | Progress::Failed => {
+                    self.written(path, *graph, Err(Refused::Error(broken())))
+                }
+            },
+        }
+    }
+
+    fn opened(
+        &mut self,
+        path: PathBuf,
+        stamp: Option<Stamp>,
+        read: Result<Opened, ProjectError>,
+        ctx: &egui::Context,
+    ) -> bool {
+        match read {
+            Ok(Opened { graph, newer }) => {
                 self.replace(from_graph(&graph), graph.info);
                 // The editor may number nodes differently from the file.
                 self.saved = self.graph();
-                self.relink.check(&self.saved);
+                self.relink.check(&self.saved, ctx);
                 self.recent.add(&path);
+                if let Some(version) = &newer {
+                    let text = t!("newer.opened", path = path.display(), version = version);
+                    self.error = Some(text.into_owned());
+                }
+                self.newer = newer;
                 self.path = Some(path);
+                self.stamp = stamp;
+                true
             }
-            Err(error) => self.report("error.open", &path, &error),
+            Err(error) => {
+                self.report("error.open", &path, &error);
+                false
+            }
         }
     }
 
     /// Asks where the missing files are.
-    fn find_missing(&mut self) {
+    fn find_missing(&mut self, ctx: &egui::Context) {
         // A disk may have been plugged in.
-        self.library.retry_missing();
-        self.relink.ask(&self.graph());
+        self.library.retry_missing(ctx);
+        self.relink.ask(&self.graph(), ctx);
     }
 
-    /// Whether every file is there. If not, asks where they are.
-    fn complete(&mut self) -> bool {
-        self.library.retry_missing();
-        self.relink.check(&self.graph());
-        !self.relink.is_open()
+    /// Collects the project if every file is there. If not, asks where they are.
+    fn ask_collect(&mut self, ctx: &egui::Context) {
+        self.library.retry_missing(ctx);
+        self.relink.need(&self.graph(), ctx);
+        self.collecting = true;
     }
 
     /// Copies the project and its files into a new folder in `parent`.
@@ -330,6 +446,8 @@ impl App {
         self.relocate(moves);
         self.saved = self.graph();
         self.recent.add(&collected.project);
+        self.stamp = Some(collected.stamp);
+        self.newer = None;
         self.path = Some(collected.project);
     }
 
@@ -374,33 +492,70 @@ impl App {
         }
     }
 
-    /// Returns whether the project was written: the user may choose no file.
-    fn save(&mut self, choose_path: bool) -> bool {
-        let path = match &self.path {
-            Some(path) if !choose_path => path.clone(),
-            _ => match dialog().save_file().map(files::project_file) {
-                Some(Ok(path)) => path,
-                Some(Err(message)) => {
-                    self.error = Some(message);
-                    return false;
+    /// Returns whether the project was written already: the disk may be slow, and
+    /// the user may have to choose a file or to be asked first.
+    fn save(&mut self, choose_path: bool, ctx: &egui::Context) -> bool {
+        match &self.path {
+            Some(path) if !choose_path => {
+                self.write(path.clone(), Some((self.stamp, self.newer.clone())), ctx)
+            }
+            _ => {
+                choose::ask_one(ctx, Id::unique(CHOOSE_SAVE), || dialog().save_file());
+                false
+            }
+        }
+    }
+
+    /// The same into this file, whatever it holds.
+    fn save_to(&mut self, path: PathBuf, ctx: &egui::Context) -> bool {
+        self.write(path, None, ctx)
+    }
+
+    /// Writes the project in the background, unless it would lose something:
+    /// `known` gives what the file is to hold, and the newer version that made
+    /// it.
+    fn write(
+        &mut self,
+        path: PathBuf,
+        known: Option<(Option<Stamp>, Option<String>)>,
+        ctx: &egui::Context,
+    ) -> bool {
+        let graph = self.graph();
+        let (file, content) = (path.clone(), graph.clone());
+        let job = Job::start(ctx, move |_| {
+            if let Some((stamp, newer)) = known {
+                let conflict = if changed_elsewhere(&file, stamp) {
+                    Some(Conflict::Changed)
+                } else {
+                    newer.map(Conflict::Newer)
+                };
+                if let Some(conflict) = conflict {
+                    return Some(Err(Refused::Conflict(conflict)));
                 }
-                None => return false,
-            },
-        };
-        self.save_to(path)
+            }
+            Some(ns_core::save(&file, &content).map_err(Refused::Error))
+        });
+        self.disk = Some(Disk::Save(path, Box::new(graph), job));
+        self.poll_disk(grace(), ctx)
     }
 
     /// Returns whether the project was written; reports the error if not.
-    fn save_to(&mut self, path: PathBuf) -> bool {
-        let graph = self.graph();
-        match ns_core::save(&path, &graph) {
-            Ok(()) => {
+    fn written(&mut self, path: PathBuf, graph: Graph, result: Result<Stamp, Refused>) -> bool {
+        match result {
+            Ok(stamp) => {
+                self.stamp = Some(stamp);
+                self.newer = None;
+                self.conflict = None;
                 self.saved = graph;
                 self.recent.add(&path);
                 self.path = Some(path);
                 true
             }
-            Err(error) => {
+            Err(Refused::Conflict(conflict)) => {
+                self.conflict = Some(conflict);
+                false
+            }
+            Err(Refused::Error(error)) => {
                 self.report("error.save", &path, &error);
                 false
             }
@@ -408,6 +563,12 @@ impl App {
     }
 
     fn report(&mut self, key: &str, path: &Path, error: &ns_core::ProjectError) {
+        let error = match error {
+            ns_core::ProjectError::Newer(version) => {
+                t!("error.newer", version = version).into_owned()
+            }
+            error => error.to_string(),
+        };
         self.error = Some(format!("{}\n{}\n{error}", t!(key), path.display()));
     }
 
@@ -425,7 +586,7 @@ impl App {
             self.request(Action::Open, ctx);
         }
         if ctx.input_mut(|input| input.consume_shortcut(&SAVE)) {
-            self.save(false);
+            self.save(false, ctx);
         }
         // First: the audio export shortcut also matches with Shift held.
         if ctx.input_mut(|input| input.consume_shortcut(&EXPORT_VIDEO)) {
@@ -471,33 +632,33 @@ impl App {
                     self.request(Action::OpenRecent(path), &ctx);
                 }
                 if item(ui, "menu.save", &SAVE) {
-                    self.save(false);
+                    self.save(false, &ctx);
                 }
                 if ui.button(t!("menu.save_as")).clicked() {
-                    self.save(true);
+                    self.save(true, &ctx);
                 }
                 if ui.button(t!("menu.find_missing")).clicked() {
-                    self.find_missing();
+                    self.find_missing(&ctx);
                 }
                 if ui
                     .button(t!("menu.collect"))
                     .on_hover_text(t!("menu.collect_hint"))
                     .clicked()
-                    && self.complete()
-                    && let Some(folder) = rfd::FileDialog::new().pick_folder()
                 {
-                    self.collect_in(folder, &ctx);
+                    self.ask_collect(&ctx);
                 }
                 if ui.button(t!("menu.info")).clicked() {
                     self.info_window.open();
                 }
                 if ui.button(t!("menu.add_files")).clicked() {
-                    let sounds_and_videos = [MEDIA_EXTENSIONS, VIDEO_EXTENSIONS].concat();
-                    let chosen = rfd::FileDialog::new()
-                        .add_filter(t!("dialog.media_files"), &sounds_and_videos)
-                        .add_filter(t!("dialog.all_files"), &["*"])
-                        .pick_files();
-                    self.new_files = chosen.unwrap_or_default();
+                    choose::ask(&ctx, Id::unique(CHOOSE_MEDIA), || {
+                        let sounds_and_videos = [MEDIA_EXTENSIONS, VIDEO_EXTENSIONS].concat();
+                        let chosen = rfd::FileDialog::new()
+                            .add_filter(t!("dialog.media_files"), &sounds_and_videos)
+                            .add_filter(t!("dialog.all_files"), &["*"])
+                            .pick_files();
+                        chosen.unwrap_or_default()
+                    });
                 }
                 ui.separator();
                 if item(ui, "menu.export", &EXPORT) {
@@ -612,8 +773,8 @@ impl App {
             self.use_take(taken);
             ctx.request_repaint();
         }
-        if let Some((graph, path)) = self.recovery.show(ctx) {
-            self.recover(&graph, path);
+        if let Some((graph, path, stamp)) = self.recovery.show(ctx) {
+            self.recover(&graph, path, stamp, ctx);
         }
         // The work first.
         if !self.recovery.is_open() {
@@ -628,14 +789,28 @@ impl App {
             self.move_files(&moves);
             ctx.request_repaint();
         }
-        if let Some(action) = self.pending.clone() {
+        self.ask_about_conflict(ctx);
+        self.show_disk(ctx);
+        let busy = self.conflict.is_some()
+            || self.disk.is_some()
+            || self.record.is_ending()
+            // These are about to change the project.
+            || !self.new_files.is_empty()
+            || self.new_take.is_some();
+        if !busy
+            && !self.modified()
+            && let Some(action) = self.pending.take()
+        {
+            // Saved meanwhile.
+            self.perform(action, ctx);
+        }
+        if let Some(action) = self.pending.clone().filter(|_| !busy) {
             let response = egui::Modal::new(egui::Id::unique("unsaved")).show(ctx, |ui| {
                 ui.label(t!("dialog.unsaved"));
                 ui.horizontal(|ui| {
-                    // Still asks if nothing could be written.
-                    if ui.button(t!("dialog.save")).clicked() && self.save(false) {
-                        self.pending = None;
-                        self.perform(action.clone(), ctx);
+                    // Goes on once written, else still asks.
+                    if ui.button(t!("dialog.save")).clicked() {
+                        self.save(false, ctx);
                     }
                     if ui.button(t!("dialog.discard")).clicked() {
                         self.pending = None;
@@ -658,6 +833,76 @@ impl App {
             if response.inner || response.should_close() {
                 self.error = None;
             }
+        }
+    }
+
+    /// Asks before replacing a project of which something would be lost. Then goes on with
+    /// what saving was for, such as quitting.
+    fn ask_about_conflict(&mut self, ctx: &egui::Context) {
+        let (Some(path), Some(conflict)) = (self.path.clone(), self.conflict.clone()) else {
+            return;
+        };
+        let text = match conflict {
+            Conflict::Changed => t!("conflict.changed", path = path.display()),
+            Conflict::Newer(version) => {
+                t!("conflict.newer", path = path.display(), version = version)
+            }
+        };
+        let response = egui::Modal::new(egui::Id::unique("conflict")).show(ctx, |ui| {
+            ui.label(text);
+            ui.horizontal(|ui| {
+                if ui.button(t!("conflict.save_as")).clicked() {
+                    // Still asks if no file is chosen.
+                    self.save(true, ctx);
+                }
+                if ui.button(t!("conflict.replace")).clicked() {
+                    self.conflict = None;
+                    self.save_to(path.clone(), ctx);
+                }
+                if ui.button(t!("dialog.cancel")).clicked() {
+                    self.conflict = None;
+                }
+            });
+        });
+        if response.should_close() {
+            self.conflict = None;
+        }
+    }
+
+    /// Tells that a project is still being read or written.
+    fn show_disk(&mut self, ctx: &egui::Context) {
+        self.poll_disk(Duration::ZERO, ctx);
+        let text = match &self.disk {
+            Some(Disk::Open(..)) => t!("disk.opening"),
+            Some(Disk::Save(..)) => t!("disk.saving"),
+            None => return,
+        };
+        egui::Modal::new(egui::Id::unique("disk")).show(ctx, |ui| waiting(ui, &text));
+    }
+
+    /// Goes on with what the user chose in a window of the desktop.
+    fn use_choices(&mut self, ctx: &egui::Context) {
+        let one = |key: &str| choose::answer_one(ctx, Id::unique(key));
+        if let Some(path) = one(CHOOSE_OPEN) {
+            self.open(path, ctx);
+        }
+        match one(CHOOSE_SAVE).map(files::project_file) {
+            Some(Ok(path)) => {
+                self.save_to(path, ctx);
+            }
+            Some(Err(message)) => self.error = Some(message),
+            None => {}
+        }
+        if let Some(folder) = one(CHOOSE_COLLECT) {
+            self.collect_in(folder, ctx);
+        }
+        if let Some(files) = choose::answer(ctx, Id::unique(CHOOSE_MEDIA)) {
+            self.new_files.extend(files);
+        }
+        if self.relink.take_complete() && std::mem::take(&mut self.collecting) {
+            choose::ask_one(ctx, Id::unique(CHOOSE_COLLECT), || {
+                rfd::FileDialog::new().pick_folder()
+            });
         }
     }
 
@@ -1067,7 +1312,7 @@ impl App {
 
     /// Shows the window that cuts a video, while its node is there.
     fn cut_video(&mut self, ctx: &egui::Context) {
-        if let Err(error) = self.cutter.poll(&mut self.info) {
+        if let Err(error) = self.cutter.poll(&mut self.info, ctx) {
             self.error = Some(error);
         }
         let Some(node) = self.cutter.node() else {
@@ -1108,6 +1353,7 @@ impl App {
 
     fn modal_open(&self) -> bool {
         self.pending.is_some()
+            || self.conflict.is_some()
             || self.error.is_some()
             || self.export.is_open()
             || self.batch.is_open()
@@ -1115,10 +1361,20 @@ impl App {
             || self.relink.is_open()
             || self.collect.is_open()
             || self.record.is_open()
+            || self.disk.is_some()
+    }
+
+    /// Reads again the files that other programs changed: an export is not to
+    /// use what they were.
+    fn read_changed_files(&mut self) {
+        for path in self.library.check_now() {
+            self.videos.forget_file(&path);
+        }
     }
 
     /// Exports what is heard, once all its files are loaded.
     fn start_export(&mut self, ctx: &egui::Context) {
+        self.read_changed_files();
         let graph = self.graph().active();
         let clips = self.clips(&graph, ctx);
         let plan = match Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE) {
@@ -1147,6 +1403,7 @@ impl App {
 
     /// Exports what the video output gives, once its files are loaded.
     fn start_video_export(&mut self, ctx: &egui::Context) {
+        self.read_changed_files();
         let graph = self.graph().active();
         let clips = self.clips(&graph, ctx);
         if graph.video_output().is_none() {
@@ -1404,11 +1661,24 @@ fn system_locale() -> Option<String> {
         .find(|value| !value.is_empty())
 }
 
+/// Whether others changed the file of a project since it was read or written
+/// here, holding `known`. If it is gone, nothing can be lost.
+fn changed_elsewhere(path: &Path, known: Option<Stamp>) -> bool {
+    match ns_core::stamp(path) {
+        Ok(stamp) => known != Some(stamp),
+        Err(error) => error.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 fn dialog() -> rfd::FileDialog {
     rfd::FileDialog::new().add_filter("NodeSound", &[files::PROJECT_EXTENSION])
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        choose::block(ctx, input);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.show(ui);
     }
@@ -1443,11 +1713,20 @@ impl App {
         if let Some(taken) = taken {
             self.use_take(taken);
         }
-        if closing && (recorded || self.modified()) {
+        // Something is still being written.
+        let busy = self.record.is_ending() || self.disk.is_some();
+        if closing && (recorded || busy || self.modified()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Action::Quit);
         }
-        self.library.poll();
+        // Back from another program, which may have changed the files.
+        if ctx.input(|input| input.events.contains(&egui::Event::WindowFocused(true))) {
+            self.library.check(&ctx);
+        }
+        for path in self.library.poll() {
+            self.videos.forget_file(&path);
+        }
+        self.use_choices(&ctx);
         self.shortcuts(&ctx);
         if !self.modal_open()
             && let Err(error) = self.playback.shortcuts(&ctx)
@@ -1575,10 +1854,12 @@ impl App {
         self.show_quick_add(&ctx);
         self.record(&ctx);
         let graph = self.graph();
-        if let Some(error) = self
-            .recovery
-            .update(&graph, &self.saved, self.path.as_deref(), &ctx)
-        {
+        if let Some(error) = self.recovery.update(
+            &graph,
+            &self.saved,
+            (self.path.as_deref(), self.stamp),
+            &ctx,
+        ) {
             self.error = Some(error);
         }
         self.release_unused_files();
@@ -1586,6 +1867,7 @@ impl App {
         self.dialogs(&ctx);
         self.export.show(&ctx, self.path.as_deref());
         self.batch.show(&ctx);
+        choose::show(&ctx);
         ctx.send_viewport_cmd(ViewportCommand::Title(self.title()));
     }
 }
@@ -1839,7 +2121,8 @@ mod tests {
         window(&mut app, &ctx, vec![]);
         assert!(find(&mut app, &ctx, "cover.png").is_some());
         // Asked for with the other missing files.
-        assert!(!app.complete());
+        app.ask_collect(&ctx);
+        assert!(app.relink.is_open());
         app.move_files(&Moves::from([(
             "/gone/cover.png".to_owned(),
             "/here/cover.png".to_owned(),
@@ -1928,17 +2211,17 @@ mod tests {
             std::env::temp_dir().join(format!("nodesound-chapters-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let project = folder.join("a.nsound");
-        assert!(app.save_to(project.clone()));
+        assert!(app.save_to(project.clone(), &ctx));
         assert!(!app.modified());
         app.perform(Action::New, &ctx);
         assert!(app.info.is_empty() && !app.modified());
-        app.open(project.clone());
+        app.open(project.clone(), &ctx);
         assert_eq!(times(&app), [half]);
         assert!(!app.modified());
         // Nor are they lost by a crash.
         let copy = app.graph();
         app.perform(Action::New, &ctx);
-        app.recover(&copy, Some(project));
+        app.recover(&copy, Some(project), None, &ctx);
         assert_eq!(times(&app), [half]);
         assert!(!app.modified());
         std::fs::remove_dir_all(folder).unwrap();
@@ -2862,7 +3145,7 @@ mod tests {
         select(&mut app, &ctx, first + RING);
         assert_eq!(app.selected, [NodeId(0)]);
         // Its node has the number of the selected one.
-        app.open(folder.join("a.nsound"));
+        app.open(folder.join("a.nsound"), &ctx);
         window(&mut app, &ctx, vec![]);
         window(&mut app, &ctx, vec![]);
         assert!(app.selected.is_empty());
@@ -2929,15 +3212,175 @@ mod tests {
     fn projects_opened_and_saved_are_recent() {
         let folder = projects("recent", &["a.nsound"]);
         let (a, b) = (folder.join("a.nsound"), folder.join("b.nsound"));
+        let ctx = egui::Context::default();
         let mut app = App::default();
-        app.open(folder.join("missing.nsound"));
+        app.open(folder.join("missing.nsound"), &ctx);
         assert!(app.error.is_some());
-        app.save_to(folder.join("no-folder/c.nsound"));
+        app.save_to(folder.join("no-folder/c.nsound"), &ctx);
         assert!(app.recent.paths().is_empty());
-        app.open(a.clone());
+        app.open(a.clone(), &ctx);
         assert_eq!(app.recent.paths(), [a.as_path()]);
-        app.save_to(b.clone());
+        app.save_to(b.clone(), &ctx);
         assert_eq!(app.recent.paths(), [b, a]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_project_changed_by_others_is_not_replaced_without_asking() {
+        let folder = projects("conflict", &["a.nsound"]);
+        let (a, copies) = (folder.join("a.nsound"), folder.join("copies"));
+        let ctx = egui::Context::default();
+        let theirs = || {
+            let graph = Graph {
+                info: Info {
+                    title: "theirs".into(),
+                    ..Info::default()
+                },
+                ..Graph::default()
+            };
+            ns_core::save(&a, &graph).unwrap();
+        };
+        let is_theirs = || ns_core::load(&a).unwrap().info.title == "theirs";
+        let change = |app: &mut App| {
+            app.snarl
+                .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        };
+        let mut app = App::default();
+        app.open(a.clone(), &ctx);
+        // Our own changes ask nothing, nor does a date alone.
+        change(&mut app);
+        assert!(app.save(false, &ctx));
+        let file = std::fs::File::options().write(true).open(&a).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        change(&mut app);
+        assert!(app.save(false, &ctx));
+
+        theirs();
+        change(&mut app);
+        assert!(!app.save(false, &ctx));
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("dialog.cancel"));
+        assert!(!app.modal_open() && app.modified() && is_theirs());
+
+        // The same when leaving the project: it goes on once saved.
+        app.request(Action::New, &ctx);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("dialog.save"));
+        assert!(app.conflict.is_some() && app.pending.is_some() && is_theirs());
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("conflict.replace"));
+        assert!(!app.modal_open() && app.path.is_none());
+        assert_eq!(ns_core::load(&a).unwrap().nodes.len(), 4);
+
+        // Changed after a crash, before the work is recovered.
+        app.open(a.clone(), &ctx);
+        app.recovery = Recovery::new(Some(copies.clone()));
+        change(&mut app);
+        window(&mut app, &ctx, vec![]);
+        drop(app);
+        theirs();
+        let mut app = App {
+            recovery: Recovery::new(Some(copies.clone())),
+            ..App::default()
+        };
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("recovery.recover"));
+        assert!(!app.save(false, &ctx));
+        assert!(app.conflict.is_some() && is_theirs());
+        app.conflict = None;
+
+        // Gone: there is nothing to lose.
+        std::fs::remove_file(&a).unwrap();
+        assert!(app.save(false, &ctx) && app.save(false, &ctx));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_a_newer_version_made_is_not_lost_without_asking() {
+        let folder = projects("newer", &["a.nsound"]);
+        let a = folder.join("a.nsound");
+        let ctx = egui::Context::default();
+        let text = std::fs::read_to_string(&a).unwrap();
+        let program = concat!("\"program\": \"", env!("CARGO_PKG_VERSION"), "\"");
+        assert!(text.contains(program) && text.contains("\"reverse\""));
+        let newer = text.replace(program, "\"program\": \"99.0.0\", \"mood\": \"calm\"");
+
+        // A node that this version does not have.
+        std::fs::write(&a, newer.replace("\"reverse\"", "\"future\"")).unwrap();
+        let mut app = App::default();
+        app.open(a.clone(), &ctx);
+        assert!(app.path.is_none());
+        let error = app.error.take().unwrap();
+        assert!(
+            error.contains("99.0.0") && !error.contains("variant"),
+            "{error}"
+        );
+
+        // Only a setting.
+        std::fs::write(&a, &newer).unwrap();
+        app.open(a.clone(), &ctx);
+        assert!(app.error.take().unwrap().contains("99.0.0"));
+        assert!(!app.modified());
+        assert!(!app.save(false, &ctx));
+        assert!(matches!(app.conflict, Some(Conflict::Newer(_))));
+        assert_eq!(std::fs::read_to_string(&a).unwrap(), newer);
+        window(&mut app, &ctx, vec![]);
+        window(&mut app, &ctx, vec![]);
+        click_on(&mut app, &ctx, &t!("conflict.replace"));
+        assert!(!app.modal_open());
+        // Asked once: nothing more is to be lost.
+        assert!(app.save(false, &ctx));
+        // Nor does it follow another project.
+        std::fs::write(&a, &newer).unwrap();
+        app.open(a.clone(), &ctx);
+        app.perform(Action::New, &ctx);
+        assert!(app.newer.is_none());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_sound_changed_by_another_program_is_heard() {
+        use crate::library::tests::write_sound;
+        let folder = projects("changed", &[]);
+        let file = folder.join("a.wav");
+        write_sound(&file, 1000, 100);
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        let path = file.to_str().unwrap().to_owned();
+        app.snarl
+            .insert_node(pos2(500.0, 300.0), NodeKind::File { path }.into());
+        // The length of what is heard, once it is `wanted`.
+        let wait = |app: &mut App, wanted: usize| {
+            let start = std::time::Instant::now();
+            loop {
+                window(app, &ctx, vec![]);
+                let graph = app.graph();
+                let clips = app.clips(&graph, &ctx);
+                if clips.values().any(|clip| clip.frames() == wanted) {
+                    return;
+                }
+                assert!(start.elapsed().as_secs() < 20, "not read");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        wait(&mut app, 1000);
+        write_sound(&file, 2000, 100);
+        window(&mut app, &ctx, vec![egui::Event::WindowFocused(true)]);
+        wait(&mut app, 2000);
+        // An export looks by itself.
+        write_sound(&file, 3000, 100);
+        app.start_export(&ctx);
+        assert!(
+            !app.clips(&app.graph(), &ctx)
+                .values()
+                .any(|c| c.frames() == 2000)
+        );
+        wait(&mut app, 3000);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -2945,10 +3388,10 @@ mod tests {
     fn a_recent_project_opens_from_the_menu() {
         let folder = projects("menu", &["a.nsound", "b.nsound"]);
         let (a, b) = (folder.join("a.nsound"), folder.join("b.nsound"));
-        let mut app = App::default();
-        app.open(a.clone());
-        app.open(b.clone());
         let ctx = egui::Context::default();
+        let mut app = App::default();
+        app.open(a.clone(), &ctx);
+        app.open(b.clone(), &ctx);
         let (file, recent) = (t!("menu.file"), t!("menu.recent"));
         let show = |app: &mut App| {
             window(app, &ctx, vec![]);
@@ -3005,8 +3448,8 @@ mod tests {
         let folder = projects("unsaved", &["a.nsound", "b.nsound"]);
         let (a, b) = (folder.join("a.nsound"), folder.join("b.nsound"));
         let mut app = App::default();
-        app.open(a.clone());
         let ctx = egui::Context::default();
+        app.open(a.clone(), &ctx);
         window(&mut app, &ctx, vec![]);
         app.snarl
             .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
@@ -3043,7 +3486,7 @@ mod tests {
         let left = || std::fs::read_dir(&copies).unwrap().count();
         let ctx = egui::Context::default();
         let mut app = start();
-        app.open(a.clone());
+        app.open(a.clone(), &ctx);
         window(&mut app, &ctx, vec![]);
         app.snarl
             .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
@@ -3072,7 +3515,7 @@ mod tests {
         let mut app = start();
         window(&mut app, &ctx, vec![]);
         click_on(&mut app, &ctx, &t!("recovery.recover"));
-        assert!(app.save(false));
+        assert!(app.save(false, &ctx));
         window(&mut app, &ctx, vec![]);
         assert_eq!(left(), 0);
         assert_eq!(ns_core::load(&a).unwrap(), changed);
@@ -3130,7 +3573,7 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut app = App::default();
-        app.open(project);
+        app.open(project, &ctx);
         window(&mut app, &ctx, vec![]);
         let before = to_graph(&app.snarl);
         assert!(find(&mut app, &ctx, &t!("relink.missing")).is_some());
@@ -3195,7 +3638,8 @@ mod tests {
         assert!(app.relink.is_open() && !app.collect.is_open());
         click_on(&mut app, &ctx, &t!("relink.close"));
         std::fs::write(&sound, "").unwrap();
-        assert!(app.complete());
+        app.relink.need(&app.graph(), &ctx);
+        assert!(app.relink.take_complete());
 
         app.path = Some(folder.join("show.nsound"));
         app.collect_in(out.clone(), &ctx);
@@ -3258,5 +3702,63 @@ mod tests {
         // The window covers the editor: nothing is added under it.
         window(&mut app, &ctx, vec![text("a")]);
         assert!(app.quick_add.is_none());
+    }
+
+    #[test]
+    fn a_slow_disk_does_not_block_the_window() {
+        let folder = projects("slow", &["a.nsound"]);
+        let a = folder.join("a.nsound");
+        let ctx = egui::Context::default();
+        // Nothing is waited for, as if the disk never answered in time.
+        crate::job::tests::GRACE.set(Duration::ZERO);
+        let end = |app: &mut App| {
+            let start = std::time::Instant::now();
+            while app.disk.is_some() {
+                assert!(start.elapsed().as_secs() < 20, "never ended");
+                window(app, &ctx, vec![]);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        let mut app = App::default();
+        app.open(a.clone(), &ctx);
+        end(&mut app);
+        assert_eq!(app.path.as_ref(), Some(&a));
+
+        // Quitting waits for the project being written, then goes on.
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        app.save(false, &ctx);
+        if app.disk.is_some() {
+            assert!(app.modal_open());
+            app.request(Action::New, &ctx);
+            assert!(app.pending.is_some() && app.path.is_some());
+        } else {
+            app.request(Action::New, &ctx);
+        }
+        end(&mut app);
+        window(&mut app, &ctx, vec![]);
+        assert!(!app.modal_open() && app.path.is_none());
+        assert_eq!(ns_core::load(&a).unwrap().nodes.len(), 2);
+
+        // A failure is told, and nothing is lost.
+        app.snarl
+            .insert_node(pos2(500.0, 500.0), NodeKind::Reverse.into());
+        app.save_to(folder.join("no-folder/c.nsound"), &ctx);
+        app.request(Action::New, &ctx);
+        end(&mut app);
+        assert!(app.error.is_some() && app.pending.is_some() && app.modified());
+
+        // The files are looked for, and the user may give up.
+        let mut app = App::default();
+        let path = folder.join("gone.wav").to_str().unwrap().to_owned();
+        app.snarl
+            .insert_node(pos2(500.0, 300.0), NodeKind::File { path }.into());
+        app.find_missing(&ctx);
+        assert!(app.modal_open());
+        let start = std::time::Instant::now();
+        while find(&mut app, &ctx, &t!("relink.missing")).is_none() {
+            assert!(start.elapsed().as_secs() < 20, "never told");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

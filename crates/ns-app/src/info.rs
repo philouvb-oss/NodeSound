@@ -7,7 +7,12 @@ use eframe::egui::{self, Id, TextureHandle, Ui};
 use ns_core::{Chapter, Info};
 use rust_i18n::t;
 
-use crate::{format::clock, playback::Playback};
+use crate::{
+    choose,
+    format::clock,
+    job::{Job, Progress},
+    playback::Playback,
+};
 
 /// Longest time of a chapter, in seconds.
 const LONGEST: f64 = 360_000.0;
@@ -16,28 +21,50 @@ const COVER: f32 = 96.0;
 /// Largest side that podcast stores take, in pixels.
 const LARGEST: u32 = 3000;
 
+/// The image with its real width and height, or why there is none.
+type Image = Result<(TextureHandle, u32, u32), String>;
+
 /// The cover as last read.
 pub struct Shown {
     pub path: String,
-    /// The image with its real width and height, or why there is none.
-    pub image: Result<(TextureHandle, u32, u32), String>,
+    /// None while it is read.
+    image: Option<Image>,
+    job: Job<Image>,
 }
 
 impl Shown {
     pub fn read(path: &str, ctx: &egui::Context) -> Self {
         let side = (COVER * ctx.pixels_per_point()).ceil() as u32;
-        let image = ns_media::cover_preview(path, side)
-            .map(|(picture, width, height)| {
-                let size = [picture.width, picture.height];
-                let image = egui::ColorImage::from_rgb(size, &picture.rgb);
-                let texture = ctx.load_texture("cover", image, egui::TextureOptions::LINEAR);
-                (texture, width, height)
-            })
-            .map_err(|error| error.to_string());
+        let (file, painter) = (path.to_owned(), ctx.clone());
+        let job = Job::start(ctx, move |_| {
+            let image = ns_media::cover_preview(&file, side)
+                .map(|(picture, width, height)| {
+                    let size = [picture.width, picture.height];
+                    let image = egui::ColorImage::from_rgb(size, &picture.rgb);
+                    let options = egui::TextureOptions::LINEAR;
+                    let texture = painter.load_texture("cover", image, options);
+                    (texture, width, height)
+                })
+                .map_err(|error| error.to_string());
+            Some(image)
+        });
         Self {
             path: path.to_owned(),
-            image,
+            image: None,
+            job,
         }
+    }
+
+    /// None while it is read.
+    pub fn image(&mut self) -> Option<&Image> {
+        if self.image.is_none() {
+            self.image = match self.job.poll() {
+                Progress::Working => None,
+                Progress::Done(image) => Some(image),
+                Progress::Stopped | Progress::Failed => Some(Err(String::new())),
+            };
+        }
+        self.image.as_ref()
     }
 }
 
@@ -120,19 +147,27 @@ fn cover(ui: &mut Ui, path: &mut String, shown: &mut Option<Shown>) {
     } else {
         let shown = shown.get_or_insert_with(|| Shown::read(path, ui.ctx()));
         ui.horizontal(|ui| {
-            if let Ok((texture, ..)) = &shown.image {
-                ui.add(egui::Image::new(texture).max_size([COVER; 2].into()));
+            let image = shown.image();
+            match image {
+                Some(Ok((texture, ..))) => {
+                    ui.add(egui::Image::new(texture).max_size([COVER; 2].into()));
+                }
+                Some(Err(_)) => {}
+                None => {
+                    ui.spinner();
+                }
             }
             ui.vertical(|ui| {
                 let name = Path::new(path.as_str()).file_name().unwrap_or_default();
                 ui.add(egui::Label::new(name.to_string_lossy()).truncate())
                     .on_hover_text(path.as_str());
-                let warning = match &shown.image {
-                    Ok((_, width, height)) => {
+                let warning = match image {
+                    None => None,
+                    Some(Ok((_, width, height))) => {
                         ui.weak(format!("{width} × {height}"));
                         advice(*width, *height).map(|key| (t!(key), None))
                     }
-                    Err(error) => Some((t!("info.cover_unreadable"), Some(error))),
+                    Some(Err(error)) => Some((t!("info.cover_unreadable"), Some(error))),
                 };
                 if let Some((text, error)) = warning {
                     let color = ui.visuals().warn_fg_color;
@@ -145,10 +180,15 @@ fn cover(ui: &mut Ui, path: &mut String, shown: &mut Option<Shown>) {
         });
     }
     ui.horizontal(|ui| {
-        if ui.button(t!("info.cover_choose")).clicked()
-            && let Some(chosen) = rfd::FileDialog::new()
-                .add_filter("JPEG, PNG", &["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"])
-                .pick_file()
+        let key = Id::unique("choose cover");
+        if ui.button(t!("info.cover_choose")).clicked() {
+            choose::ask_one(ui.ctx(), key, || {
+                rfd::FileDialog::new()
+                    .add_filter("JPEG, PNG", &["jpg", "jpeg", "png", "JPG", "JPEG", "PNG"])
+                    .pick_file()
+            });
+        }
+        if let Some(chosen) = choose::answer_one(ui.ctx(), key)
             && let Some(chosen) = chosen.to_str()
         {
             chosen.clone_into(path);

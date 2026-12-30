@@ -1,10 +1,15 @@
 //! Writing the selected part of a video with its mixed sound.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    panic,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        mpsc::{RecvTimeoutError, channel},
+    },
     thread,
+    time::Duration,
 };
 
 use ffmpeg_next::{
@@ -17,11 +22,12 @@ use ffmpeg_next::{
     software::scaling,
     util::color,
 };
-use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
+use ns_core::{AudioBuffer, Graph, NodeKind, Plan, Stop, replace};
 
 use crate::{
     MediaError, Report,
-    export::{AudioSettings, AudioTrack, Chapters, Mix, describe, replace_on_success},
+    export::{AudioSettings, AudioTrack, Chapters, Mix, describe},
+    render_ahead,
     source::Source,
     uses,
     video::{Decoded, Reader, start_of, video_stream},
@@ -29,6 +35,10 @@ use crate::{
 
 /// Half a millisecond forgives rounded times.
 const TOLERANCE: f64 = 5e-4;
+/// The part of an export taken by what is computed before pictures are copied.
+const AHEAD: f32 = 0.5;
+/// Between two looks at a computation.
+const OFTEN: Duration = Duration::from_millis(50);
 
 /// The video files that can be written. WebM takes VP9 pictures and Opus
 /// sound, the others H.264 and AAC, unless the pictures are copied.
@@ -151,7 +161,15 @@ impl VideoJob {
     /// Where a copy of the pictures would begin: the last key picture not
     /// after the start.
     pub fn key_picture(&self) -> Result<f64, MediaError> {
-        key_picture_before(&self.source, self.start)
+        key_picture_before(&self.source, self.start, &Stop::default())
+    }
+
+    /// The same for another thread: gives up once asked to stop.
+    pub fn find_key_picture(
+        &self,
+    ) -> impl FnOnce(&Stop) -> Result<f64, MediaError> + Send + 'static {
+        let (source, start) = (self.source.clone(), self.start);
+        move |stop| key_picture_before(&source, start, stop)
     }
 
     /// The containers that can take a copy of the pictures.
@@ -173,10 +191,34 @@ impl VideoJob {
         formats
     }
 
+    /// What is heard, rendered ahead, and changes with the start of the video:
+    /// each node after those it depends on.
+    fn moving_with_start(&self) -> Vec<u32> {
+        let heard: HashSet<u32> = self
+            .plan
+            .sources()
+            .flat_map(|id| self.graph.upstream(id).nodes)
+            .map(|node| node.id)
+            .collect();
+        let from_video = |id| {
+            let upstream = self.graph.upstream(id);
+            upstream.nodes.iter().any(|node| node.id == self.node)
+        };
+        let mut nodes = self.graph.rendered_ahead();
+        nodes.retain(|id| heard.contains(id) && from_video(*id));
+        nodes
+    }
+
     /// The same job starting on a key picture, so that the sound is mixed from
-    /// the same moment as the copied pictures.
-    fn starting_on_key_picture(&self) -> Result<Self, MediaError> {
-        let key = self.key_picture()?;
+    /// the same moment as the copied pictures. `progress` is that of the export.
+    fn starting_on_key_picture(
+        &self,
+        progress: &mut dyn FnMut(f32) -> bool,
+    ) -> Result<Self, MediaError> {
+        let (source, start) = (&self.source, self.start);
+        let key = watched(&mut |_| progress(0.0), |stop| {
+            key_picture_before(source, start, stop)
+        })?;
         let mut graph = self.graph.clone();
         for node in &mut graph.nodes {
             if node.id == self.node
@@ -191,7 +233,14 @@ impl VideoJob {
         }
         // What is rendered ahead from this video starts elsewhere too.
         let mut clips = self.clips.clone();
-        crate::prepare(&graph, &mut clips, self.sample_rate)?;
+        let nodes = self.moving_with_start();
+        for (index, &node) in nodes.iter().enumerate() {
+            let mut progress = |done| progress(AHEAD * (index as f32 + done) / nodes.len() as f32);
+            let rendered = watched(&mut progress, |stop| {
+                render_ahead(&graph, node, &clips, self.sample_rate, stop)
+            })?;
+            clips.insert(node, Arc::new(rendered.audio));
+        }
         Self::new(&graph, &clips, self.sample_rate)
     }
 
@@ -220,19 +269,61 @@ pub fn export_video(
         return Err(MediaError::SameFile);
     }
     if settings.copy {
-        let mut job = job.starting_on_key_picture()?;
-        replace_on_success(path, |partial| {
-            copy(&mut job, settings.format, partial, progress)
+        let before = if job.moving_with_start().is_empty() {
+            0.0
+        } else {
+            AHEAD
+        };
+        let mut job = job.starting_on_key_picture(progress)?;
+        let mut progress = |done| progress(before + (1.0 - before) * done);
+        replace(path, |partial, _| {
+            copy(&mut job, settings.format, partial, &mut progress)
         })
     } else {
-        replace_on_success(path, |partial| write(job, settings, partial, progress))
+        replace(path, |partial, _| write(job, settings, partial, progress))
     }
+}
+
+/// The result of `work`, done in another thread: `progress` receives how far it
+/// is from time to time, and returns false to have it stop.
+fn watched<T: Send>(
+    progress: &mut dyn FnMut(f32) -> bool,
+    work: impl FnOnce(&Stop) -> Result<T, MediaError> + Send,
+) -> Result<T, MediaError> {
+    let stop = Stop::default();
+    let result = thread::scope(|scope| {
+        let (sender, ended) = channel::<()>();
+        let asked = &stop;
+        let worker = scope.spawn(move || {
+            // Dropped at the end, even after a panic.
+            let _sender = sender;
+            work(asked)
+        });
+        // The sound of a node may be computed on several threads, which do not
+        // tell quite the same.
+        let mut most = 0.0f32;
+        loop {
+            most = most.max(stop.done());
+            if !progress(most) {
+                stop.ask();
+            }
+            if ended.recv_timeout(OFTEN) != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
+        }
+        worker.join()
+    });
+    let result = result.unwrap_or_else(|panic| panic::resume_unwind(panic));
+    if stop.asked() {
+        return Err(MediaError::Cancelled);
+    }
+    result
 }
 
 /// The time of the last key picture not after `time`, in seconds from the
 /// start of the video.
-fn key_picture_before(source: &Path, time: f64) -> Result<f64, MediaError> {
-    let mut file = Source::open(source)?;
+fn key_picture_before(source: &Path, time: f64, stop: &Stop) -> Result<f64, MediaError> {
+    let mut file = Source::open(source)?.until(stop);
     let stream = video_stream(&file.input)?;
     let (index, tick, begin) = (
         stream.index(),
@@ -475,7 +566,8 @@ impl Copier<'_> {
         self.output.write_trailer()?;
         progress(1.0);
         Ok(Report {
-            clipped: self.mix.clipped,
+            clipped: self.sound.clipped,
+            decoded_peak: self.sound.decoded_peak(),
             pictures_lost: false,
         })
     }
@@ -559,7 +651,8 @@ fn write(
     output.write_trailer()?;
     progress(1.0);
     Ok(Report {
-        clipped: mix.clipped,
+        clipped: sound.clipped,
+        decoded_peak: sound.decoded_peak(),
         pictures_lost: reader.damaged(),
     })
 }

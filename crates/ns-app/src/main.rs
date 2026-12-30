@@ -1,5 +1,6 @@
 mod app;
 mod batch;
+mod choose;
 mod cli;
 mod clipboard;
 mod collect;
@@ -13,6 +14,7 @@ mod format;
 mod help;
 mod history;
 mod info;
+mod job;
 mod library;
 mod playback;
 mod quick_add;

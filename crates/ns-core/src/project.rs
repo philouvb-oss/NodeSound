@@ -8,18 +8,27 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
-use crate::{Graph, GraphError};
+use crate::{Graph, GraphError, replace};
 
 const VERSION: u32 = 1;
+/// That of NodeSound.
+const PROGRAM: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Serialize, Deserialize)]
 struct ProjectFile {
     version: u32,
+    /// The version of NodeSound that wrote the file. None up to 1.1.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    program: Option<String>,
     graph: Graph,
     /// In a copy of unsaved work, the file of its project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     project: Option<String>,
+    /// In the same copy, what that file held when the work on it began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<Stamp>,
     /// The files of the nodes, by node id, from the folder of the project: they
     /// are found again if they move together. The graph has their whole paths.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -82,10 +91,36 @@ fn found(folder: &Path, way: Option<&String>) -> Option<String> {
     file.is_file().then(|| file.to_str().map(str::to_owned))?
 }
 
-/// Only the version, so that newer files are reported as such.
+/// Only the versions, so that newer files are reported as such.
 #[derive(Deserialize)]
 struct Header {
     version: u32,
+    #[serde(default)]
+    program: Option<String>,
+}
+
+/// Whether version `a` of NodeSound comes after `b`. False if one makes no sense.
+fn after(a: &str, b: &str) -> bool {
+    let numbers = |version: &str| -> Option<Vec<u32>> {
+        // Without what tells a trial version, such as `-beta`.
+        let version = version.split(['-', '+']).next()?;
+        version.split('.').map(|part| part.parse().ok()).collect()
+    };
+    matches!((numbers(a), numbers(b)), (Some(a), Some(b)) if a > b)
+}
+
+/// Whether `again`, which was written from what was understood of `file`, lacks
+/// some of its settings.
+fn lacks(again: &Value, file: &Value) -> bool {
+    match (again, file) {
+        (Value::Object(again), Value::Object(file)) => file
+            .iter()
+            .any(|(key, value)| again.get(key).is_none_or(|again| lacks(again, value))),
+        (Value::Array(again), Value::Array(file)) => {
+            again.len() < file.len() || again.iter().zip(file).any(|(a, b)| lacks(a, b))
+        }
+        _ => false,
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -98,16 +133,41 @@ pub enum ProjectError {
     Graph(#[from] GraphError),
     #[error("unsupported project version {0}")]
     Version(u32),
+    /// With the version of NodeSound that made it.
+    #[error("made by a newer version of NodeSound ({0}), which is needed to open it")]
+    Newer(String),
 }
 
-pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
+/// Tells what a project file holds from anything else it may hold later. Not its
+/// date: copying or synchronizing a file may change it alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stamp(u64);
+
+impl Stamp {
+    /// FNV-1a. It is stored: another version must find the same.
+    fn of(content: &[u8]) -> Self {
+        Self(content.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        }))
+    }
+}
+
+/// The stamp of a project file, as it is now.
+pub fn stamp(path: &Path) -> io::Result<Stamp> {
+    Ok(Stamp::of(&fs::read(path)?))
+}
+
+/// Returns the stamp of what was written.
+pub fn save(path: &Path, graph: &Graph) -> Result<Stamp, ProjectError> {
     let folder = folder(path);
     let way = |file: &str| relative_text(folder.as_deref()?, file);
     let files = graph.nodes.iter();
     let file = ProjectFile {
         version: VERSION,
+        program: Some(PROGRAM.to_owned()),
         graph: graph.clone(),
         project: None,
+        stamp: None,
         relative: files
             .filter_map(|node| Some((node.id, way(node.kind.path()?)?)))
             .collect(),
@@ -117,38 +177,41 @@ pub fn save(path: &Path, graph: &Graph) -> Result<(), ProjectError> {
 }
 
 /// Writes a copy of unsaved work to `path`. It remembers the file of the
-/// `project`, if it has one and its path is text.
-pub fn save_backup(path: &Path, graph: &Graph, project: Option<&Path>) -> Result<(), ProjectError> {
+/// `project`, if it has one and its path is text, and its `stamp` when the work
+/// began.
+pub fn save_backup(
+    path: &Path,
+    graph: &Graph,
+    project: Option<&Path>,
+    stamp: Option<Stamp>,
+) -> Result<(), ProjectError> {
     let file = ProjectFile {
         version: VERSION,
+        program: Some(PROGRAM.to_owned()),
         graph: graph.clone(),
         project: project.and_then(Path::to_str).map(str::to_owned),
+        stamp,
         // It is not where the project is.
         relative: BTreeMap::new(),
         relative_cover: None,
     };
     // Often written by the interface, which is not to wait for the disk.
-    write(path, &file, false)
+    write(path, &file, false)?;
+    Ok(())
 }
 
 /// `flush` makes sure that the file is on the disk before it takes the place of
 /// the old one, in case of a power cut.
-fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectError> {
+fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<Stamp, ProjectError> {
     file.graph.validate()?;
     let json = serde_json::to_string_pretty(file)?;
-    // Write next to the target, then rename, so a failure keeps the old file.
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let mut file = fs::File::create(&temporary)?;
-    let written = file
-        .write_all(json.as_bytes())
-        .and_then(|()| if flush { file.sync_all() } else { Ok(()) })
-        .and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        // On a full disk, it would only take room.
-        let _ = fs::remove_file(&temporary);
-    }
-    Ok(written?)
+    replace(path, |_, file| {
+        file.write_all(json.as_bytes())?;
+        if flush {
+            file.sync_all()?;
+        }
+        Ok(Stamp::of(json.as_bytes()))
+    })
 }
 
 /// `name`, or `name 2` and so on: the first that `accept` takes.
@@ -170,15 +233,29 @@ pub fn numbered<T>(
     })
 }
 
+/// A project that was read.
+pub struct Opened {
+    pub graph: Graph,
+    /// The newer version of NodeSound that made it, if some of its settings are
+    /// unknown to this one. Saving it would lose them.
+    pub newer: Option<String>,
+}
+
+/// Reads a project, like [`open`], whatever is lost of it.
+pub fn load(path: &Path) -> Result<Graph, ProjectError> {
+    Ok(open(path)?.graph)
+}
+
 /// Reads a project. A file that is where the project expects it from its own
 /// folder is preferred to its whole path, which may be that of an older copy.
-pub fn load(path: &Path) -> Result<Graph, ProjectError> {
+pub fn open(path: &Path) -> Result<Opened, ProjectError> {
+    let (file, newer) = read(path)?;
     let ProjectFile {
         mut graph,
         relative,
         relative_cover,
         ..
-    } = read(path)?;
+    } = file;
     if let Some(folder) = folder(path) {
         for node in &mut graph.nodes {
             if let Some(known) = node.kind.path_mut()
@@ -191,13 +268,14 @@ pub fn load(path: &Path) -> Result<Graph, ProjectError> {
             graph.info.cover = found;
         }
     }
-    Ok(graph)
+    Ok(Opened { graph, newer })
 }
 
-/// Reads a copy of unsaved work, and the file of its project.
-pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>), ProjectError> {
-    let file = read(path)?;
-    Ok((file.graph, file.project.map(PathBuf::from)))
+/// Reads a copy of unsaved work, with the file of its project and the stamp that
+/// it had.
+pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>, Option<Stamp>), ProjectError> {
+    let (file, _) = read(path)?;
+    Ok((file.graph, file.project.map(PathBuf::from), file.stamp))
 }
 
 /// Nodes on their way to another window, as text.
@@ -224,15 +302,29 @@ pub fn from_text(text: &str) -> Option<Graph> {
     (copied.nodesound_nodes == VERSION && copied.graph.validate().is_ok()).then_some(copied.graph)
 }
 
-fn read(path: &Path) -> Result<ProjectFile, ProjectError> {
+/// Reads a file, and tells the newer version that made it if some of its
+/// settings are unknown.
+fn read(path: &Path) -> Result<(ProjectFile, Option<String>), ProjectError> {
     let json = fs::read_to_string(path)?;
-    let Header { version } = serde_json::from_str(&json)?;
-    if version != VERSION {
-        return Err(ProjectError::Version(version));
-    }
-    let file: ProjectFile = serde_json::from_str(&json)?;
-    file.graph.validate()?;
-    Ok(file)
+    let Header { version, program } = serde_json::from_str(&json)?;
+    let newer = program.filter(|program| after(program, PROGRAM));
+    let understand = || {
+        if version != VERSION {
+            return Err(ProjectError::Version(version));
+        }
+        let file: ProjectFile = serde_json::from_str(&json)?;
+        file.graph.validate()?;
+        Ok(file)
+    };
+    let Some(newer) = newer else {
+        return Ok((understand()?, None));
+    };
+    // Whatever is wrong, it is right for that version.
+    let Ok(file) = understand() else {
+        return Err(ProjectError::Newer(newer));
+    };
+    let lost = lacks(&serde_json::to_value(&file)?, &serde_json::from_str(&json)?);
+    Ok((file, lost.then_some(newer)))
 }
 
 #[cfg(test)]
@@ -262,6 +354,25 @@ mod tests {
         let path = temporary("round-trip.nsound");
         save(&path, &graph).unwrap();
         assert_eq!(load(&path).unwrap(), graph);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn stamps_tell_contents_apart() {
+        // Never to change: they are stored.
+        assert_eq!(Stamp::of(b"a"), Stamp(0xaf63_dc4c_8601_ec8c));
+        let path = temporary("stamp.nsound");
+        assert!(stamp(&path).is_err());
+        let first = save(&path, &Graph::default()).unwrap();
+        assert_eq!(stamp(&path).unwrap(), first);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::write(&path, text + " ").unwrap();
+        assert_ne!(stamp(&path).unwrap(), first);
+        // A copy of the work remembers it.
+        let project = Some(Path::new("/x/a.nsound"));
+        save_backup(&path, &Graph::default(), project, Some(first)).unwrap();
+        let (_, file, found) = load_backup(&path).unwrap();
+        assert_eq!((file.as_deref(), found), (project, Some(first)));
         fs::remove_file(path).unwrap();
     }
 
@@ -393,6 +504,57 @@ mod tests {
         let path = temporary("newer.nsound");
         fs::write(&path, r#"{"version": 2, "something": []}"#).unwrap();
         assert!(matches!(load(&path), Err(ProjectError::Version(2))));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn compares_versions() {
+        for (a, b, later) in [
+            ("1.2.0", "1.1.9", true),
+            ("1.10.0", "1.9.0", true),
+            ("2.0.0-beta", "1.9.0", true),
+            ("1.1.1", "1.1.1", false),
+            ("1.1.0", "1.1.1", false),
+            ("next", "1.1.1", false),
+        ] {
+            assert_eq!(after(a, b), later, "{a} {b}");
+        }
+    }
+
+    #[test]
+    fn tells_what_a_newer_version_made() {
+        let path = temporary("program.nsound");
+        let project = |program: &str, node: &str| {
+            let text = format!(
+                r#"{{"version": 1, {program} "graph": {{"connections": [], "nodes": [
+                {{"id": 0, "kind": {{{node}}}, "pos": [0, 0]}}]}}}}"#
+            );
+            fs::write(&path, text).unwrap();
+            open(&path).map(|opened| opened.newer)
+        };
+        let newer = r#""program": "99.0.0","#;
+        let gain = r#""type": "gain", "db": 1.0"#;
+        let changed = r#""type": "gain", "db": 1.0, "colour": 3"#;
+        let unknown = r#""type": "future_node""#;
+        assert_eq!(project(newer, gain).unwrap(), None);
+        assert_eq!(project(newer, changed).unwrap().as_deref(), Some("99.0.0"));
+        let error = project(newer, unknown);
+        assert!(matches!(error, Err(ProjectError::Newer(by)) if by == "99.0.0"));
+        // Changed by hand: no other version would do better.
+        for program in ["", r#""program": "0.1.0","#] {
+            assert_eq!(project(program, changed).unwrap(), None);
+            assert!(matches!(
+                project(program, unknown),
+                Err(ProjectError::Json(_))
+            ));
+        }
+        // Even if the format itself changes.
+        fs::write(&path, r#"{"version": 2, "program": "99.0.0"}"#).unwrap();
+        assert!(matches!(open(&path), Err(ProjectError::Newer(_))));
+        // Once saved here, it is like any other.
+        save(&path, &Graph::default()).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains(PROGRAM));
+        assert_eq!(open(&path).unwrap().newer, None);
         fs::remove_file(path).unwrap();
     }
 }

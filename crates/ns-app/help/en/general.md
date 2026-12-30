@@ -82,10 +82,12 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - Ctrl+Z undoes, Ctrl+Shift+Z or Ctrl+Y redoes. A whole drag counts as one change.
 - Ctrl+N new project, Ctrl+O open, Ctrl+S save.
 - Changes not saved yet are copied aside every few seconds. If NodeSound or the computer stops suddenly, the next start offers to recover them.
+- If another window or program changed the project meanwhile, for example in a synchronized folder, NodeSound asks before replacing it. To see both versions, save yours under another name.
 - If NodeSound stops because of an error, the next start shows a report of it. Help > Error log shows the last ten at any time, also for exports that failed. Nothing is sent: copy a report to hand it over. Your name is taken out of the paths, not the names of your files.
 - File > Open recent lists the last ten projects opened or saved. A greyed one has been moved or deleted, or its disk is not connected.
 - A project (.nsound) keeps the paths of your files, not the files. Move or copy them together with the project, in the same folders, and it finds them again.
 - If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
+- If another program changes a sound or a video, NodeSound reads it again when you come back to its window, and before an export.
 - File > Collect the project copies the project and all its files into a new folder, to archive it or hand it over. You then work in that copy; the originals stay as they are.
 
 ## Information and chapters
@@ -98,6 +100,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 
 ## Export
 - File > Export (Ctrl+E) writes what the Output nodes give: WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) or AIFF.
+- NodeSound works at 48 kHz: exporting at 88.2 or 96 kHz makes a larger file, not a better one. In 16 bits, a very faint noise keeps the quietest sounds clean.
 - File > Export video (Ctrl+Shift+E) writes what the Video output gives, as MP4 or WebM. Copying the pictures without re-encoding is fast and loses nothing, but the video starts on the key picture before the chosen start.
 
 ## Long projects

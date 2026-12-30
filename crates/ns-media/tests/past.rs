@@ -58,7 +58,8 @@ fn check((version, nodes, frames, expected): (&str, usize, u64, f64)) {
     let mut plan = Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE).unwrap();
     assert_eq!(plan.frames(), frames, "{version}");
     if frames > 0 {
-        let audio = ns_media::whole(&mut plan, DEFAULT_SAMPLE_RATE).unwrap();
+        let audio =
+            ns_media::whole(&mut plan, DEFAULT_SAMPLE_RATE, &ns_core::Stop::default()).unwrap();
         let level = level(&audio);
         assert!((level - expected).abs() < 0.05, "{version}: {level}");
     }

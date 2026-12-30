@@ -1,7 +1,7 @@
 //! Brings a whole sound to a level.
 
 use crate::{
-    AudioBuffer, Measure,
+    AudioBuffer, Measure, Stop,
     analysis::{Normalization, decibels, normalization},
     effects::{Limiter, limiter_lookahead},
     engine::MAX_BLOCK,
@@ -24,18 +24,19 @@ fn from_decibels(decibels: f32) -> f32 {
 
 /// Brings `audio` to `peak` dB or to `lufs`. In loudness, a limiter holds the
 /// true peak under `ceiling` dB; without one, the gain stops where the samples
-/// would exceed 0 dB.
+/// would exceed 0 dB. Once `stop` is asked, the sound is left half done.
 pub fn normalize(
     audio: &mut AudioBuffer,
     measure: Measure,
     peak: f32,
     lufs: f32,
     ceiling: Option<f32>,
+    stop: &Stop,
 ) -> Normalization {
     if let (Measure::Loudness, Some(ceiling)) = (measure, ceiling) {
-        return hold(audio, lufs, ceiling.clamp(-24.0, 0.0));
+        return hold(audio, lufs, ceiling.clamp(-24.0, 0.0), stop);
     }
-    let found = normalization(audio, measure, peak, lufs);
+    let found = normalization(audio, measure, peak, lufs, stop);
     amplify(audio, found.gain);
     found
 }
@@ -47,7 +48,7 @@ fn amplify(audio: &mut AudioBuffer, gain: f32) {
     }
 }
 
-fn hold(audio: &mut AudioBuffer, lufs: f32, ceiling: f32) -> Normalization {
+fn hold(audio: &mut AudioBuffer, lufs: f32, ceiling: f32, stop: &Stop) -> Normalization {
     let mut found = Normalization {
         gain: 1.0,
         limited: false,
@@ -57,6 +58,9 @@ fn hold(audio: &mut AudioBuffer, lufs: f32, ceiling: f32) -> Normalization {
     if let Some(left) = audio.channels.first() {
         let right = audio.channels.get(1).unwrap_or(left);
         for (left, right) in left.chunks(MAX_BLOCK).zip(right.chunks(MAX_BLOCK)) {
+            if stop.asked() {
+                return found;
+            }
             meter.push(left, right);
         }
     }
@@ -74,7 +78,7 @@ fn hold(audio: &mut AudioBuffer, lufs: f32, ceiling: f32) -> Normalization {
     let mut gain = wanted;
     let mut missing = 0.0;
     for _ in 0..TRIES {
-        let reached = limit(audio, gain, ceiling, false).unwrap_or(lufs);
+        let reached = limit(audio, gain, ceiling, false, stop).unwrap_or(lufs);
         missing = lufs - reached;
         let next = (gain + missing).clamp(wanted, wanted + MOST);
         if missing.abs() <= CLOSE || next == gain {
@@ -82,7 +86,7 @@ fn hold(audio: &mut AudioBuffer, lufs: f32, ceiling: f32) -> Normalization {
         }
         gain = next;
     }
-    limit(audio, gain, ceiling, true);
+    limit(audio, gain, ceiling, true, stop);
     found.gain = from_decibels(gain);
     found.limited = missing > 0.5;
     found.reduction = highest + gain - ceiling;
@@ -92,7 +96,13 @@ fn hold(audio: &mut AudioBuffer, lufs: f32, ceiling: f32) -> Normalization {
 /// The loudness of `audio` with `gain` dB more, held under `ceiling`; `write`
 /// changes the sound into that one. Nothing else is kept in memory: a sound can
 /// be long.
-fn limit(audio: &mut AudioBuffer, gain: f32, ceiling: f32, write: bool) -> Option<f32> {
+fn limit(
+    audio: &mut AudioBuffer,
+    gain: f32,
+    ceiling: f32,
+    write: bool,
+    stop: &Stop,
+) -> Option<f32> {
     let rate = audio.sample_rate;
     let frames = audio.frames();
     let gain = from_decibels(gain);
@@ -102,6 +112,9 @@ fn limit(audio: &mut AudioBuffer, gain: f32, ceiling: f32, write: bool) -> Optio
     let mut energies = Energies::new(rate);
     let mut sides = [[0.0f32; MAX_BLOCK]; 2];
     for start in (0..frames + late).step_by(MAX_BLOCK) {
+        if stop.asked() {
+            return None;
+        }
         let length = MAX_BLOCK.min(frames + late - start);
         for (index, side) in sides.iter_mut().enumerate() {
             let channel = audio.channels.get(index).or(audio.channels.first())?;
@@ -163,7 +176,14 @@ mod tests {
         for channels in [vec![voice(0.1, 0.8), quiet], vec![voice(0.1, 0.8)]] {
             for lufs in [-23.0, -16.0, -14.0] {
                 let mut audio = sound(channels.clone());
-                let found = normalize(&mut audio, Measure::Loudness, 0.0, lufs, Some(-1.0));
+                let found = normalize(
+                    &mut audio,
+                    Measure::Loudness,
+                    0.0,
+                    lufs,
+                    Some(-1.0),
+                    &Stop::default(),
+                );
                 let (loudness, peak) = measure(&audio);
                 assert!((loudness - lufs).abs() < 0.15, "{loudness}, {lufs}");
                 assert!(peak <= -0.95, "{peak}");
@@ -185,7 +205,14 @@ mod tests {
             *sample = 0.01;
         }
         let mut audio = sound(vec![samples]);
-        let found = normalize(&mut audio, Measure::Loudness, 0.0, -20.0, Some(-6.0));
+        let found = normalize(
+            &mut audio,
+            Measure::Loudness,
+            0.0,
+            -20.0,
+            Some(-6.0),
+            &Stop::default(),
+        );
         assert!(found.reduction > 0.0);
         let out = &audio.channels[0];
         assert!(out[20_000] > 0.4 && out[47_999] < -0.4);
@@ -195,7 +222,14 @@ mod tests {
     #[test]
     fn says_when_it_would_crush_the_sound() {
         let mut audio = sound(vec![voice(0.1, 0.1)]);
-        let found = normalize(&mut audio, Measure::Loudness, 0.0, -5.0, Some(-12.0));
+        let found = normalize(
+            &mut audio,
+            Measure::Loudness,
+            0.0,
+            -5.0,
+            Some(-12.0),
+            &Stop::default(),
+        );
         assert!(found.limited, "{found:?}");
         assert!(measure(&audio).1 <= -11.95);
     }
@@ -204,7 +238,14 @@ mod tests {
     fn leaves_silence_alone() {
         for samples in [vec![0.0; 48_000], vec![]] {
             let mut audio = sound(vec![samples.clone(), samples.clone()]);
-            let found = normalize(&mut audio, Measure::Loudness, 0.0, -16.0, Some(-1.0));
+            let found = normalize(
+                &mut audio,
+                Measure::Loudness,
+                0.0,
+                -16.0,
+                Some(-1.0),
+                &Stop::default(),
+            );
             assert_eq!(found.gain, 1.0);
             assert_eq!(audio.channels[0], samples);
         }

@@ -14,7 +14,7 @@ use ns_core::Info;
 use ns_media::{Square, cover_from_video};
 use rust_i18n::t;
 
-use crate::crash;
+use crate::{choose, crash};
 
 /// How close to a corner the pointer takes hold of it, in points.
 const REACH: f32 = 12.0;
@@ -202,12 +202,15 @@ enum Taken {
 /// Takes covers in the background.
 #[derive(Default)]
 pub struct Take {
+    /// An image that waits for the user to choose where it goes.
+    /// With the name offered for it.
+    homeless: Option<(String, Vec<u8>)>,
     job: Option<(PathBuf, Receiver<Taken>)>,
 }
 
 impl Take {
     pub fn running(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.homeless.is_some()
     }
 
     /// Takes the picture at `time` and writes it beside the video.
@@ -234,7 +237,34 @@ impl Take {
     }
 
     /// Puts the image in the project once it is written. Fails if there is none.
-    pub fn poll(&mut self, info: &mut Info) -> Result<(), String> {
+    pub fn poll(&mut self, info: &mut Info, ctx: &egui::Context) -> Result<(), String> {
+        let failed = |error: String| format!("{}\n{error}", t!("cover.failed"));
+        let mut use_image = |path: &Path| {
+            let path = path.to_str();
+            info.cover = path
+                .ok_or_else(|| failed(ns_media::MediaError::Path.to_string()))?
+                .to_owned();
+            Ok(())
+        };
+        let key = egui::Id::unique("cover elsewhere");
+        if let Some((name, image)) = &self.homeless {
+            // Asked first: the answer may come right after.
+            let busy = choose::is_open(ctx);
+            let Some(chosen) = choose::answer(ctx, key) else {
+                if !busy {
+                    let name = name.clone();
+                    choose::ask_one(ctx, key, || save_elsewhere(name));
+                }
+                return Ok(());
+            };
+            let written = chosen.first().map(|path| (path, fs::write(path, image)));
+            self.homeless = None;
+            return match written {
+                Some((path, Ok(()))) => use_image(path),
+                Some((_, Err(error))) => Err(failed(error.to_string())),
+                None => Ok(()),
+            };
+        }
         let Some((video, receive)) = &self.job else {
             return Ok(());
         };
@@ -243,23 +273,18 @@ impl Take {
             Err(TryRecvError::Empty) => return Ok(()),
             Err(TryRecvError::Disconnected) => Taken::Failed(String::new()),
         };
-        let failed = |error: String| format!("{}\n{error}", t!("cover.failed"));
-        let path = match taken {
-            Taken::Written(path) => Some(path),
-            Taken::Homeless(image) => save_elsewhere(video, &image).map_err(failed)?,
-            Taken::Failed(error) => {
-                self.job = None;
-                return Err(failed(error));
-            }
-        };
+        let name = name(video, &t!("cover.file"), 1);
         self.job = None;
-        if let Some(path) = path {
-            info.cover = path
-                .to_str()
-                .ok_or_else(|| failed(ns_media::MediaError::Path.to_string()))?
-                .to_owned();
+        match taken {
+            Taken::Written(path) => use_image(&path),
+            Taken::Homeless(image) => {
+                self.homeless = Some((name, image));
+                // To ask where it goes.
+                ctx.request_repaint();
+                Ok(())
+            }
+            Taken::Failed(error) => Err(failed(error)),
         }
-        Ok(())
     }
 }
 
@@ -294,18 +319,13 @@ fn write_beside(video: &Path, word: &str, image: &[u8]) -> std::io::Result<PathB
     }
 }
 
-/// Asks where to write the image. None if the user gives up.
-fn save_elsewhere(video: &Path, image: &[u8]) -> Result<Option<PathBuf>, String> {
-    let chosen = rfd::FileDialog::new()
+/// Asks where to write an image. None if the user gives up.
+fn save_elsewhere(name: String) -> Option<PathBuf> {
+    rfd::FileDialog::new()
         .set_title(t!("cover.elsewhere"))
         .add_filter("JPEG", &["jpg", "jpeg"])
-        .set_file_name(name(video, &t!("cover.file"), 1))
-        .save_file();
-    let Some(path) = chosen else {
-        return Ok(None);
-    };
-    fs::write(&path, image).map_err(|error| error.to_string())?;
-    Ok(Some(path))
+        .set_file_name(name)
+        .save_file()
 }
 
 /// Fills in the title and the artist from the name of a video, unless one of
@@ -420,7 +440,7 @@ mod tests {
             let square = Frame::new(320, 240).square;
             take.start(video.to_str().unwrap(), 0.5, square, &ctx);
             for _ in 0..1000 {
-                let result = take.poll(info);
+                let result = take.poll(info, &ctx);
                 if !take.running() {
                     return result;
                 }

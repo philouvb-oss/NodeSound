@@ -255,6 +255,36 @@ dialog.cancel:
   fr: "Annuler"
   nl: "Annuleren"
 
+conflict.changed:
+  en: "This project was changed by another window or program since it was opened here:\n%{path}\nReplacing it loses those changes."
+  fr: "Ce projet a été modifié par une autre fenêtre ou un autre programme depuis son ouverture ici :\n%{path}\nLe remplacer fait perdre ces modifications."
+  nl: "Dit project is door een ander venster of programma gewijzigd sinds het hier is geopend:\n%{path}\nAls u het vervangt, gaan die wijzigingen verloren."
+
+conflict.newer:
+  en: "This project was made by NodeSound %{version}, and has settings that this version does not know:\n%{path}\nReplacing it loses them."
+  fr: "Ce projet a été fait avec NodeSound %{version} et contient des réglages que cette version ne connaît pas :\n%{path}\nLe remplacer les fait perdre."
+  nl: "Dit project is gemaakt met NodeSound %{version} en bevat instellingen die deze versie niet kent:\n%{path}\nAls u het vervangt, gaan ze verloren."
+
+newer.opened:
+  en: "This project was made by NodeSound %{version}, and has settings that this version does not know:\n%{path}\nThey are ignored: it may sound different. To keep them, update NodeSound or save under another name."
+  fr: "Ce projet a été fait avec NodeSound %{version} et contient des réglages que cette version ne connaît pas :\n%{path}\nIls sont ignorés : le son peut être différent. Pour les garder, mettez NodeSound à jour ou enregistrez sous un autre nom."
+  nl: "Dit project is gemaakt met NodeSound %{version} en bevat instellingen die deze versie niet kent:\n%{path}\nZe worden genegeerd: het kan anders klinken. Werk NodeSound bij of sla op onder een andere naam om ze te behouden."
+
+error.newer:
+  en: "It was made by NodeSound %{version}, which is newer. Update NodeSound to open it."
+  fr: "Il a été fait avec NodeSound %{version}, plus récent. Mettez NodeSound à jour pour l’ouvrir."
+  nl: "Het is gemaakt met NodeSound %{version}, dat nieuwer is. Werk NodeSound bij om het te openen."
+
+conflict.save_as:
+  en: "Save as…"
+  fr: "Enregistrer sous…"
+  nl: "Opslaan als…"
+
+conflict.replace:
+  en: "Replace"
+  fr: "Remplacer"
+  nl: "Vervangen"
+
 error.open:
   en: "Could not open the project"
   fr: "Impossible d’ouvrir le projet"
@@ -729,6 +759,11 @@ export.failed:
   en: "The export failed"
   fr: "L’export a échoué"
   nl: "Het exporteren is mislukt"
+
+export.overshoot:
+  en: "Compression raised some peaks to %{excess} dB above the maximum: they may distort in some players. Lower the level by %{lower} dB to avoid it."
+  fr: "La compression a fait monter des crêtes à %{excess} dB au-dessus du maximum : elles peuvent saturer dans certains lecteurs. Baissez le niveau de %{lower} dB pour l’éviter."
+  nl: "Door de compressie komen sommige pieken %{excess} dB boven het maximum: ze kunnen in sommige spelers vervormen. Verlaag het niveau met %{lower} dB om dit te vermijden."
 
 export.clipped:
   en: "Warning: %{n} samples were too loud and were cut off. Lower the gain."
@@ -1864,3 +1899,38 @@ export.pictures_lost:
   en: "Warning: some pictures of the video are damaged or missing."
   fr: "Attention : certaines images de la vidéo sont abîmées ou manquantes."
   nl: "Let op: sommige beelden van de video zijn beschadigd of ontbreken."
+
+choose.waiting:
+  en: "Choose in the window that just opened."
+  fr: "Faites votre choix dans la fenêtre qui vient de s’ouvrir."
+  nl: "Maak uw keuze in het venster dat net is geopend."
+
+disk.opening:
+  en: "Opening the project…"
+  fr: "Ouverture du projet…"
+  nl: "Project openen…"
+
+disk.saving:
+  en: "Saving the project…"
+  fr: "Enregistrement du projet…"
+  nl: "Project opslaan…"
+
+record.ending:
+  en: "Saving the recording…"
+  fr: "Enregistrement de la prise…"
+  nl: "Opname opslaan…"
+
+relink.looking:
+  en: "Looking for the files of the project…"
+  fr: "Recherche des fichiers du projet…"
+  nl: "Bestanden van het project zoeken…"
+
+export.copy_search:
+  en: "Looking for the key picture…"
+  fr: "Recherche de l’image clé…"
+  nl: "Sleutelbeeld zoeken…"
+
+export.high_rate:
+  en: "NodeSound works at 48 kHz: a higher rate makes a larger file, not a better one."
+  fr: "NodeSound travaille en 48 kHz : une fréquence plus haute donne un fichier plus gros, pas meilleur."
+  nl: "NodeSound werkt op 48 kHz: een hogere frequentie geeft een groter bestand, geen beter."

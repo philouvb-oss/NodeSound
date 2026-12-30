@@ -15,7 +15,7 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::{Graph, numbered};
+use ns_core::{Graph, Stamp, numbered};
 use rust_i18n::t;
 
 use crate::relink::Moves;
@@ -29,6 +29,8 @@ const CHUNK: usize = 1 << 20;
 #[derive(Debug)]
 pub struct Collected {
     pub project: PathBuf,
+    /// What its file holds.
+    pub stamp: Stamp,
     /// Where the copy of each file is.
     pub moves: Moves,
 }
@@ -156,9 +158,12 @@ fn fill(
     relocate(&mut graph, &moves);
     let project = folder.join(format!("{name}.nsound"));
     made.files.push(project.clone());
-    made.files.push(folder.join(format!("{name}.nsound.tmp")));
-    ns_core::save(&project, &graph).map_err(|error| Failure::new(&project, &error))?;
-    Ok(Collected { project, moves })
+    let stamp = ns_core::save(&project, &graph).map_err(|error| Failure::new(&project, &error))?;
+    Ok(Collected {
+        project,
+        stamp,
+        moves,
+    })
 }
 
 /// Has a graph use the copies.

@@ -16,7 +16,12 @@ use ns_media::{
 };
 use rust_i18n::t;
 
-use crate::{crash, files, format::duration, viewer::damage_text};
+use crate::{
+    choose, crash, files,
+    format::duration,
+    job::{self, Progress, waiting},
+    viewer::damage_text,
+};
 
 /// Of the name offered for a file, in characters: systems take 255 bytes.
 const LONGEST_NAME: usize = 60;
@@ -31,6 +36,17 @@ struct Job {
     cancel: Arc<AtomicBool>,
     /// Taken once the thread is waited for.
     thread: Option<JoinHandle<Result<Report, MediaError>>>,
+}
+
+/// Tells that a compressed sound goes `excess` decibels beyond full scale.
+pub fn overshoot_text(excess: f32) -> String {
+    let lower = excess.ceil();
+    t!(
+        "export.overshoot",
+        excess = format!("{excess:.1}"),
+        lower = lower
+    )
+    .into_owned()
 }
 
 impl Job {
@@ -85,6 +101,9 @@ impl Job {
                 if report.clipped > 0 {
                     message = format!("{message}\n\n{}", t!("export.clipped", n = report.clipped));
                 }
+                if let Some(excess) = report.overshoot() {
+                    message = format!("{message}\n\n{}", overshoot_text(excess));
+                }
                 if !self.damaged.is_empty() {
                     message = format!("{message}\n\n{}", t!("export.damaged"));
                     for Damaged { path, damage } in &self.damaged {
@@ -126,12 +145,29 @@ impl Drop for Job {
     }
 }
 
+enum KeyPicture {
+    Searched(job::Job<f64>),
+    /// None if it cannot be found.
+    Known(Option<f64>),
+}
+
+impl KeyPicture {
+    fn poll(&mut self) {
+        if let Self::Searched(search) = self {
+            *self = match search.poll() {
+                Progress::Working => return,
+                Progress::Done(time) => Self::Known(Some(time)),
+                Progress::Stopped | Progress::Failed => Self::Known(None),
+            };
+        }
+    }
+}
+
 enum Window {
     /// The sound, what is said of it, and whether it is that of a video.
     Settings(Plan, Info, bool),
-    /// The job, and where a copy of the pictures would start, once asked:
-    /// none inside if it cannot be found.
-    Video(VideoJob, Option<Option<f64>>),
+    /// The job, and where a copy of the pictures would start, once asked.
+    Video(VideoJob, Option<KeyPicture>),
     Running(Job),
     Message(String),
 }
@@ -198,16 +234,15 @@ impl Export {
                 let settings = settings.get_or_insert_with(|| first_settings(from_video));
                 let response =
                     egui::Modal::new(id).show(ctx, |ui| settings_form(ui, settings, &info));
-                match response.inner {
-                    Some(true) => {
+                let target = Target::Audio(settings.format);
+                if response.inner == Some(true) {
+                    ask_file(ctx, target, project, &info);
+                }
+                match chosen_file(ctx, target, &self.graph) {
+                    Some(chosen) => {
                         let settings = *settings;
-                        match choose_file(
-                            Target::Audio(settings.format),
-                            project,
-                            &info,
-                            &self.graph,
-                        ) {
-                            Some(Ok(path)) => {
+                        match chosen {
+                            Ok(path) => {
                                 let mut plan = plan;
                                 Some(Window::Running(Job::start(
                                     path,
@@ -221,12 +256,10 @@ impl Export {
                                     },
                                 )))
                             }
-                            Some(Err(message)) => Some(Window::Message(message)),
-                            None => Some(Window::Settings(plan, info, from_video)),
+                            Err(message) => Some(Window::Message(message)),
                         }
                     }
-                    Some(false) => None,
-                    None if response.should_close() => None,
+                    None if response.inner == Some(false) || response.should_close() => None,
                     None => Some(Window::Settings(plan, info, from_video)),
                 }
             }
@@ -237,25 +270,28 @@ impl Export {
                     copy: false,
                 });
                 if settings.copy {
-                    key.get_or_insert_with(|| job.key_picture().ok());
+                    let search = || {
+                        let find = job.find_key_picture();
+                        KeyPicture::Searched(job::Job::start(ctx, |stop| find(stop).ok()))
+                    };
+                    key.get_or_insert_with(search).poll();
                 }
                 let copy_formats = job.copy_formats();
                 // What was chosen for another video may not do for this one.
                 keep_format_possible(settings, &copy_formats);
                 let cover = job.has_cover();
                 let response = egui::Modal::new(id).show(ctx, |ui| {
-                    video_form(ui, settings, &copy_formats, key.flatten(), cover)
+                    video_form(ui, settings, &copy_formats, key.as_ref(), cover)
                 });
-                match response.inner {
-                    Some(true) => {
+                let target = Target::Video(settings.format);
+                if response.inner == Some(true) {
+                    ask_file(ctx, target, project, &Info::default());
+                }
+                match chosen_file(ctx, target, &self.graph) {
+                    Some(chosen) => {
                         let settings = *settings;
-                        match choose_file(
-                            Target::Video(settings.format),
-                            project,
-                            &Info::default(),
-                            &self.graph,
-                        ) {
-                            Some(Ok(path)) => Some(Window::Running(Job::start(
+                        match chosen {
+                            Ok(path) => Some(Window::Running(Job::start(
                                 path,
                                 std::mem::take(&mut self.damaged),
                                 ctx.clone(),
@@ -263,12 +299,10 @@ impl Export {
                                     ns_media::export_video(&mut job, settings, path, progress)
                                 },
                             ))),
-                            Some(Err(message)) => Some(Window::Message(message)),
-                            None => Some(Window::Video(job, key)),
+                            Err(message) => Some(Window::Message(message)),
                         }
                     }
-                    Some(false) => None,
-                    None if response.should_close() => None,
+                    None if response.inner == Some(false) || response.should_close() => None,
                     None => Some(Window::Video(job, key)),
                 }
             }
@@ -381,6 +415,9 @@ pub fn settings_grid(ui: &mut egui::Ui, settings: &mut Settings) {
             }
             ui.end_row();
         });
+    if settings.sample_rate > DEFAULT_SAMPLE_RATE {
+        ui.weak(t!("export.high_rate"));
+    }
     adjust(settings);
 }
 
@@ -389,7 +426,7 @@ fn video_form(
     ui: &mut egui::Ui,
     settings: &mut VideoSettings,
     copy_formats: &[VideoFormat],
-    key_picture: Option<f64>,
+    key_picture: Option<&KeyPicture>,
     cover: bool,
 ) -> Option<bool> {
     ui.heading(t!("export.video_title"));
@@ -424,10 +461,14 @@ fn video_form(
             }
         });
     ui.checkbox(&mut settings.copy, t!("export.copy"));
-    if settings.copy
-        && let Some(time) = key_picture
-    {
-        ui.label(t!("export.copy_start", time = duration(time)));
+    if settings.copy {
+        match key_picture {
+            Some(KeyPicture::Known(Some(time))) => {
+                ui.label(t!("export.copy_start", time = duration(*time)));
+            }
+            Some(KeyPicture::Searched(_)) => waiting(ui, &t!("export.copy_search")),
+            Some(KeyPicture::Known(None)) | None => {}
+        }
     }
     if cover {
         ui.label(t!("export.no_cover_video"));
@@ -530,12 +571,12 @@ fn stem(project: Option<&Path>, info: &Info) -> String {
     }
 }
 
-fn choose_file(
-    target: Target,
-    project: Option<&Path>,
-    info: &Info,
-    graph: &Graph,
-) -> Option<Result<PathBuf, String>> {
+fn choice() -> egui::Id {
+    egui::Id::unique("choose export")
+}
+
+/// Asks where to write the file.
+fn ask_file(ctx: &egui::Context, target: Target, project: Option<&Path>, info: &Info) {
     let extension = target.extension();
     let stem = stem(project, info);
     let mut dialog = rfd::FileDialog::new()
@@ -544,9 +585,19 @@ fn choose_file(
     if let Some(directory) = project.and_then(Path::parent) {
         dialog = dialog.set_directory(directory);
     }
-    let chosen = dialog.save_file()?;
+    choose::ask_one(ctx, choice(), || dialog.save_file());
+}
+
+/// The answer, or why this file cannot be written.
+fn chosen_file(
+    ctx: &egui::Context,
+    target: Target,
+    graph: &Graph,
+) -> Option<Result<PathBuf, String>> {
+    let chosen = choose::answer_one(ctx, choice())?;
     let named = target.names(&chosen);
-    Some(files::complete(chosen, extension, named).and_then(|path| {
+    let path = files::complete(chosen, target.extension(), named);
+    Some(path.and_then(|path| {
         if ns_media::uses(graph, &path) {
             Err(t!("export.same_file", path = path.display()).into_owned())
         } else {

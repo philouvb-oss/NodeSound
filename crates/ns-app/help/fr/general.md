@@ -82,10 +82,12 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - Ctrl+Z annule, Ctrl+Maj+Z ou Ctrl+Y rétablit. Un glissement entier compte pour une modification.
 - Ctrl+N nouveau projet, Ctrl+O ouvrir, Ctrl+S enregistrer.
 - Les modifications pas encore enregistrées sont copiées à part toutes les quelques secondes. Si NodeSound ou l'ordinateur s'arrête brutalement, le démarrage suivant propose de les récupérer.
+- Si une autre fenêtre ou un autre programme a modifié le projet entre-temps, par exemple dans un dossier synchronisé, NodeSound demande avant de le remplacer. Pour voir les deux versions, enregistrez la vôtre sous un autre nom.
 - Si NodeSound s'arrête à cause d'une erreur, le démarrage suivant en montre le rapport. Aide > Journal d'erreurs montre les dix derniers à tout moment, y compris pour les exports ratés. Rien n'est envoyé : copiez un rapport pour le transmettre. Votre nom est retiré des chemins, pas les noms de vos fichiers.
 - Fichier > Ouvrir un projet récent liste les dix derniers projets ouverts ou enregistrés. Un projet grisé a été déplacé ou supprimé, ou son disque n'est pas branché.
 - Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers. Déplacez-les ou copiez-les avec le projet, dans les mêmes dossiers, et il les retrouve.
 - S'il manque des fichiers à l'ouverture d'un projet, choisissez un dossier : NodeSound les y cherche par leur nom, sous-dossiers compris. Fichier > Retrouver les fichiers manquants le refait à tout moment.
+- Si un autre programme modifie un son ou une vidéo, NodeSound le relit quand vous revenez dans sa fenêtre, et avant un export.
 - Fichier > Rassembler le projet copie le projet et tous ses fichiers dans un nouveau dossier, pour l'archiver ou le transmettre. Vous travaillez ensuite dans cette copie ; les originaux restent tels quels.
 
 ## Informations et chapitres
@@ -98,6 +100,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 
 ## Exporter
 - Fichier > Exporter (Ctrl+E) écrit ce que donnent les nœuds Sortie : WAV, FLAC, MP3, Ogg Vorbis, Opus, AAC (.m4a) ou AIFF.
+- NodeSound travaille en 48 kHz : exporter en 88,2 ou 96 kHz donne un fichier plus gros, pas meilleur. En 16 bits, un bruit très faible garde propres les sons les plus doux.
 - Fichier > Exporter la vidéo (Ctrl+Maj+E) écrit ce que donne la Sortie vidéo, en MP4 ou WebM. Copier l'image sans réencoder est rapide et sans perte, mais la vidéo commence alors sur l'image clé qui précède le début choisi.
 
 ## Longs projets

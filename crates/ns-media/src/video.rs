@@ -6,13 +6,20 @@ use ffmpeg_next::{
     self as ffmpeg, Rational, codec, format, format::Pixel, frame, media, software::scaling,
     threading, util::color,
 };
-use ns_core::AudioBuffer;
+use ns_core::{AudioBuffer, Stop};
 
-use crate::{Clip, Faults, MAX_SAMPLES, MediaError, SourceInfo, decode_audio, source::Source};
+use crate::{
+    Clip, Faults, MAX_SAMPLES, MediaError, SourceInfo, decode_audio, memory, source::Source,
+};
 
 /// Seconds ahead for which decoding up to a picture beats seeking to it.
 const SEEK_AHEAD: f64 = 2.0;
 const MICROSECONDS: f64 = 1e6;
+/// A video may be longer than what is in it: its last picture stays, or it was
+/// cut short. Beyond this many times what was read, and this many seconds more,
+/// the length it gives is wrong.
+const TIMES: f64 = 2.0;
+const MORE: f64 = 60.0;
 
 /// What a video contains.
 #[derive(Debug, Clone, PartialEq)]
@@ -380,15 +387,20 @@ impl Reader {
     }
 }
 
+/// How long a video lasts: what it `says`, unless this is nothing, as in files
+/// written live, or makes no sense for what was `read` of it. In seconds.
+fn believed(says: f64, read: Option<f64>) -> f64 {
+    match read {
+        Some(read) if read > 0.0 && (says <= 0.0 || says > read * TIMES + MORE) => read,
+        _ => says,
+    }
+}
+
 /// The information and the sound of a video. The sound lasts exactly as long
 /// as the pictures and starts with them; it is silent if there is none.
-pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
-    let info = Reader::open(path)?.info;
-    let frames = (info.duration * f64::from(sample_rate)).round() as usize;
-    if frames == 0 {
-        return Err(MediaError::Empty);
-    }
-    let mut file = Source::open(path)?;
+pub(crate) fn load(path: &Path, sample_rate: u32, stop: &Stop) -> Result<Clip, MediaError> {
+    let mut info = Reader::open(path)?.info;
+    let mut file = Source::open(path)?.until(stop);
     let video_start = start_of(&video_stream(&file.input)?);
     let audio_start = file
         .input
@@ -411,6 +423,12 @@ pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
         ),
         Err(error) => return Err(error),
     };
+    let read = file.read_until().map(|end| end - video_start);
+    info.duration = believed(info.duration, read);
+    let frames = (info.duration * f64::from(sample_rate)).round() as usize;
+    if frames == 0 {
+        return Err(MediaError::Empty);
+    }
     if frames.saturating_mul(audio.channels.len()) > MAX_SAMPLES {
         return Err(MediaError::TooLong);
     }
@@ -418,6 +436,7 @@ pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     let delay =
         ((audio_start.unwrap_or(video_start) - video_start) * f64::from(sample_rate)).round();
     for channel in &mut audio.channels {
+        memory::room(frames.saturating_sub(channel.len()))?;
         if delay > 0.0 {
             let silence = (delay as usize).min(frames);
             channel.splice(0..0, std::iter::repeat_n(0.0, silence));

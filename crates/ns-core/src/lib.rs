@@ -10,6 +10,8 @@ pub mod info;
 pub mod loudness;
 pub mod normalize;
 pub mod project;
+pub mod replace;
+pub mod stop;
 pub mod synth;
 pub mod transport;
 
@@ -21,6 +23,9 @@ pub use graph::{
 };
 pub use info::{Chapter, Info};
 pub use project::{
-    ProjectError, from_text, load, load_backup, numbered, save, save_backup, to_text,
+    Opened, ProjectError, Stamp, from_text, load, load_backup, numbered, open, save, save_backup,
+    stamp, to_text,
 };
+pub use replace::replace;
+pub use stop::Stop;
 pub use transport::Transport;

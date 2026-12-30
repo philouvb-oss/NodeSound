@@ -1,6 +1,6 @@
 //! Rendering a plan to an audio file.
 
-use std::{ffi::OsString, fs, path::Path};
+use std::path::Path;
 
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout, Dictionary, Packet, codec, encoder, format,
@@ -8,7 +8,7 @@ use ffmpeg_next::{
     frame,
     software::resampling,
 };
-use ns_core::{Info, Plan, engine::MAX_BLOCK};
+use ns_core::{Info, Plan, engine::MAX_BLOCK, replace};
 
 use crate::{Cover, MediaError};
 
@@ -173,13 +173,29 @@ fn huge(settings: Settings, seconds: f64) -> bool {
 }
 
 /// What happened during an export.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Report {
     /// Samples beyond full scale, which were cut off.
     pub clipped: u64,
+    /// The loudest sample of a compressed sound as players will find it: 1 is
+    /// full scale. Zero if the sound is not compressed with losses.
+    pub decoded_peak: f32,
     /// Some pictures of the video are damaged or missing. If they are copied,
     /// only their end is checked.
     pub pictures_lost: bool,
+}
+
+/// Decibels above full scale that are not worth a word.
+const TOLERATED: f32 = 0.5;
+
+impl Report {
+    /// By how many decibels a compressed sound goes beyond full scale once
+    /// decoded, if it may be heard: compressing changes the peaks. None if some
+    /// samples were cut off before, which is to be mended first.
+    pub fn overshoot(&self) -> Option<f32> {
+        let decibels = 20.0 * self.decoded_peak.log10();
+        (self.clipped == 0 && decibels >= TOLERATED).then_some(decibels)
+    }
 }
 
 /// Renders the whole plan into `path`, with what `info` says of it. `progress`
@@ -202,29 +218,13 @@ pub fn export(
     }
     // Read first, not to find out at the end that it cannot be.
     let cover = Cover::wanted(settings.format, info)?;
-    replace_on_success(path, |partial| {
+    replace(path, |partial, _| {
         let report = write(plan, plan_rate, settings, info, partial, progress)?;
         if let Some(cover) = cover {
             cover.write(settings.format, partial)?;
         }
         Ok(report)
     })
-}
-
-/// Has `write` produce a file next to `path`, which then takes its place.
-pub(crate) fn replace_on_success<T>(
-    path: &Path,
-    write: impl FnOnce(&Path) -> Result<T, MediaError>,
-) -> Result<T, MediaError> {
-    let mut partial = OsString::from(path);
-    partial.push(".nodesound-part");
-    let partial = Path::new(&partial);
-    let result = write(partial).and_then(|value| Ok(fs::rename(partial, path).map(|()| value)?));
-    if result.is_err() {
-        // It may not have been created.
-        let _ = fs::remove_file(partial);
-    }
-    result
 }
 
 fn write(
@@ -282,7 +282,8 @@ fn write(
     output.write_trailer()?;
     progress(1.0);
     Ok(Report {
-        clipped: mix.clipped,
+        clipped: track.clipped,
+        decoded_peak: track.decoded_peak(),
         pictures_lost: false,
     })
 }
@@ -355,15 +356,12 @@ pub(crate) fn describe(
 /// Renders a plan block by block into an audio track.
 pub(crate) struct Mix {
     block: [Vec<f32>; 2],
-    /// Samples beyond full scale so far.
-    pub(crate) clipped: u64,
 }
 
 impl Mix {
     pub(crate) fn new() -> Self {
         Self {
             block: [vec![0.0; MAX_BLOCK], vec![0.0; MAX_BLOCK]],
-            clipped: 0,
         }
     }
 
@@ -379,12 +377,6 @@ impl Mix {
         let length = (plan.frames() - position).min(MAX_BLOCK as u64) as usize;
         let [left, right] = &mut self.block;
         plan.render(position, &mut left[..length], &mut right[..length]);
-        for sample in left[..length].iter_mut().chain(&mut right[..length]) {
-            if sample.abs() > 1.0 {
-                self.clipped += 1;
-                *sample = sample.clamp(-1.0, 1.0);
-            }
-        }
         track.push(output, &left[..length], &right[..length])?;
         Ok(position + length as u64)
     }
@@ -418,6 +410,95 @@ pub(crate) struct AudioTrack {
     pending: Vec<Vec<f32>>,
     frame_size: usize,
     samples_sent: i64,
+    /// Samples beyond full scale so far, once at the rate of the file: changing
+    /// the rate moves the peaks.
+    pub(crate) clipped: u64,
+    /// For 16 bits.
+    dither: Option<Dither>,
+    /// For encoders with losses.
+    listener: Option<Listener>,
+}
+
+/// The least excess that counts as clipping, half a step of 16 bits: changing
+/// the rate rounds the samples.
+const EXCESS: f32 = 1.0 / 65_536.0;
+
+/// Noise under the last step of 16 bits. Without it, rounding follows a very
+/// quiet sound, such as the end of a fade, which is heard as a distortion, and
+/// what is under half a step disappears.
+struct Dither(u32);
+
+impl Dither {
+    /// The steps of 16 bits in a full scale.
+    const STEPS: f32 = 32_768.0;
+
+    fn new() -> Self {
+        // Always the same, so that the same project makes the same file.
+        Self(0x9E37_79B9)
+    }
+
+    /// Even, from 0 to 1.
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// Adds up to one step on each side, values near zero being the most
+    /// likely: the error then no longer depends on the sound. What 16 bits hold
+    /// exactly stays as it is, such as silence or a 16-bit file left alone.
+    fn add(&mut self, sample: f32) -> f32 {
+        if (sample * Self::STEPS).fract() == 0.0 {
+            return sample;
+        }
+        sample + (self.next() - self.next()) / Self::STEPS
+    }
+}
+
+/// Decodes what was encoded, to know its peaks.
+struct Listener {
+    decoder: codec::decoder::Audio,
+    decoded: frame::Audio,
+    peak: f32,
+}
+
+impl Listener {
+    /// None if it cannot be decoded here: nothing is then known.
+    fn new(encoded: codec::Parameters) -> Option<Self> {
+        let context = codec::context::Context::from_parameters(encoded).ok()?;
+        Some(Self {
+            decoder: context.decoder().audio().ok()?,
+            decoded: frame::Audio::empty(),
+            peak: 0.0,
+        })
+    }
+
+    fn hear(&mut self, packet: &Packet) {
+        // The file is written all the same if this fails.
+        if self.decoder.send_packet(packet).is_ok() {
+            self.receive();
+        }
+    }
+
+    fn receive(&mut self) {
+        while self.decoder.receive_frame(&mut self.decoded).is_ok() {
+            // What all these decoders give.
+            if self.decoded.format() != PLANAR_F32 {
+                continue;
+            }
+            for plane in 0..self.decoded.planes() {
+                let samples = self.decoded.plane::<f32>(plane).iter();
+                self.peak = samples.fold(self.peak, |peak, s| peak.max(s.abs()));
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        if self.decoder.send_eof().is_ok() {
+            self.receive();
+        }
+    }
 }
 
 const PLANAR_F32: Sample = Sample::F32(Type::Planar);
@@ -461,6 +542,8 @@ impl AudioTrack {
         stream.set_parameters(&encoder);
         stream.set_time_base((1, rate as i32));
         let index = stream.index();
+        let lossy = settings.bit_rate.is_some();
+        let listener = lossy.then(|| Listener::new(stream.parameters())).flatten();
 
         let resampler =
             resampling::Context::get(PLANAR_F32, layout, plan_rate, PLANAR_F32, layout, rate)?;
@@ -481,6 +564,9 @@ impl AudioTrack {
             pending: vec![Vec::new(); if settings.mono { 1 } else { 2 }],
             frame_size,
             samples_sent: 0,
+            clipped: 0,
+            dither: matches!(sample, Sample::I16(_)).then(Dither::new),
+            listener,
         })
     }
 
@@ -532,9 +618,16 @@ impl AudioTrack {
         let mut input = frame::Audio::new(PLANAR_F32, length, self.layout);
         input.set_rate(self.rate);
         for (index, channel) in self.pending.iter_mut().enumerate() {
-            input
-                .plane_mut::<f32>(index)
-                .copy_from_slice(&channel[..length]);
+            for (sample, value) in input.plane_mut::<f32>(index).iter_mut().zip(&*channel) {
+                if value.abs() > 1.0 + EXCESS {
+                    self.clipped += 1;
+                }
+                let value = value.clamp(-1.0, 1.0);
+                *sample = match &mut self.dither {
+                    Some(dither) => dither.add(value),
+                    None => value,
+                };
+            }
             channel.drain(..length);
         }
         let mut converted = frame::Audio::new(self.encoder.format(), length, self.layout);
@@ -552,6 +645,9 @@ impl AudioTrack {
             .time_base();
         let mut packet = Packet::empty();
         while self.encoder.receive_packet(&mut packet).is_ok() {
+            if let Some(listener) = &mut self.listener {
+                listener.hear(&packet);
+            }
             packet.set_stream(self.index);
             packet.rescale_ts((1, self.rate as i32), time_base);
             packet.write_interleaved(output)?;
@@ -576,7 +672,16 @@ impl AudioTrack {
             self.encode(output, self.frame_size.min(self.pending[0].len()))?;
         }
         self.encoder.send_eof()?;
-        self.write_packets(output)
+        self.write_packets(output)?;
+        if let Some(listener) = &mut self.listener {
+            listener.finish();
+        }
+        Ok(())
+    }
+
+    /// For [`Report::decoded_peak`], once finished.
+    pub(crate) fn decoded_peak(&self) -> f32 {
+        self.listener.as_ref().map_or(0.0, |listener| listener.peak)
     }
 }
 

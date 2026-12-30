@@ -12,7 +12,7 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::{Graph, ProjectError};
+use ns_core::{Graph, ProjectError, Stamp};
 use rust_i18n::t;
 
 /// Least time between two copies.
@@ -27,6 +27,8 @@ struct Backup {
     graph: Graph,
     /// The project it was made from, if it has a file.
     project: Option<PathBuf>,
+    /// What that file held when the work on it began.
+    stamp: Option<Stamp>,
 }
 
 fn lock_path(file: &Path) -> PathBuf {
@@ -41,7 +43,12 @@ fn open_lock(file: &Path) -> io::Result<File> {
 
 impl Backup {
     /// Writes a first copy in `folder`.
-    fn create(folder: &Path, graph: &Graph, project: Option<&Path>) -> Result<Self, ProjectError> {
+    fn create(
+        folder: &Path,
+        graph: &Graph,
+        project: Option<&Path>,
+        stamp: Option<Stamp>,
+    ) -> Result<Self, ProjectError> {
         fs::create_dir_all(folder)?;
         let time = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -56,8 +63,9 @@ impl Backup {
             lock,
             graph: Graph::default(),
             project: None,
+            stamp: None,
         };
-        match backup.write(graph, project) {
+        match backup.write(graph, project, stamp) {
             Ok(()) => Ok(backup),
             Err(error) => {
                 backup.remove();
@@ -72,7 +80,7 @@ impl Backup {
         let lock = open_lock(&file).ok()?;
         lock.try_lock().ok()?;
         // Read once locked: its window may just have removed it.
-        let Ok((graph, project)) = ns_core::load_backup(&file) else {
+        let Ok((graph, project, stamp)) = ns_core::load_backup(&file) else {
             if !file.exists() {
                 let _ = fs::remove_file(lock_path(&file));
             }
@@ -83,13 +91,20 @@ impl Backup {
             lock,
             graph,
             project,
+            stamp,
         })
     }
 
-    fn write(&mut self, graph: &Graph, project: Option<&Path>) -> Result<(), ProjectError> {
-        ns_core::save_backup(&self.file, graph, project)?;
+    fn write(
+        &mut self,
+        graph: &Graph,
+        project: Option<&Path>,
+        stamp: Option<Stamp>,
+    ) -> Result<(), ProjectError> {
+        ns_core::save_backup(&self.file, graph, project, stamp)?;
         self.graph = graph.clone();
         self.project = project.map(Path::to_owned);
+        self.stamp = stamp;
         Ok(())
     }
 
@@ -179,13 +194,14 @@ impl Recovery {
         !self.left.is_empty()
     }
 
-    /// Copies `graph` if it differs from what was `saved`, not too often. The
-    /// first failure gives a message.
+    /// Copies `graph` if it differs from what was `saved`, not too often, with
+    /// the file of its `project` and the stamp of what is known of it. The first
+    /// failure gives a message.
     pub fn update(
         &mut self,
         graph: &Graph,
         saved: &Graph,
-        project: Option<&Path>,
+        (project, stamp): (Option<&Path>, Option<Stamp>),
         ctx: &egui::Context,
     ) -> Option<String> {
         let folder = self.folder.as_deref()?;
@@ -198,6 +214,7 @@ impl Recovery {
         if let Some(own) = &self.own
             && own.graph == *graph
             && own.project == project
+            && own.stamp == stamp
         {
             return None;
         }
@@ -211,8 +228,8 @@ impl Recovery {
         }
         self.tried = Some(Instant::now());
         let result = match &mut self.own {
-            Some(own) => own.write(graph, project.as_deref()),
-            None => Backup::create(folder, graph, project.as_deref()).map(|own| {
+            Some(own) => own.write(graph, project.as_deref(), stamp),
+            None => Backup::create(folder, graph, project.as_deref(), stamp).map(|own| {
                 self.own = Some(own);
             }),
         };
@@ -237,8 +254,8 @@ impl Recovery {
     }
 
     /// Asks what to do with the copies left by a crash. Gives the graph to
-    /// recover, and the file of its project.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<(Graph, Option<PathBuf>)> {
+    /// recover, the file of its project and the stamp that it had.
+    pub fn show(&mut self, ctx: &egui::Context) -> Option<(Graph, Option<PathBuf>, Option<Stamp>)> {
         if !self.is_open() {
             return None;
         }
@@ -277,7 +294,7 @@ impl Recovery {
             // are offered again next time.
             let (backup, _) = self.left.swap_remove(index);
             self.left.clear();
-            let recovered = (backup.graph.clone(), backup.project.clone());
+            let recovered = (backup.graph.clone(), backup.project.clone(), backup.stamp);
             self.clear();
             self.own = Some(backup);
             return Some(recovered);
@@ -325,7 +342,8 @@ pub mod tests {
 
     fn update(recovery: &mut Recovery, graph: &Graph) -> Option<String> {
         let project = Some(Path::new("/x/a.nsound"));
-        recovery.update(graph, &Graph::default(), project, &egui::Context::default())
+        let ctx = egui::Context::default();
+        recovery.update(graph, &Graph::default(), (project, None), &ctx)
     }
 
     #[test]

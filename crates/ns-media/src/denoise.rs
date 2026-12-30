@@ -3,9 +3,12 @@
 use std::thread;
 
 use nnnoiseless::DenoiseState;
-use ns_core::AudioBuffer;
+use ns_core::{AudioBuffer, Stop};
 
-use crate::{MediaError, stretch::resample};
+use crate::{
+    MediaError,
+    stretch::{resample, tell},
+};
 
 /// The only rate that the network knows.
 const RATE: u32 = 48_000;
@@ -16,8 +19,8 @@ const DELAY: usize = FRAME;
 const FULL: f32 = 32_768.0;
 
 /// Removes the noise around a voice. `strength` goes from 0, where nothing
-/// changes, to 1.
-pub fn voice(audio: AudioBuffer, strength: f32) -> Result<AudioBuffer, MediaError> {
+/// changes, to 1. Given up with [`MediaError::Cancelled`] once `stop` is asked.
+pub fn voice(audio: AudioBuffer, strength: f32, stop: &Stop) -> Result<AudioBuffer, MediaError> {
     let strength = strength.clamp(0.0, 1.0);
     let frames = audio.frames();
     if frames == 0 || strength == 0.0 {
@@ -27,23 +30,26 @@ pub fn voice(audio: AudioBuffer, strength: f32) -> Result<AudioBuffer, MediaErro
     let mut audio = if rate == RATE {
         audio
     } else {
-        resample(audio, f64::from(rate) / f64::from(RATE))?
+        resample(audio, f64::from(rate) / f64::from(RATE), stop)?
     };
     // A mono source fills both sides alike: one is enough.
     let alike = audio.channels.windows(2).all(|pair| pair[0] == pair[1]);
     if alike {
         let sides = audio.channels.len();
-        clean(&mut audio.channels[0], strength);
+        clean(&mut audio.channels[0], strength, stop);
         audio.channels = vec![audio.channels.swap_remove(0); sides];
     } else {
         thread::scope(|scope| {
             for channel in &mut audio.channels {
-                scope.spawn(|| clean(channel, strength));
+                scope.spawn(|| clean(channel, strength, stop));
             }
         });
     }
+    if stop.asked() {
+        return Err(MediaError::Cancelled);
+    }
     if rate != RATE {
-        audio = resample(audio, f64::from(RATE) / f64::from(rate))?;
+        audio = resample(audio, f64::from(RATE) / f64::from(rate), stop)?;
         audio.sample_rate = rate;
         for channel in &mut audio.channels {
             channel.resize(frames, 0.0);
@@ -52,11 +58,15 @@ pub fn voice(audio: AudioBuffer, strength: f32) -> Result<AudioBuffer, MediaErro
     Ok(audio)
 }
 
-fn clean(sound: &mut [f32], strength: f32) {
+fn clean(sound: &mut [f32], strength: f32, stop: &Stop) {
     let mut state = DenoiseState::new();
     let (mut input, mut output) = ([0.0; FRAME], [0.0; FRAME]);
     // What comes out at `from` belongs `DELAY` earlier, already read.
     for from in (0..sound.len() + DELAY).step_by(FRAME) {
+        if stop.asked() {
+            return;
+        }
+        tell(stop, from.min(sound.len()), sound.len());
         for (at, sample) in (from..).zip(&mut input) {
             *sample = sound.get(at).map_or(0.0, |s| s * FULL);
         }
@@ -96,7 +106,7 @@ mod tests {
             sample_rate,
             channels: channels.to_vec(),
         };
-        let audio = voice(audio, strength).unwrap();
+        let audio = voice(audio, strength, &Stop::default()).unwrap();
         assert_eq!(audio.sample_rate, sample_rate);
         audio.channels
     }
