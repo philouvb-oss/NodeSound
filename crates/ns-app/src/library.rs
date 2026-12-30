@@ -2,9 +2,11 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    fs,
     path::Path,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
     thread,
+    time::{Duration, SystemTime},
 };
 
 use eframe::egui;
@@ -17,10 +19,30 @@ pub enum State {
     Failed(MediaError),
 }
 
+/// How many times a file that another program is writing is read, and how long
+/// to wait between two of them.
+const TRIES: u32 = 5;
+const PAUSE: Duration = Duration::from_secs(1);
+
+/// Tells a file from what it becomes once another program changed it: its date
+/// and its size.
+#[derive(Clone, Copy, PartialEq)]
+struct Look(SystemTime, u64);
+
+impl Look {
+    /// None if it cannot be found.
+    fn at(path: &str) -> Option<Self> {
+        let data = fs::metadata(path).ok()?;
+        Some(Self(data.modified().ok()?, data.len()))
+    }
+}
+
 struct Entry {
     /// Tells apart successive loads of the same path.
     generation: u64,
     state: State,
+    /// The file as it was read. None if it was not there, or is loading.
+    look: Option<Look>,
 }
 
 /// A path, and whether it is loaded as a video.
@@ -29,14 +51,20 @@ type Key = (String, bool);
 struct Loaded {
     key: Key,
     generation: u64,
+    look: Option<Look>,
     result: Result<Clip, MediaError>,
 }
+
+/// A load, and how its file was then.
+type Seen = (Key, u64, Option<Look>);
 
 pub struct Library {
     entries: HashMap<Key, Entry>,
     generation: u64,
     sender: Sender<Loaded>,
     receiver: Receiver<Loaded>,
+    /// The files being looked at, in the background: gives those that changed.
+    check: Option<Receiver<Vec<Seen>>>,
 }
 
 impl Default for Library {
@@ -47,6 +75,7 @@ impl Default for Library {
             generation: 0,
             sender,
             receiver,
+            check: None,
         }
     }
 }
@@ -69,6 +98,7 @@ impl Library {
             Entry {
                 generation,
                 state: State::Loading,
+                look: None,
             },
         );
         let sender = self.sender.clone();
@@ -79,19 +109,33 @@ impl Library {
             } else {
                 ns_media::load
             };
-            let result = load(Path::new(path), DEFAULT_SAMPLE_RATE);
+            let mut look = Look::at(path);
+            let mut result = load(Path::new(path), DEFAULT_SAMPLE_RATE);
+            for _ in 1..TRIES {
+                let now = Look::at(path);
+                if now == look {
+                    break;
+                }
+                // Another program is writing it.
+                drop(result);
+                thread::sleep(PAUSE);
+                look = Look::at(path);
+                result = load(Path::new(path), DEFAULT_SAMPLE_RATE);
+            }
             // Failing to send only means the window is closing.
             let _ = sender.send(Loaded {
                 key,
                 generation,
+                look,
                 result,
             });
             ctx.request_repaint();
         });
     }
 
-    /// Collects the files that finished loading.
-    pub fn poll(&mut self) {
+    /// Collects the files that finished loading. Gives those that another
+    /// program changed: they are to be read again.
+    pub fn poll(&mut self) -> Vec<String> {
         while let Ok(loaded) = self.receiver.try_recv() {
             if let Some(entry) = self.entries.get_mut(&loaded.key)
                 && entry.generation == loaded.generation
@@ -100,8 +144,68 @@ impl Library {
                     Ok(clip) => State::Ready(clip),
                     Err(error) => State::Failed(error),
                 };
+                entry.look = loaded.look;
             }
         }
+        match self.check.as_ref().map(Receiver::try_recv) {
+            Some(Ok(changed)) => {
+                self.check = None;
+                self.drop_changed(changed)
+            }
+            Some(Err(TryRecvError::Disconnected)) => {
+                self.check = None;
+                Vec::new()
+            }
+            Some(Err(TryRecvError::Empty)) | None => Vec::new(),
+        }
+    }
+
+    /// The files that are read, or could not be.
+    fn seen(&self) -> Vec<Seen> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| !matches!(entry.state, State::Loading))
+            .map(|(key, entry)| (key.clone(), entry.generation, entry.look))
+            .collect()
+    }
+
+    /// Looks in the background for files that other programs changed: a disk may
+    /// be slow to answer. [`Self::poll`] gives them.
+    pub fn check(&mut self, ctx: &egui::Context) {
+        let mut seen = self.seen();
+        if self.check.is_some() || seen.is_empty() {
+            return;
+        }
+        let (sender, receiver) = channel();
+        self.check = Some(receiver);
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            seen.retain(changed);
+            // Failing to send only means the window is closing.
+            let _ = sender.send(seen);
+            ctx.request_repaint();
+        });
+    }
+
+    /// The same at once, for what must not use an old sound.
+    pub fn check_now(&mut self) -> Vec<String> {
+        let mut seen = self.seen();
+        seen.retain(changed);
+        self.drop_changed(seen)
+    }
+
+    /// Makes the next `get` read these files again, unless this was done
+    /// meanwhile.
+    fn drop_changed(&mut self, changed: Vec<Seen>) -> Vec<String> {
+        let mut paths = Vec::new();
+        for (key, generation, _) in changed {
+            let same = |entry: &Entry| entry.generation == generation;
+            if self.entries.get(&key).is_some_and(same) {
+                self.entries.remove(&key);
+                paths.push(key.0);
+            }
+        }
+        paths
     }
 
     /// Makes the next `get` read the file again.
@@ -130,11 +234,98 @@ impl Library {
     }
 }
 
+/// Whether another program changed the file. If it is gone, what was read of it
+/// is still of use.
+fn changed((key, _, look): &Seen) -> bool {
+    Look::at(&key.0).is_some_and(|now| Some(now) != *look)
+}
+
 #[cfg(test)]
-mod tests {
-    use std::time::{Duration, Instant};
+pub mod tests {
+    use std::time::Instant;
 
     use super::*;
+
+    /// Writes a sound of so many frames, all at `level`.
+    pub fn write_sound(path: &Path, frames: u32, level: i16) {
+        let size = frames * 2;
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend((36 + size).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        // Samples as they are, one channel.
+        bytes.extend([1, 0, 1, 0]);
+        bytes.extend(48_000u32.to_le_bytes());
+        bytes.extend(96_000u32.to_le_bytes());
+        bytes.extend([2, 0, 16, 0]);
+        bytes.extend(b"data");
+        bytes.extend(size.to_le_bytes());
+        for _ in 0..frames {
+            bytes.extend(level.to_le_bytes());
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    /// The length of a sound, once loaded. None if it cannot be read.
+    fn frames(library: &mut Library, path: &str, ctx: &egui::Context) -> Option<usize> {
+        let start = Instant::now();
+        loop {
+            library.poll();
+            match library.get(path, false, ctx) {
+                State::Loading => {}
+                State::Ready(clip) => return Some(clip.audio.frames()),
+                State::Failed(_) => return None,
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "never loaded");
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn files_changed_by_others_are_read_again() {
+        let folder = std::env::temp_dir().join(format!("nodesound-{}-look", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.wav");
+        let path = file.to_str().unwrap();
+        let ctx = egui::Context::default();
+        let mut library = Library::default();
+        // Looks, and waits for the answer.
+        let look = |library: &mut Library| {
+            library.check(&ctx);
+            let start = Instant::now();
+            let mut changed = Vec::new();
+            while library.check.is_some() {
+                assert!(start.elapsed() < Duration::from_secs(20), "no answer");
+                changed.extend(library.poll());
+            }
+            changed
+        };
+        // It comes back, as from a disk that is plugged in.
+        assert_eq!(frames(&mut library, path, &ctx), None);
+        assert!(look(&mut library).is_empty());
+        write_sound(&file, 1000, 100);
+        assert_eq!(look(&mut library), [path]);
+        assert_eq!(frames(&mut library, path, &ctx), Some(1000));
+        assert!(look(&mut library).is_empty(), "nothing changed");
+        assert!(library.check_now().is_empty());
+
+        write_sound(&file, 2000, 100);
+        assert_eq!(library.check_now(), [path]);
+        assert_eq!(frames(&mut library, path, &ctx), Some(2000));
+        // The same size: only the date tells.
+        write_sound(&file, 2000, 200);
+        let later = SystemTime::now() + Duration::from_secs(5);
+        let opened = fs::File::options().write(true).open(&file).unwrap();
+        opened.set_modified(later).unwrap();
+        assert_eq!(look(&mut library), [path]);
+        assert_eq!(frames(&mut library, path, &ctx), Some(2000));
+
+        // Gone: the sound that was read stays.
+        fs::remove_file(&file).unwrap();
+        assert!(look(&mut library).is_empty());
+        assert_eq!(frames(&mut library, path, &ctx), Some(2000));
+        fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn reports_the_result_of_a_load() {

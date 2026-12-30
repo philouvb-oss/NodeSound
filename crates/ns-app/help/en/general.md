@@ -87,6 +87,7 @@ The space bar plays and pauses. The bar at the bottom stops, shows the time and 
 - File > Open recent lists the last ten projects opened or saved. A greyed one has been moved or deleted, or its disk is not connected.
 - A project (.nsound) keeps the paths of your files, not the files. Move or copy them together with the project, in the same folders, and it finds them again.
 - If files are missing when a project opens, choose a folder: NodeSound looks for them there by name, folders inside included. File > Find missing files does it again at any time.
+- If another program changes a sound or a video, NodeSound reads it again when you come back to its window, and before an export.
 - File > Collect the project copies the project and all its files into a new folder, to archive it or hand it over. You then work in that copy; the originals stay as they are.
 
 ## Information and chapters

@@ -1223,8 +1223,17 @@ impl App {
             || self.record.is_open()
     }
 
+    /// Reads again the files that other programs changed: an export is not to
+    /// use what they were.
+    fn read_changed_files(&mut self) {
+        for path in self.library.check_now() {
+            self.videos.forget_file(&path);
+        }
+    }
+
     /// Exports what is heard, once all its files are loaded.
     fn start_export(&mut self, ctx: &egui::Context) {
+        self.read_changed_files();
         let graph = self.graph().active();
         let clips = self.clips(&graph, ctx);
         let plan = match Plan::audio(&graph, &clips, DEFAULT_SAMPLE_RATE) {
@@ -1253,6 +1262,7 @@ impl App {
 
     /// Exports what the video output gives, once its files are loaded.
     fn start_video_export(&mut self, ctx: &egui::Context) {
+        self.read_changed_files();
         let graph = self.graph().active();
         let clips = self.clips(&graph, ctx);
         if graph.video_output().is_none() {
@@ -1553,7 +1563,13 @@ impl App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Action::Quit);
         }
-        self.library.poll();
+        // Back from another program, which may have changed the files.
+        if ctx.input(|input| input.events.contains(&egui::Event::WindowFocused(true))) {
+            self.library.check(&ctx);
+        }
+        for path in self.library.poll() {
+            self.videos.forget_file(&path);
+        }
         self.shortcuts(&ctx);
         if !self.modal_open()
             && let Err(error) = self.playback.shortcuts(&ctx)
@@ -3164,6 +3180,47 @@ mod tests {
         app.open(a.clone());
         app.perform(Action::New, &ctx);
         assert!(app.newer.is_none());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_sound_changed_by_another_program_is_heard() {
+        use crate::library::tests::write_sound;
+        let folder = projects("changed", &[]);
+        let file = folder.join("a.wav");
+        write_sound(&file, 1000, 100);
+        let ctx = egui::Context::default();
+        let mut app = App::default();
+        let path = file.to_str().unwrap().to_owned();
+        app.snarl
+            .insert_node(pos2(500.0, 300.0), NodeKind::File { path }.into());
+        // The length of what is heard, once it is `wanted`.
+        let wait = |app: &mut App, wanted: usize| {
+            let start = std::time::Instant::now();
+            loop {
+                window(app, &ctx, vec![]);
+                let graph = app.graph();
+                let clips = app.clips(&graph, &ctx);
+                if clips.values().any(|clip| clip.frames() == wanted) {
+                    return;
+                }
+                assert!(start.elapsed().as_secs() < 20, "not read");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+        wait(&mut app, 1000);
+        write_sound(&file, 2000, 100);
+        window(&mut app, &ctx, vec![egui::Event::WindowFocused(true)]);
+        wait(&mut app, 2000);
+        // An export looks by itself.
+        write_sound(&file, 3000, 100);
+        app.start_export(&ctx);
+        assert!(
+            !app.clips(&app.graph(), &ctx)
+                .values()
+                .any(|c| c.frames() == 2000)
+        );
+        wait(&mut app, 3000);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
