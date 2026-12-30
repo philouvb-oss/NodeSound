@@ -440,7 +440,16 @@ fn a_cancelled_or_refused_export_loses_nothing() {
     assert!(matches!(onto_itself, Err(MediaError::SameFile)));
     assert_eq!(fs::metadata(&source).unwrap().len(), size);
 
+    // Nor onto any other file of the project.
     let path = directory.0.join("out.mp4");
+    let mut with_cover = graph.clone();
+    fs::write(&path, "a cover").unwrap();
+    with_cover.info.cover = path.to_str().unwrap().into();
+    let onto_cover = export_video(&mut job(&with_cover), mp4, &path, &mut |_| true);
+    assert!(matches!(onto_cover, Err(MediaError::SameFile)));
+    assert_eq!(fs::read(&path).unwrap(), b"a cover");
+    fs::remove_file(&path).unwrap();
+
     let cancelled = export_video(&mut job(&graph), mp4, &path, &mut |done| done < 0.3);
     assert!(matches!(cancelled, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1);

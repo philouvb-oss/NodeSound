@@ -740,6 +740,11 @@ export.exists:
   fr: "%{path} existe déjà. Saisissez son nom complet pour le remplacer."
   nl: "%{path} bestaat al. Typ de volledige naam om het te vervangen."
 
+export.same_file:
+  en: "%{path} is used by the project: exporting there would lose it. Choose another name."
+  fr: "%{path} est utilisé par le projet : l’export le ferait perdre. Choisissez un autre nom."
+  nl: "%{path} wordt door het project gebruikt: exporteren zou het verloren doen gaan. Kies een andere naam."
+
 export.nothing:
   en: "Nothing to export: wire an audio file to an output node."
   fr: "Rien à exporter : reliez un fichier audio à un nœud Sortie."

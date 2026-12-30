@@ -10,7 +10,7 @@ use std::{
 };
 
 use eframe::egui;
-use ns_core::{DEFAULT_SAMPLE_RATE, Info, Plan};
+use ns_core::{DEFAULT_SAMPLE_RATE, Graph, Info, Plan};
 use ns_media::{
     Format, MediaError, Quality, Report, Settings, VideoFormat, VideoJob, VideoSettings,
 };
@@ -126,6 +126,8 @@ enum Window {
 #[derive(Default)]
 pub struct Export {
     window: Option<Window>,
+    /// With its disabled nodes: none of its files can be written over.
+    graph: Graph,
     /// Remembered from one export to the next.
     settings: Option<Settings>,
     /// The same, for the sound of videos.
@@ -139,13 +141,16 @@ impl Export {
     }
 
     /// Opens the settings for the sound as it is now. `from_video` tells whether
-    /// that of a video is heard in it.
-    pub fn open(&mut self, plan: Plan, info: Info, from_video: bool) {
+    /// that of a video is heard in it. `graph` is the whole project.
+    pub fn open(&mut self, plan: Plan, info: Info, from_video: bool, graph: Graph) {
+        self.graph = graph;
         self.window = Some(Window::Settings(plan, info, from_video));
     }
 
-    /// Opens the settings for the video as it is now.
-    pub fn open_video(&mut self, job: VideoJob) {
+    /// Opens the settings for the video as it is now. `graph` is the whole
+    /// project.
+    pub fn open_video(&mut self, job: VideoJob, graph: Graph) {
+        self.graph = graph;
         self.window = Some(Window::Video(job, None));
     }
 
@@ -172,7 +177,12 @@ impl Export {
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
-                        match choose_file(Target::Audio(settings.format), project, &info) {
+                        match choose_file(
+                            Target::Audio(settings.format),
+                            project,
+                            &info,
+                            &self.graph,
+                        ) {
                             Some(Ok(path)) => {
                                 let mut plan = plan;
                                 Some(Window::Running(Job::start(
@@ -214,8 +224,12 @@ impl Export {
                 match response.inner {
                     Some(true) => {
                         let settings = *settings;
-                        match choose_file(Target::Video(settings.format), project, &Info::default())
-                        {
+                        match choose_file(
+                            Target::Video(settings.format),
+                            project,
+                            &Info::default(),
+                            &self.graph,
+                        ) {
                             Some(Ok(path)) => Some(Window::Running(Job::start(
                                 path,
                                 ctx.clone(),
@@ -494,6 +508,7 @@ fn choose_file(
     target: Target,
     project: Option<&Path>,
     info: &Info,
+    graph: &Graph,
 ) -> Option<Result<PathBuf, String>> {
     let extension = target.extension();
     let stem = stem(project, info);
@@ -508,6 +523,8 @@ fn choose_file(
     // The dialog only asked about replacing the name that was typed.
     Some(if path != chosen && path.exists() {
         Err(t!("export.exists", path = path.display()).into_owned())
+    } else if ns_media::uses(graph, &path) {
+        Err(t!("export.same_file", path = path.display()).into_owned())
     } else {
         Ok(path)
     })
