@@ -87,6 +87,7 @@ La barre d'espace lance et met en pause. La barre du bas arrête, affiche le tem
 - Fichier > Ouvrir un projet récent liste les dix derniers projets ouverts ou enregistrés. Un projet grisé a été déplacé ou supprimé, ou son disque n'est pas branché.
 - Un projet (.nsound) garde les chemins de vos fichiers, pas les fichiers. Déplacez-les ou copiez-les avec le projet, dans les mêmes dossiers, et il les retrouve.
 - S'il manque des fichiers à l'ouverture d'un projet, choisissez un dossier : NodeSound les y cherche par leur nom, sous-dossiers compris. Fichier > Retrouver les fichiers manquants le refait à tout moment.
+- Si un autre programme modifie un son ou une vidéo, NodeSound le relit quand vous revenez dans sa fenêtre, et avant un export.
 - Fichier > Rassembler le projet copie le projet et tous ses fichiers dans un nouveau dossier, pour l'archiver ou le transmettre. Vous travaillez ensuite dans cette copie ; les originaux restent tels quels.
 
 ## Informations et chapitres

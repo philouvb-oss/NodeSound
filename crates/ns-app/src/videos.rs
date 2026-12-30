@@ -280,6 +280,11 @@ impl Videos {
         self.entries.remove(&id);
     }
 
+    /// The same for all the nodes that show the file `path`.
+    pub fn forget_file(&mut self, path: &str) {
+        self.entries.retain(|_, entry| entry.path != path);
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
