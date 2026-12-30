@@ -1,6 +1,14 @@
 //! Writes files and reads them back.
 
-use std::{collections::HashMap, f32::consts::TAU, fs, path::PathBuf, process::Command, sync::Arc};
+use std::{
+    collections::HashMap,
+    f32::consts::TAU,
+    fs,
+    os::unix::fs::{PermissionsExt, symlink},
+    path::PathBuf,
+    process::Command,
+    sync::Arc,
+};
 
 use ns_core::{AudioBuffer, Connection, Graph, Info, Node, NodeKind, Plan, Port};
 use ns_media::{Format, MediaError, Settings, cover_preview, export, load};
@@ -178,6 +186,33 @@ fn a_cancelled_export_leaves_files_alone() {
     assert!(matches!(result, Err(MediaError::Cancelled)));
     assert_eq!(fs::read_to_string(&path).unwrap(), "previous content");
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn an_export_to_a_link_changes_its_file() {
+    let directory = directory("link");
+    let (real, link) = (directory.join("real.mp3"), directory.join("link.mp3"));
+    fs::write(&real, "previous content").unwrap();
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+    symlink("real.mp3", &link).unwrap();
+    // The cover is added to the file once written.
+    let cover = directory.join("cover.png");
+    image(&cover, "64x64");
+    let info = Info {
+        cover: cover.to_str().unwrap().into(),
+        ..Info::default()
+    };
+    let settings = Settings::new(Format::Mp3);
+    let plan = &mut plan(0.5, 0.0);
+    export(plan, RATE, settings, &info, &link, &mut |_| true).unwrap();
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    assert_eq!(
+        fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+        0o640
+    );
+    assert!(load(&real, RATE).unwrap().audio.frames() >= RATE as usize);
+    assert_eq!(fs::read_dir(&directory).unwrap().count(), 3);
     fs::remove_dir_all(directory).unwrap();
 }
 

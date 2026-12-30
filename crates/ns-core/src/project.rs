@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Graph, GraphError};
+use crate::{Graph, GraphError, replace};
 
 const VERSION: u32 = 1;
 
@@ -136,19 +136,13 @@ pub fn save_backup(path: &Path, graph: &Graph, project: Option<&Path>) -> Result
 fn write(path: &Path, file: &ProjectFile, flush: bool) -> Result<(), ProjectError> {
     file.graph.validate()?;
     let json = serde_json::to_string_pretty(file)?;
-    // Write next to the target, then rename, so a failure keeps the old file.
-    let mut temporary = path.as_os_str().to_owned();
-    temporary.push(".tmp");
-    let mut file = fs::File::create(&temporary)?;
-    let written = file
-        .write_all(json.as_bytes())
-        .and_then(|()| if flush { file.sync_all() } else { Ok(()) })
-        .and_then(|()| fs::rename(&temporary, path));
-    if written.is_err() {
-        // On a full disk, it would only take room.
-        let _ = fs::remove_file(&temporary);
-    }
-    Ok(written?)
+    replace(path, |_, file| {
+        file.write_all(json.as_bytes())?;
+        if flush {
+            file.sync_all()?;
+        }
+        Ok(())
+    })
 }
 
 /// `name`, or `name 2` and so on: the first that `accept` takes.

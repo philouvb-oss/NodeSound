@@ -156,7 +156,6 @@ fn fill(
     relocate(&mut graph, &moves);
     let project = folder.join(format!("{name}.nsound"));
     made.files.push(project.clone());
-    made.files.push(folder.join(format!("{name}.nsound.tmp")));
     ns_core::save(&project, &graph).map_err(|error| Failure::new(&project, &error))?;
     Ok(Collected { project, moves })
 }
