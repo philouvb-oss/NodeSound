@@ -739,6 +739,34 @@ fn a_wrong_length_does_not_make_a_video_longer() {
     }
 }
 
+#[test]
+fn a_video_without_a_length_lasts_as_long_as_what_is_in_it() {
+    let directory = Directory::new("no-length");
+    let tone = &["-f", "lavfi", "-i", TONE, "-c:a", "libopus"][..];
+    let pictures = ["-f", "lavfi", "-i", COLOURS];
+    let live = ["-c:v", "libvpx-vp9", "-live", "1"];
+    for (name, sound) in [("heard.webm", tone), ("silent.webm", &[])] {
+        let path = directory.generate(name, &[&pictures, sound, &live].concat());
+        assert_eq!(Reader::open(&path).unwrap().info().duration, 0.0, "{name}");
+        let clip = load_video(&path, RATE).unwrap();
+        let duration = clip.video.unwrap().duration;
+        assert!((duration - 3.0).abs() < 0.15, "{name}: {duration}");
+        let frames = (duration * f64::from(RATE)).round() as usize;
+        assert_eq!(clip.audio.frames(), frames, "{name}");
+        assert_eq!(clip.damage, None, "{name}");
+        let heard = clip.audio.channels[0].iter().any(|s| s.abs() > 0.05);
+        assert_eq!(heard, !sound.is_empty(), "{name}");
+        // Its pictures are written to the end, in a file with a length.
+        let graph = project(&path, 0.0, None);
+        for settings in [settings(VideoFormat::Mp4), copy_to(VideoFormat::Mkv)] {
+            let written = directory.0.join("written");
+            export_video(&mut job(&graph), settings, &written, &mut |_| true).unwrap();
+            let duration = load_video(&written, RATE).unwrap().video.unwrap().duration;
+            assert!((duration - 3.0).abs() < 0.15, "{name}: {duration}");
+        }
+    }
+}
+
 /// White, black, grey and orange.
 const BANDS: &str = "color=white:s=64x64:r=10:d=1[a];color=black:s=64x64:r=10:d=1[b];\
                      color=0x808080:s=64x64:r=10:d=1[c];color=0xE06020:s=64x64:r=10:d=1[d];\

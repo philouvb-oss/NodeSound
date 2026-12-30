@@ -387,11 +387,11 @@ impl Reader {
     }
 }
 
-/// How long a video lasts: what it `says`, unless this makes no sense for what
-/// was `read` of it. In seconds.
+/// How long a video lasts: what it `says`, unless this is nothing, as in files
+/// written live, or makes no sense for what was `read` of it. In seconds.
 fn believed(says: f64, read: Option<f64>) -> f64 {
     match read {
-        Some(read) if read > 0.0 && says > read * TIMES + MORE => read,
+        Some(read) if read > 0.0 && (says <= 0.0 || says > read * TIMES + MORE) => read,
         _ => says,
     }
 }
@@ -400,10 +400,6 @@ fn believed(says: f64, read: Option<f64>) -> f64 {
 /// as the pictures and starts with them; it is silent if there is none.
 pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     let mut info = Reader::open(path)?.info;
-    let frames = |seconds: f64| (seconds * f64::from(sample_rate)).round() as usize;
-    if frames(info.duration) == 0 {
-        return Err(MediaError::Empty);
-    }
     let mut file = Source::open(path)?;
     let video_start = start_of(&video_stream(&file.input)?);
     let audio_start = file
@@ -429,7 +425,10 @@ pub(crate) fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
     };
     let read = file.read_until().map(|end| end - video_start);
     info.duration = believed(info.duration, read);
-    let frames = frames(info.duration);
+    let frames = (info.duration * f64::from(sample_rate)).round() as usize;
+    if frames == 0 {
+        return Err(MediaError::Empty);
+    }
     if frames.saturating_mul(audio.channels.len()) > MAX_SAMPLES {
         return Err(MediaError::TooLong);
     }
