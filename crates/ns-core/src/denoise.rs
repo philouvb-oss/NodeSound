@@ -82,6 +82,8 @@ pub fn reduce(audio: &mut AudioBuffer, print: Print, stop: &Stop) {
         if stop.asked() {
             return;
         }
+        // What renders the input comes before.
+        stop.reached(0.3 + 0.7 * (start.max(0) as f64 / frames as f64) as f32);
         spectra.read(&audio.channels, start);
         spectra.power(&mut power);
         for ((gain, past), (&power, &noise)) in gains

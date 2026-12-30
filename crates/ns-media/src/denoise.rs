@@ -5,7 +5,10 @@ use std::thread;
 use nnnoiseless::DenoiseState;
 use ns_core::{AudioBuffer, Stop};
 
-use crate::{MediaError, stretch::resample};
+use crate::{
+    MediaError,
+    stretch::{resample, tell},
+};
 
 /// The only rate that the network knows.
 const RATE: u32 = 48_000;
@@ -63,6 +66,7 @@ fn clean(sound: &mut [f32], strength: f32, stop: &Stop) {
         if stop.asked() {
             return;
         }
+        tell(stop, from.min(sound.len()), sound.len());
         for (at, sample) in (from..).zip(&mut input) {
             *sample = sound.get(at).map_or(0.0, |s| s * FULL);
         }

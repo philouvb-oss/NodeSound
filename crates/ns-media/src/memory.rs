@@ -47,6 +47,9 @@ pub(crate) fn room_to_grow(before: usize, after: usize) -> Result<(), MediaError
     room(OFTEN)
 }
 
+/// The part that [`whole`] takes in the computation of a node.
+pub(crate) const INPUT: f32 = 0.3;
+
 /// Everything that `plan` plays. A sound with both sides alike comes with only
 /// one, which takes half the memory. Given up with [`MediaError::Cancelled`]
 /// once `stop` is asked.
@@ -62,6 +65,7 @@ pub fn whole(plan: &mut Plan, sample_rate: u32, stop: &Stop) -> Result<AudioBuff
         if stop.asked() {
             return Err(MediaError::Cancelled);
         }
+        stop.reached(INPUT * (start as f64 / frames as f64) as f32);
         let end = (start + MAX_BLOCK).min(frames);
         let block = &mut left[start..end];
         if let Some(right) = &mut right {
