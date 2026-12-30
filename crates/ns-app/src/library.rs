@@ -1,16 +1,20 @@
 //! The audio and video files used by the project, decoded in background threads.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
+    panic::{self, AssertUnwindSafe},
     path::Path,
-    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, Sender, TryRecvError, channel},
+    },
     thread,
     time::{Duration, SystemTime},
 };
 
 use eframe::egui;
-use ns_core::DEFAULT_SAMPLE_RATE;
+use ns_core::{DEFAULT_SAMPLE_RATE, Stop};
 use ns_media::{Clip, MediaError};
 
 pub enum State {
@@ -43,6 +47,14 @@ struct Entry {
     state: State,
     /// The file as it was read. None if it was not there, or is loading.
     look: Option<Look>,
+    stop: Stop,
+}
+
+impl Drop for Entry {
+    /// Nobody wants the file any more, or it is to be read again.
+    fn drop(&mut self) {
+        self.stop.ask();
+    }
 }
 
 /// A path, and whether it is loaded as a video.
@@ -58,7 +70,111 @@ struct Loaded {
 /// A load, and how its file was then.
 type Seen = (Key, u64, Option<Look>);
 
+/// A file to load.
+struct Job {
+    key: Key,
+    generation: u64,
+    stop: Stop,
+    sender: Sender<Loaded>,
+    ctx: egui::Context,
+}
+
+impl Job {
+    fn run(self) {
+        let (path, video) = &self.key;
+        let load = || {
+            let load = if *video {
+                ns_media::load_video_until
+            } else {
+                ns_media::load_until
+            };
+            load(Path::new(path), DEFAULT_SAMPLE_RATE, &self.stop)
+        };
+        if self.stop.asked() {
+            return;
+        }
+        let mut look = Look::at(path);
+        let mut result = load();
+        for _ in 1..TRIES {
+            if self.stop.asked() {
+                return;
+            }
+            let now = Look::at(path);
+            if now == look {
+                break;
+            }
+            // Another program is writing it.
+            drop(result);
+            thread::sleep(PAUSE);
+            look = Look::at(path);
+            result = load();
+        }
+        // Failing to send only means the window is closing.
+        let _ = self.sender.send(Loaded {
+            key: self.key,
+            generation: self.generation,
+            look,
+            result,
+        });
+        self.ctx.request_repaint();
+    }
+}
+
+#[derive(Default)]
+struct Waiting {
+    jobs: VecDeque<Job>,
+    /// Threads at work.
+    threads: usize,
+}
+
+/// Loads a few files at a time, in the order in which they came. More would take
+/// the memory that each one saw free, and would not be faster.
+#[derive(Clone, Default)]
+struct Queue(Arc<Mutex<Waiting>>);
+
+impl Queue {
+    /// How many files are loaded at a time.
+    fn most() -> usize {
+        thread::available_parallelism().map_or(2, |cores| cores.get().clamp(2, 4))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        // Nothing is left half done under the lock.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn add(&self, job: Job) {
+        let mut waiting = self.lock();
+        // Those that nobody wants any more would only take room.
+        waiting.jobs.retain(|job| !job.stop.asked());
+        waiting.jobs.push_back(job);
+        if waiting.threads < Self::most() {
+            waiting.threads += 1;
+            let queue = self.clone();
+            thread::spawn(move || queue.work());
+        }
+    }
+
+    /// Loads what is waiting, until there is nothing left.
+    fn work(&self) {
+        loop {
+            let job = {
+                let mut waiting = self.lock();
+                let Some(job) = waiting.jobs.pop_front() else {
+                    waiting.threads -= 1;
+                    return;
+                };
+                job
+            };
+            // The next files are not to suffer from an error inside this one,
+            // which goes to the error log.
+            let _ = panic::catch_unwind(AssertUnwindSafe(|| job.run()));
+        }
+    }
+}
+
 pub struct Library {
+    queue: Queue,
     entries: HashMap<Key, Entry>,
     generation: u64,
     sender: Sender<Loaded>,
@@ -71,6 +187,7 @@ impl Default for Library {
     fn default() -> Self {
         let (sender, receiver) = channel();
         Self {
+            queue: Queue::default(),
             entries: HashMap::new(),
             generation: 0,
             sender,
@@ -93,44 +210,24 @@ impl Library {
     fn load(&mut self, key: Key, ctx: egui::Context) {
         self.generation += 1;
         let generation = self.generation;
+        let stop = Stop::default();
         self.entries.insert(
             key.clone(),
             Entry {
                 generation,
+                stop: stop.clone(),
                 state: State::Loading,
                 look: None,
             },
         );
-        let sender = self.sender.clone();
-        thread::spawn(move || {
-            let (path, video) = &key;
-            let load = if *video {
-                ns_media::load_video
-            } else {
-                ns_media::load
-            };
-            let mut look = Look::at(path);
-            let mut result = load(Path::new(path), DEFAULT_SAMPLE_RATE);
-            for _ in 1..TRIES {
-                let now = Look::at(path);
-                if now == look {
-                    break;
-                }
-                // Another program is writing it.
-                drop(result);
-                thread::sleep(PAUSE);
-                look = Look::at(path);
-                result = load(Path::new(path), DEFAULT_SAMPLE_RATE);
-            }
-            // Failing to send only means the window is closing.
-            let _ = sender.send(Loaded {
-                key,
-                generation,
-                look,
-                result,
-            });
-            ctx.request_repaint();
-        });
+        let job = Job {
+            key,
+            generation,
+            stop,
+            sender: self.sender.clone(),
+            ctx,
+        };
+        self.queue.add(job);
     }
 
     /// Collects the files that finished loading. Gives those that another
@@ -324,6 +421,56 @@ pub mod tests {
         fs::remove_file(&file).unwrap();
         assert!(look(&mut library).is_empty());
         assert_eq!(frames(&mut library, path, &ctx), Some(2000));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_few_files_are_loaded_at_a_time() {
+        let folder = std::env::temp_dir().join(format!("nodesound-{}-queue", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("a.wav");
+        write_sound(&file, 480_000, 100);
+        // The same file under many names.
+        let paths: Vec<String> = (0..40)
+            .map(|number| {
+                let link = folder.join(format!("{number}.wav"));
+                std::os::unix::fs::symlink(&file, &link).unwrap();
+                link.to_str().unwrap().to_owned()
+            })
+            .collect();
+        let ctx = egui::Context::default();
+        let mut library = Library::default();
+        let start = Instant::now();
+        loop {
+            let ready = paths
+                .iter()
+                .filter(|path| matches!(library.get(path, false, &ctx), State::Ready(_)))
+                .count();
+            assert!(library.queue.lock().threads <= Queue::most());
+            if ready == paths.len() {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(60), "{ready} loaded");
+            thread::sleep(Duration::from_millis(1));
+            library.poll();
+        }
+
+        // Those that are not wanted any more are given up, and the next one is
+        // loaded.
+        library.clear();
+        for path in &paths {
+            library.get(path, false, &ctx);
+        }
+        let stops: Vec<Stop> = library.entries.values().map(|e| e.stop.clone()).collect();
+        library.retain(&HashSet::from([(paths[39].as_str(), false)]));
+        assert_eq!(stops.iter().filter(|stop| !stop.asked()).count(), 1);
+        assert_eq!(frames(&mut library, &paths[39], &ctx), Some(480_000));
+        while library.queue.lock().threads > 0 {
+            assert!(start.elapsed() < Duration::from_secs(60), "still at work");
+            thread::sleep(Duration::from_millis(1));
+        }
+        library.poll();
+        assert_eq!(library.entries.len(), 1);
         fs::remove_dir_all(folder).unwrap();
     }
 

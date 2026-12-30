@@ -76,3 +76,4 @@
 - [x] 73. Videos that do not give their length, such as those written live
 - [x] 74. Clipping made by a change of rate or by compression is told
 - [x] 75. Files changed by another program are read again
+- [x] 76. A few files are loaded at a time, those of removed nodes are given up

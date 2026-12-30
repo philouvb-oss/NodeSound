@@ -1,8 +1,9 @@
 //! Decodes files produced by the `ffmpeg` command line tool.
 
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, path::PathBuf, process::Command, thread, time::Instant};
 
-use ns_media::{MediaError, load};
+use ns_core::Stop;
+use ns_media::{MediaError, load, load_until};
 
 const RATE: u32 = 48_000;
 
@@ -212,4 +213,21 @@ fn parts_of_files_are_not_damaged() {
     let path = directory.0.join("sent.wav");
     fs::write(&path, sent.stdout).unwrap();
     assert_eq!(load(&path, RATE).unwrap().damage, None);
+}
+
+#[test]
+fn a_decoding_can_be_given_up() {
+    let directory = Directory::new("given-up");
+    let long = ["-f", "lavfi", "-i", "sine=duration=600"];
+    let path = directory.generate("long.flac", &long);
+    let stop = Stop::default();
+    let start = Instant::now();
+    assert!(load_until(&path, RATE, &stop).is_ok());
+    let whole = start.elapsed();
+    let asked = stop.clone();
+    let work = thread::spawn(move || load_until(&path, RATE, &asked));
+    // In the middle of it.
+    thread::sleep(whole / 10);
+    stop.ask();
+    assert!(matches!(work.join().unwrap(), Err(MediaError::Cancelled)));
 }
