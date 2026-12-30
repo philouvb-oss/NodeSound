@@ -1929,3 +1929,8 @@ export.copy_search:
   en: "Looking for the key picture…"
   fr: "Recherche de l’image clé…"
   nl: "Sleutelbeeld zoeken…"
+
+export.high_rate:
+  en: "NodeSound works at 48 kHz: a higher rate makes a larger file, not a better one."
+  fr: "NodeSound travaille en 48 kHz : une fréquence plus haute donne un fichier plus gros, pas meilleur."
+  nl: "NodeSound werkt op 48 kHz: een hogere frequentie geeft een groter bestand, geen beter."

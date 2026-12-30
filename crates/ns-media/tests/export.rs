@@ -471,3 +471,54 @@ fn unusable_covers_are_refused_before_writing() {
     assert_eq!((picture.width, picture.height), (96, 48));
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn quiet_sounds_stay_clean_in_16_bits() {
+    let directory = directory("dither");
+    let step = 1.0 / 32_768.0;
+    let written = |plan: &mut Plan, format, bits| {
+        let settings = Settings {
+            bits,
+            ..Settings::new(format)
+        };
+        let path = directory.join(format!("a.{}", format.extension()));
+        export(plan, RATE, settings, &Info::default(), &path, &mut |_| true).unwrap();
+        load(&path, RATE).unwrap().audio.channels[0].clone()
+    };
+    let wave = |i: usize| (TAU * 440.0 * i as f32 / RATE as f32).sin();
+    // How much of a tone is left, and of another that only rounding makes.
+    let level = |sound: &[f32], times: usize| {
+        let sum: f64 = (0..RATE as usize)
+            .map(|i| f64::from(sound[i] * wave(i * times)))
+            .sum();
+        2.0 * sum / f64::from(RATE) / f64::from(step)
+    };
+    for format in [Format::Wav, Format::Flac, Format::Aiff] {
+        // Under half a step, rounding alone would leave silence.
+        let faint = written(&mut plan(0.4 * step, 0.0), format, 16);
+        assert!((level(&faint, 1) - 0.4).abs() < 0.03, "{format:?}");
+        assert!(faint.iter().all(|s| s.abs() <= 2.0 * step));
+        // Rounding alone would add a third of a step or so at three times the
+        // frequency.
+        let quiet = written(&mut plan(0.7 * step, 0.0), format, 16);
+        assert!((level(&quiet, 1) - 0.7).abs() < 0.03, "{format:?}");
+        assert!(level(&quiet, 3).abs() < 0.03, "{format:?}");
+    }
+
+    // What 16 bits hold is written as it is, silence included.
+    let exact: Vec<f32> = (0..RATE as usize)
+        .map(|i| {
+            if i < 1000 {
+                0.0
+            } else {
+                (wave(i) * 9000.0).round() * step
+            }
+        })
+        .collect();
+    let again = written(&mut plan_of(exact.clone(), 0.0), Format::Wav, 16);
+    assert!(again == exact);
+    // More bits need nothing.
+    let float = written(&mut plan(0.4 * step, 0.0), Format::Wav, 32);
+    assert!((0..1000).all(|i| (float[i] - 0.4 * step * wave(i)).abs() < 1e-3 * step));
+    fs::remove_dir_all(directory).unwrap();
+}

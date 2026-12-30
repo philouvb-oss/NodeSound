@@ -413,6 +413,8 @@ pub(crate) struct AudioTrack {
     /// Samples beyond full scale so far, once at the rate of the file: changing
     /// the rate moves the peaks.
     pub(crate) clipped: u64,
+    /// For 16 bits.
+    dither: Option<Dither>,
     /// For encoders with losses.
     listener: Option<Listener>,
 }
@@ -420,6 +422,39 @@ pub(crate) struct AudioTrack {
 /// The least excess that counts as clipping, half a step of 16 bits: changing
 /// the rate rounds the samples.
 const EXCESS: f32 = 1.0 / 65_536.0;
+
+/// Noise under the last step of 16 bits. Without it, rounding follows a very
+/// quiet sound, such as the end of a fade, which is heard as a distortion, and
+/// what is under half a step disappears.
+struct Dither(u32);
+
+impl Dither {
+    /// The steps of 16 bits in a full scale.
+    const STEPS: f32 = 32_768.0;
+
+    fn new() -> Self {
+        // Always the same, so that the same project makes the same file.
+        Self(0x9E37_79B9)
+    }
+
+    /// Even, from 0 to 1.
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / (1 << 24) as f32
+    }
+
+    /// Adds up to one step on each side, values near zero being the most
+    /// likely: the error then no longer depends on the sound. What 16 bits hold
+    /// exactly stays as it is, such as silence or a 16-bit file left alone.
+    fn add(&mut self, sample: f32) -> f32 {
+        if (sample * Self::STEPS).fract() == 0.0 {
+            return sample;
+        }
+        sample + (self.next() - self.next()) / Self::STEPS
+    }
+}
 
 /// Decodes what was encoded, to know its peaks.
 struct Listener {
@@ -530,6 +565,7 @@ impl AudioTrack {
             frame_size,
             samples_sent: 0,
             clipped: 0,
+            dither: matches!(sample, Sample::I16(_)).then(Dither::new),
             listener,
         })
     }
@@ -586,7 +622,11 @@ impl AudioTrack {
                 if value.abs() > 1.0 + EXCESS {
                     self.clipped += 1;
                 }
-                *sample = value.clamp(-1.0, 1.0);
+                let value = value.clamp(-1.0, 1.0);
+                *sample = match &mut self.dither {
+                    Some(dither) => dither.add(value),
+                    None => value,
+                };
             }
             channel.drain(..length);
         }

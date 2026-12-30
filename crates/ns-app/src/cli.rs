@@ -50,10 +50,19 @@ pub struct Render {
     copy: bool,
 }
 
+/// Tells that a high sample rate only makes a larger file.
+fn warn_of_rate(settings: Settings) {
+    if settings.sample_rate > DEFAULT_SAMPLE_RATE {
+        eprintln!(
+            "note: the sound is mixed at {DEFAULT_SAMPLE_RATE} Hz: a higher rate makes a larger file, not a better one"
+        );
+    }
+}
+
 /// How the sound is written.
 #[derive(clap::Args)]
 struct Encoding {
-    /// Sample rate in Hz
+    /// Sample rate in Hz; the sound is mixed at 48000, higher ones add nothing
     #[arg(long, default_value_t = DEFAULT_SAMPLE_RATE)]
     rate: u32,
     /// Bits per sample of wav, flac and aiff
@@ -188,6 +197,7 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
         &mut |_| true,
     )?;
     warn(&sources.damaged);
+    warn_of_rate(settings);
     if !graph.info.chapters.is_empty() && !settings.format.keeps_chapters() {
         eprintln!(
             "warning: {} files do not keep chapters",
@@ -206,6 +216,7 @@ fn render_audio(arguments: &Render) -> Result<Report, Box<dyn std::error::Error>
 pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
     let settings = arguments.encoding.settings(arguments.format);
     settings.check()?;
+    warn_of_rate(settings);
     let graph = load_project(&arguments.project)?.active();
     let replaced = replaced(&ns_media::replaceable(&graph), arguments.replace.as_deref())?;
     std::fs::create_dir_all(&arguments.output)
