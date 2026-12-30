@@ -11,6 +11,7 @@ pub mod loudness;
 pub mod normalize;
 pub mod project;
 pub mod replace;
+pub mod stop;
 pub mod synth;
 pub mod transport;
 
@@ -26,4 +27,5 @@ pub use project::{
     stamp, to_text,
 };
 pub use replace::replace;
+pub use stop::Stop;
 pub use transport::Transport;

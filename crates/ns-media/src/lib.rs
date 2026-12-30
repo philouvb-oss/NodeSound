@@ -32,7 +32,7 @@ use ffmpeg_next::{
     frame, media,
     software::resampling,
 };
-use ns_core::{AudioBuffer, Graph, NodeKind, Plan};
+use ns_core::{AudioBuffer, Graph, NodeKind, Plan, Stop};
 use source::Source;
 use timeline::{Step, Timeline};
 
@@ -276,14 +276,25 @@ fn open(path: &Path) -> Result<format::context::Input, MediaError> {
 
 /// The sound of a video, as long as its pictures, and what it contains.
 pub fn load_video(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
-    video::load(path, sample_rate)
+    load_video_until(path, sample_rate, &Stop::default())
+}
+
+/// The same, given up with [`MediaError::Cancelled`] once `stop` is asked.
+pub fn load_video_until(path: &Path, sample_rate: u32, stop: &Stop) -> Result<Clip, MediaError> {
+    video::load(path, sample_rate, stop)
 }
 
 /// Decodes the main audio track of any file FFmpeg can read, including videos.
 ///
 /// The result is mono for a mono source and stereo otherwise, at `sample_rate`.
 pub fn load(path: &Path, sample_rate: u32) -> Result<Clip, MediaError> {
-    let (audio, source, damage) = decode_audio(&mut Source::open(path)?, sample_rate)?;
+    load_until(path, sample_rate, &Stop::default())
+}
+
+/// The same, given up with [`MediaError::Cancelled`] once `stop` is asked.
+pub fn load_until(path: &Path, sample_rate: u32, stop: &Stop) -> Result<Clip, MediaError> {
+    let mut file = Source::open(path)?.until(stop);
+    let (audio, source, damage) = decode_audio(&mut file, sample_rate)?;
     if audio.frames() == 0 {
         return Err(MediaError::Empty);
     }
