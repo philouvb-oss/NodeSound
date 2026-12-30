@@ -1,22 +1,14 @@
 //! The visualisation nodes: what comes into them is rendered in the background,
 //! then drawn at the playback position.
 
-use std::{
-    collections::HashMap,
-    sync::{
-        Arc,
-        mpsc::{Receiver, TryRecvError, channel},
-    },
-    thread,
-    time::Duration,
-};
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use eframe::egui::{
     self, Align2, Color32, ColorImage, FontId, Pos2, Rect, Sense, Shape, Stroke, TextureHandle,
     TextureOptions, Ui, pos2, vec2,
 };
 use ns_core::{
-    AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, analysis,
+    AudioBuffer, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan, Stop, analysis,
     engine::MAX_BLOCK,
     loudness::{self, HOPS_PER_SECOND, Loudness},
 };
@@ -24,6 +16,7 @@ use ns_media::MediaError;
 use rust_i18n::t;
 
 use crate::{
+    job::{Job, Progress},
     playback::{Clips, Sound},
     theme::Colors,
     timeline::{self, SCALE_HEIGHT, Span, Wheel},
@@ -95,7 +88,7 @@ impl Shown {
 struct Detail {
     /// What is looked at, and since when.
     wanted: Option<(Span, f64)>,
-    job: Option<(Span, Receiver<ColorImage>)>,
+    job: Option<(Span, Job<ColorImage>)>,
     shown: Option<(Span, TextureHandle)>,
 }
 
@@ -112,9 +105,9 @@ struct Entry {
     source: Arc<(Graph, Clips)>,
     detail: Detail,
     kind: NodeKind,
-    /// The input of the newest computation.
-    sound: Sound,
-    job: Option<Receiver<Data>>,
+    /// The input of the newest computation. None if it was stopped.
+    sound: Option<Sound>,
+    job: Option<Job<Data>>,
     shown: Option<Shown>,
 }
 
@@ -141,25 +134,28 @@ pub fn is_view(kind: &NodeKind) -> bool {
     )
 }
 
-/// Measures the loudness of a plan as it is rendered.
-fn measure(plan: &mut Plan) -> Data {
+/// Measures the loudness of a plan as it is rendered. Nothing if asked to stop.
+fn measure(plan: &mut Plan, stop: &Stop) -> Option<Data> {
     let frames = plan.frames();
     if frames > MAX_LOUDNESS_FRAMES {
-        return Data::TooLong;
+        return Some(Data::TooLong);
     }
     let mut meter = loudness::Meter::new(DEFAULT_SAMPLE_RATE);
     let (mut left, mut right) = (vec![0.0; MAX_BLOCK], vec![0.0; MAX_BLOCK]);
     let mut position = 0;
     while position < frames {
+        if stop.asked() {
+            return None;
+        }
         let length = (frames - position).min(MAX_BLOCK as u64) as usize;
         plan.render(position, &mut left[..length], &mut right[..length]);
         meter.push(&left[..length], &right[..length]);
         position += length as u64;
     }
-    Data::Loudness {
+    Some(Data::Loudness {
         measured: meter.finish(),
         frames: frames as usize,
-    }
+    })
 }
 
 /// The spectrogram of a part of `audio`.
@@ -178,22 +174,32 @@ fn picture(audio: &AudioBuffer, span: Span) -> ColorImage {
 }
 
 /// The spectrogram of a part of what comes out of `node`.
-fn compute_part(graph: &Graph, clips: &Clips, node: u32, span: Span) -> Option<ColorImage> {
+fn compute_part(
+    graph: &Graph,
+    clips: &Clips,
+    node: u32,
+    span: Span,
+    stop: &Stop,
+) -> Option<ColorImage> {
     let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
     let from = (span.start as u64).saturating_sub(WARM_UP);
     let to = (span.start + span.length) as u64 + analysis::WINDOW as u64;
-    let audio = plan.render_part(DEFAULT_SAMPLE_RATE, from, to.min(plan.frames()));
+    let audio = plan.render_part(DEFAULT_SAMPLE_RATE, from, to.min(plan.frames()), stop);
+    if stop.asked() {
+        return None;
+    }
     let start = span.start - from as f64;
     Some(picture(&audio, Span { start, ..span }))
 }
 
-fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind) -> Option<Data> {
+fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind, stop: &Stop) -> Option<Data> {
     let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
     if *kind == NodeKind::Loudness {
-        return Some(measure(&mut plan));
+        return measure(&mut plan, stop);
     }
-    let audio = match ns_media::whole(&mut plan, DEFAULT_SAMPLE_RATE) {
+    let audio = match ns_media::whole(&mut plan, DEFAULT_SAMPLE_RATE, stop) {
         Ok(audio) => audio,
+        Err(MediaError::Cancelled) => return None,
         Err(MediaError::Memory) => return Some(Data::NoMemory),
         Err(_) => return Some(Data::TooLong),
     };
@@ -234,45 +240,42 @@ impl Views {
                 .collect();
             let previous = self.entries.get(&node.id);
             let stale = previous.is_none_or(|entry| {
-                entry.job.is_none()
-                    && (entry.kind != node.kind || !entry.sound.matches(&upstream, &used))
+                let sound = entry.sound.as_ref();
+                entry.kind != node.kind || sound.is_none_or(|s| !s.matches(&upstream, &used))
             });
-            if !stale {
+            let job = previous.and_then(|entry| entry.job.as_ref());
+            if stale && let Some(job) = job {
+                job.outdated(ctx);
+            }
+            if !stale || job.is_some() {
                 if let Some(entry) = self.entries.get_mut(&node.id) {
                     entry.look_closer(node.id, ctx);
                 }
                 continue;
             }
-            let (sender, job) = channel();
             let (shown, detail) = match self.entries.remove(&node.id) {
                 Some(entry) => (entry.shown, entry.detail),
                 None => (None, Detail::default()),
             };
             let sound = Sound::new(&upstream, used.clone());
             let source = Arc::new((upstream, used));
+            let (from, id, kind) = (source.clone(), node.id, node.kind.clone());
+            let job = Job::start(ctx, move |stop| compute(&from.0, &from.1, id, &kind, stop));
             self.entries.insert(
                 node.id,
                 Entry {
-                    source: source.clone(),
+                    source,
                     // The part is that of the picture still shown.
                     detail: Detail {
                         job: None,
                         ..detail
                     },
                     kind: node.kind.clone(),
-                    sound,
+                    sound: Some(sound),
                     job: Some(job),
                     shown,
                 },
             );
-            let (id, kind, ctx) = (node.id, node.kind.clone(), ctx.clone());
-            thread::spawn(move || {
-                if let Some(data) = compute(&source.0, &source.1, id, &kind) {
-                    // Failing to send only means the node is gone.
-                    let _ = sender.send(data);
-                }
-                ctx.request_repaint();
-            });
         }
     }
 
@@ -474,15 +477,20 @@ impl Entry {
     fn look_closer(&mut self, id: u32, ctx: &egui::Context) {
         let detail = &mut self.detail;
         if let Some((span, job)) = &detail.job {
-            match job.try_recv() {
-                Ok(image) => {
+            match job.poll() {
+                Progress::Done(image) => {
                     let name = format!("spectrogram part {id}");
                     let texture = ctx.load_texture(name, image, TextureOptions::LINEAR);
                     detail.shown = Some((*span, texture));
                     detail.job = None;
                 }
-                Err(TryRecvError::Disconnected) => detail.job = None,
-                Err(TryRecvError::Empty) => return,
+                Progress::Stopped | Progress::Failed => detail.job = None,
+                Progress::Working => {
+                    if detail.wanted.is_none_or(|(wanted, _)| wanted != *span) {
+                        job.outdated(ctx);
+                    }
+                    return;
+                }
             }
         }
         let known = detail.shown.as_ref().map(|(span, _)| *span);
@@ -497,16 +505,11 @@ impl Entry {
             ctx.request_repaint_after(Duration::from_secs_f64(left));
             return;
         }
-        let (sender, job) = channel();
-        detail.job = Some((span, job));
-        let (source, ctx) = (self.source.clone(), ctx.clone());
-        thread::spawn(move || {
-            if let Some(image) = compute_part(&source.0, &source.1, id, span) {
-                // Failing to send only means it is no longer looked at.
-                let _ = sender.send(image);
-            }
-            ctx.request_repaint();
+        let source = self.source.clone();
+        let job = Job::start(ctx, move |stop| {
+            compute_part(&source.0, &source.1, id, span, stop)
         });
+        detail.job = Some((span, job));
     }
 }
 
@@ -575,8 +578,8 @@ fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
     let Some(job) = &entry.job else {
         return;
     };
-    match job.try_recv() {
-        Ok(Data::Spectrogram { image, frames }) => {
+    match job.poll() {
+        Progress::Done(Data::Spectrogram { image, frames }) => {
             let texture =
                 ctx.load_texture(format!("spectrogram {id}"), image, TextureOptions::LINEAR);
             entry.shown = Some(Shown::Spectrogram { texture, frames });
@@ -584,12 +587,17 @@ fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
             entry.detail.shown = None;
             entry.job = None;
         }
-        Ok(data) => {
+        Progress::Done(data) => {
             entry.shown = Some(Shown::Data(data));
             entry.job = None;
         }
-        Err(TryRecvError::Disconnected) => entry.job = None,
-        Err(TryRecvError::Empty) => {}
+        Progress::Stopped => {
+            // To be computed, even if the sound is back to what it was.
+            entry.sound = None;
+            entry.job = None;
+        }
+        Progress::Failed => entry.job = None,
+        Progress::Working => {}
     }
 }
 
@@ -862,7 +870,7 @@ fn spectrum(painter: &egui::Painter, rect: Rect, levels: &[f32], colors: Colors)
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::{thread, time::Instant};
 
     use ns_core::{Connection, Node, Port};
 
@@ -957,7 +965,7 @@ mod tests {
         look(&mut views, None);
         assert_eq!(known(&views), None);
         // The part of a sound is that of the whole one.
-        let part = compute_part(&graph, &clips, 1, span).unwrap();
+        let part = compute_part(&graph, &clips, 1, span, &Stop::default()).unwrap();
         let whole = picture(&clips[&0], span);
         assert_eq!(part.pixels, whole.pixels);
     }

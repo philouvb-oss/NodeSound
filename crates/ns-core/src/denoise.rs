@@ -4,7 +4,7 @@ use std::f32::consts::TAU;
 
 use realfft::{RealFftPlanner, num_complex::Complex};
 
-use crate::AudioBuffer;
+use crate::{AudioBuffer, Stop};
 
 const WINDOW: usize = 2048;
 const HOP: usize = WINDOW / 4;
@@ -39,8 +39,9 @@ impl Print {
     }
 }
 
-/// Lowers the noise in the whole sound. Without a print, nothing changes.
-pub fn reduce(audio: &mut AudioBuffer, print: Print) {
+/// Lowers the noise in the whole sound. Without a print, nothing changes. Once
+/// `stop` is asked, the sound is left half done.
+pub fn reduce(audio: &mut AudioBuffer, print: Print, stop: &Stop) {
     let frames = audio.frames();
     let Some((from, to)) = print.frames(frames, audio.sample_rate) else {
         return;
@@ -59,6 +60,9 @@ pub fn reduce(audio: &mut AudioBuffer, print: Print) {
     let starts = (from..=to - WINDOW).step_by(HOP);
     let count = starts.clone().count() as f64;
     for start in starts {
+        if stop.asked() {
+            return;
+        }
         spectra.read(&audio.channels, start as i64);
         spectra.power(&mut power);
         for (noise, &power) in noise.iter_mut().zip(&power) {
@@ -75,6 +79,9 @@ pub fn reduce(audio: &mut AudioBuffer, print: Print) {
     let mut gains = vec![1.0f32; power.len()];
     let mut start = HOP as i64 - WINDOW as i64;
     while start < frames as i64 {
+        if stop.asked() {
+            return;
+        }
         spectra.read(&audio.channels, start);
         spectra.power(&mut power);
         for ((gain, past), (&power, &noise)) in gains
@@ -233,7 +240,7 @@ mod tests {
             sample_rate: RATE,
             channels,
         };
-        reduce(&mut audio, print);
+        reduce(&mut audio, print, &Stop::default());
         audio.channels
     }
 
