@@ -1,13 +1,44 @@
 //! The projects opened or saved last, to open them again from the menu.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use eframe::{Storage, egui};
 use rust_i18n::t;
 
+use crate::job::{Job, Progress, grace};
+
 const KEY: &str = "recent";
 /// The most projects kept.
 const MOST: usize = 10;
+
+enum Present {
+    /// A slow disk did not answer yet.
+    Asked(Job<Vec<bool>>),
+    Known(Vec<bool>),
+}
+
+impl Present {
+    fn ask(paths: &[PathBuf], ctx: &egui::Context) -> Self {
+        let paths = paths.to_vec();
+        let job = Job::start(ctx, move |_| {
+            Some(paths.iter().map(|path| path.is_file()).collect())
+        });
+        Self::Asked(job).look(grace())
+    }
+
+    fn look(self, wait: Duration) -> Self {
+        match self {
+            Self::Asked(job) => match job.wait(wait) {
+                Progress::Done(present) => Self::Known(present),
+                _ => Self::Asked(job),
+            },
+            known => known,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Recent {
@@ -15,7 +46,7 @@ pub struct Recent {
     paths: Vec<PathBuf>,
     /// Which files exist, as seen when the menu was opened, and the last frame
     /// that showed it: a slow disk is not to be asked in every frame.
-    present: Option<(u64, Vec<bool>)>,
+    present: Option<(u64, Present)>,
 }
 
 impl Recent {
@@ -65,11 +96,13 @@ impl Recent {
         let present = self.present.take().filter(|(last, _)| last + 1 >= frame);
         let menu = ui.add_enabled_ui(!self.paths.is_empty(), |ui| {
             ui.menu_button(t!("menu.recent"), |ui| {
-                let present = present.map_or_else(
-                    || self.paths.iter().map(|path| path.is_file()).collect(),
-                    |(_, present)| present,
-                );
-                for (path, &present) in self.paths.iter().zip(&present) {
+                let present = match present {
+                    Some((_, present)) => present.look(Duration::ZERO),
+                    None => Present::ask(&self.paths, ui.ctx()),
+                };
+                for (index, path) in self.paths.iter().enumerate() {
+                    // Until the disk answers, none can be chosen.
+                    let present = matches!(&present, Present::Known(known) if known[index]);
                     let full = path.display().to_string();
                     let button = ui
                         .add_enabled(present, egui::Button::new(self.label(path)))

@@ -1,5 +1,6 @@
 mod app;
 mod batch;
+mod choose;
 mod cli;
 mod clipboard;
 mod collect;

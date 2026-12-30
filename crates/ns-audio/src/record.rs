@@ -423,9 +423,15 @@ impl Recorder {
 
     /// Ends the take, once its file is complete.
     pub fn stop(&self) -> Take {
+        self.end().recv().unwrap_or_default()
+    }
+
+    /// The same without waiting: the take comes once its file is complete, if
+    /// this recorder is kept until then.
+    pub fn end(&self) -> mpsc::Receiver<Take> {
         let (sender, answer) = mpsc::channel();
         self.order(Order::Stop(sender));
-        answer.recv().unwrap_or_default()
+        answer
     }
 
     /// Highest level since the last call, 1 being the most.

@@ -1,7 +1,7 @@
 //! Something computed in a background thread, given up once not needed.
 
 use std::{
-    sync::mpsc::{Receiver, TryRecvError, channel},
+    sync::mpsc::{Receiver, RecvTimeoutError, channel},
     thread,
     time::{Duration, Instant},
 };
@@ -12,6 +12,15 @@ use ns_core::Stop;
 /// How long an outdated computation may still take to finish. While a setting
 /// is moved, short ones are then heard and seen one after the other.
 const PATIENCE: Duration = Duration::from_millis(300);
+
+/// How long the window waits for something that is nearly always quick, such as
+/// writing a project: only a slow disk is told of.
+pub fn grace() -> Duration {
+    #[cfg(test)]
+    return tests::GRACE.get();
+    #[cfg(not(test))]
+    Duration::from_millis(100)
+}
 
 /// Stops when dropped.
 pub struct Job<T> {
@@ -57,11 +66,16 @@ impl<T: Send + 'static> Job<T> {
     }
 
     pub fn poll(&self) -> Progress<T> {
-        match self.receiver.try_recv() {
+        self.wait(Duration::ZERO)
+    }
+
+    /// The same, but waits a little for the end.
+    pub fn wait(&self, time: Duration) -> Progress<T> {
+        match self.receiver.recv_timeout(time) {
             Ok(result) => Progress::Done(result),
-            Err(TryRecvError::Empty) => Progress::Working,
-            Err(TryRecvError::Disconnected) if self.stop.asked() => Progress::Stopped,
-            Err(TryRecvError::Disconnected) => Progress::Failed,
+            Err(RecvTimeoutError::Timeout) => Progress::Working,
+            Err(RecvTimeoutError::Disconnected) if self.stop.asked() => Progress::Stopped,
+            Err(RecvTimeoutError::Disconnected) => Progress::Failed,
         }
     }
 
@@ -84,9 +98,25 @@ impl<T> Drop for Job<T> {
     }
 }
 
+/// Shows that something is on its way.
+pub fn waiting(ui: &mut egui::Ui, text: &str) {
+    ui.horizontal(|ui| {
+        ui.spinner();
+        ui.label(text);
+    });
+}
+
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// Long, so that nothing depends on how busy the computer is; none to
+        /// have a disk look slow.
+        pub static GRACE: Cell<Duration> = const { Cell::new(Duration::from_secs(20)) };
+    }
 
     /// Works until asked to stop.
     fn endless(ctx: &egui::Context) -> (Job<()>, Receiver<()>) {
