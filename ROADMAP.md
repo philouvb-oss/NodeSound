@@ -64,3 +64,8 @@
 - [x] 61. Large window to cut a video
 - [x] 62. Cover taken from a video, colours of high definition videos
 - [x] 63. Template from a music video to an audio file with a cover (v1.1.0)
+- [x] 64. Exports never write over a file of the project
+- [x] 65. "Save as" never replaces a project without asking
+- [x] 66. Sound stays at its time when some is missing in a file
+- [x] 67. Damaged, cut or unreadable files are told
+- [x] 68. Colours of full-range and RGB videos when exporting (v1.1.1)
