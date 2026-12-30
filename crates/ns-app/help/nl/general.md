@@ -82,6 +82,7 @@ De spatiebalk speelt af en pauzeert. De balk onderaan stopt, toont de tijd en la
 - Ctrl+Z maakt ongedaan, Ctrl+Shift+Z of Ctrl+Y doet opnieuw. Een hele sleepbeweging telt als één wijziging.
 - Ctrl+N nieuw project, Ctrl+O openen, Ctrl+S opslaan.
 - Nog niet opgeslagen wijzigingen worden om de paar seconden apart gekopieerd. Als NodeSound of de computer plots stopt, biedt de volgende start aan ze te herstellen.
+- Heeft een ander venster of programma het project intussen gewijzigd, bijvoorbeeld in een gesynchroniseerde map, dan vraagt NodeSound het voordat het wordt vervangen. Sla uw versie onder een andere naam op om beide te bekijken.
 - Als NodeSound door een fout stopt, toont de volgende start een rapport ervan. Help > Foutenlogboek toont op elk moment de laatste tien, ook van mislukte exports. Er wordt niets verstuurd: kopieer een rapport om het door te geven. Uw naam wordt uit de paden gehaald, de namen van uw bestanden niet.
 - Bestand > Recent project openen toont de laatste tien geopende of opgeslagen projecten. Een grijs project is verplaatst of verwijderd, of de schijf is niet aangesloten.
 - Een project (.nsound) bewaart de paden van uw bestanden, niet de bestanden zelf. Verplaats of kopieer ze samen met het project, in dezelfde mappen, en het vindt ze terug.

@@ -22,7 +22,7 @@ pub use graph::{
 };
 pub use info::{Chapter, Info};
 pub use project::{
-    ProjectError, from_text, load, load_backup, numbered, save, save_backup, to_text,
+    ProjectError, Stamp, from_text, load, load_backup, numbered, save, save_backup, stamp, to_text,
 };
 pub use replace::replace;
 pub use transport::Transport;
