@@ -16,7 +16,7 @@ use ns_media::{
 };
 use rust_i18n::t;
 
-use crate::{crash, format::duration};
+use crate::{crash, files, format::duration};
 
 /// Of the name offered for a file, in characters: systems take 255 bytes.
 const LONGEST_NAME: usize = 60;
@@ -519,26 +519,14 @@ fn choose_file(
         dialog = dialog.set_directory(directory);
     }
     let chosen = dialog.save_file()?;
-    let path = with_extension(chosen.clone(), target);
-    // The dialog only asked about replacing the name that was typed.
-    Some(if path != chosen && path.exists() {
-        Err(t!("export.exists", path = path.display()).into_owned())
-    } else if ns_media::uses(graph, &path) {
-        Err(t!("export.same_file", path = path.display()).into_owned())
-    } else {
-        Ok(path)
-    })
-}
-
-/// Appends the extension of the format when the name does not have it.
-fn with_extension(path: PathBuf, target: Target) -> PathBuf {
-    if target.names(&path) {
-        return path;
-    }
-    let mut name = path.into_os_string();
-    name.push(".");
-    name.push(target.extension());
-    name.into()
+    let named = target.names(&chosen);
+    Some(files::complete(chosen, extension, named).and_then(|path| {
+        if ns_media::uses(graph, &path) {
+            Err(t!("export.same_file", path = path.display()).into_owned())
+        } else {
+            Ok(path)
+        }
+    }))
 }
 
 #[cfg(test)]
@@ -571,11 +559,15 @@ mod tests {
 
     #[test]
     fn completes_file_names() {
-        let complete = |name: &str| with_extension(name.into(), Target::Audio(Format::Flac));
-        assert_eq!(complete("song"), PathBuf::from("song.flac"));
-        assert_eq!(complete("take.2"), PathBuf::from("take.2.flac"));
-        assert_eq!(complete("Song.FLAC"), PathBuf::from("Song.FLAC"));
-        let video = with_extension("clip.mov".into(), Target::Video(VideoFormat::Mp4));
+        let complete = |name: &str, target: Target| {
+            let named = target.names(Path::new(name));
+            files::complete(name.into(), target.extension(), named).unwrap()
+        };
+        let flac = |name| complete(name, Target::Audio(Format::Flac));
+        assert_eq!(flac("song"), PathBuf::from("song.flac"));
+        assert_eq!(flac("take.2"), PathBuf::from("take.2.flac"));
+        assert_eq!(flac("Song.FLAC"), PathBuf::from("Song.FLAC"));
+        let video = complete("clip.mov", Target::Video(VideoFormat::Mp4));
         assert_eq!(video, PathBuf::from("clip.mov.mp4"));
     }
 
