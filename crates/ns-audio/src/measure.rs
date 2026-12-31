@@ -169,13 +169,10 @@ mod tests {
         let microphones = crate::microphones().unwrap();
         let preferred = microphones.iter().find(|m| m.preferred);
         let preferred = preferred.expect("a microphone");
-        // As the program asks: a busy computer may miss some beeps.
-        let heard = (1..=3).any(|_| {
-            let found = measure(preferred, RATE).unwrap();
-            println!("{}: {found:?}", preferred.id);
-            found.is_some()
-        });
-        assert!(heard);
+        let found = measure(preferred, RATE).unwrap();
+        println!("{}: {found:?}", preferred.id);
+        let late = found.expect("the beeps");
+        assert!(late.abs() < 0.2, "{late}");
     }
 
     #[test]
