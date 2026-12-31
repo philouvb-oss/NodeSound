@@ -179,7 +179,7 @@ mod tests {
 
     use super::*;
 
-    /// Needs a sound card: `cargo test -p ns-audio -- --ignored`.
+    /// Needs a sound card: `cargo test -p ns-audio silence -- --ignored`.
     #[test]
     #[ignore = "needs an audio device"]
     fn plays_silence_to_the_end() {

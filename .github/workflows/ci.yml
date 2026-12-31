@@ -32,6 +32,40 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
 
+  # Playback and recording, on a virtual output that a virtual microphone hears.
+  audio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install PipeWire
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev \
+            dbus pipewire pipewire-pulse wireplumber pulseaudio-utils
+      - name: Install Rust
+        run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo test -p ns-audio --locked --no-run
+      - name: Play and record
+        run: |
+          export XDG_RUNTIME_DIR=$(mktemp -d)
+          cat > "$RUNNER_TEMP/play.sh" <<'END'
+          pipewire & wireplumber & pipewire-pulse &
+          timeout 20 bash -c 'until pactl info; do sleep 0.5; done'
+          pactl load-module module-null-sink sink_name=virtual rate=48000 channels=2
+          # Not the monitor itself, which NodeSound does not offer.
+          pactl load-module module-remap-source source_name=microphone master=virtual.monitor
+          sleep 1
+          pactl set-default-sink virtual
+          pactl set-default-source microphone
+          pactl info
+          # The first sound of a new server is late: silence goes first.
+          timeout 60 cargo test -p ns-audio --locked silence -- --ignored --nocapture
+          timeout 120 cargo test -p ns-audio --locked hears -- --ignored --nocapture
+          END
+          dbus-run-session -- bash -e "$RUNNER_TEMP/play.sh"
+
   # The oldest Rust that Cargo.toml promises.
   minimum:
     runs-on: ubuntu-24.04
