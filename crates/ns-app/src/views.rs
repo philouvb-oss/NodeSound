@@ -111,6 +111,8 @@ struct Entry {
     kind: NodeKind,
     /// The input of the newest computation. None if it was stopped.
     sound: Option<Sound>,
+    /// That input was still the right one at the last update.
+    current: bool,
     job: Option<Job<Data>>,
     shown: Option<Shown>,
 }
@@ -118,6 +120,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Views {
     entries: HashMap<u32, Entry>,
+    /// What the last update was given.
+    last: Option<Sound>,
     analyzer: analysis::Analyzer,
     /// The views that show a part of their sound.
     zooms: HashMap<u32, Zoom>,
@@ -235,9 +239,19 @@ impl Views {
         self.entries
             .retain(|id, _| graph.nodes.iter().any(|n| n.id == *id && is_view(&n.kind)));
         self.zooms.retain(|id, _| self.entries.contains_key(id));
+        // Finding what each view depends on takes long in large graphs: not in
+        // each frame.
+        let same = self.last.as_ref().is_some_and(|l| l.matches(graph, clips));
+        if !same {
+            self.last = Some(Sound::new(graph, clips.clone()));
+        }
         for node in graph.nodes.iter().filter(|n| is_view(&n.kind)) {
             if let Some(entry) = self.entries.get_mut(&node.id) {
                 poll(entry, node.id, ctx);
+                if same && entry.current && entry.sound.is_some() {
+                    entry.look_closer(node.id, ctx);
+                    continue;
+                }
             }
             let upstream = graph.upstream(node.id);
             let used: Clips = clips
@@ -256,6 +270,7 @@ impl Views {
             }
             if !stale || job.is_some() {
                 if let Some(entry) = self.entries.get_mut(&node.id) {
+                    entry.current = !stale;
                     entry.look_closer(node.id, ctx);
                 }
                 continue;
@@ -279,6 +294,7 @@ impl Views {
                     },
                     kind: node.kind.clone(),
                     sound: Some(sound),
+                    current: true,
                     job: Some(job),
                     shown,
                 },
@@ -989,6 +1005,37 @@ mod tests {
         ));
         views.update(&Graph::default(), &Clips::new(), &ctx);
         assert!(views.entries.is_empty());
+    }
+
+    #[test]
+    fn a_sound_changed_while_computing_is_not_forgotten() {
+        let ctx = egui::Context::default();
+        let mut views = Views::default();
+        let (graph, first) = graph(NodeKind::Waveform);
+        let clip = |frames| {
+            Clips::from([(
+                0,
+                Arc::new(AudioBuffer {
+                    sample_rate: DEFAULT_SAMPLE_RATE,
+                    channels: vec![vec![0.5; frames]],
+                }),
+            )])
+        };
+        let frames = |views: &Views| match &views.entries[&1].shown {
+            Some(Shown::Data(Data::Waveform(peaks))) => peaks.frames(),
+            _ => 0,
+        };
+        wait(&mut views, &graph, &first, &ctx);
+        assert_eq!(frames(&views), 9_600);
+        // The first one is still computed when the second one comes.
+        views.update(&graph, &clip(4_800_000), &ctx);
+        let last = clip(2_400);
+        views.update(&graph, &last, &ctx);
+        wait(&mut views, &graph, &last, &ctx);
+        assert_eq!(frames(&views), 2_400);
+        // Nothing is computed again when nothing changes.
+        views.update(&graph, &last, &ctx);
+        assert!(views.entries[&1].job.is_none());
     }
 
     /// Clicks under the message, as in the window.
