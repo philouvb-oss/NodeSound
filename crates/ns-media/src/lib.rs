@@ -101,6 +101,9 @@ pub enum MediaError {
     Interrupted(std::io::Error),
     #[error("cancelled")]
     Cancelled,
+    /// The details are in the error log.
+    #[error("the work stopped because of an internal error")]
+    Internal,
 }
 
 impl MediaError {

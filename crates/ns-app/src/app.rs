@@ -1754,7 +1754,7 @@ impl App {
                 views: &mut self.views,
                 videos: &mut self.videos,
                 playback: &self.playback,
-                stretches: &self.stretches,
+                stretches: &mut self.stretches,
                 colors: self.theme.colors(&ctx),
                 seek: None,
                 to_global: TSTransform::IDENTITY,

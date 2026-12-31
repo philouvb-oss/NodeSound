@@ -1934,3 +1934,18 @@ export.high_rate:
   en: "NodeSound works at 48 kHz: a higher rate makes a larger file, not a better one."
   fr: "NodeSound travaille en 48 kHz : une fréquence plus haute donne un fichier plus gros, pas meilleur."
   nl: "NodeSound werkt op 48 kHz: een hogere frequentie geeft een groter bestand, geen beter."
+
+error.retry:
+  en: "Try again"
+  fr: "Réessayer"
+  nl: "Opnieuw proberen"
+
+error.internal:
+  en: "An internal error stopped the reading. The details are in Help > Error log."
+  fr: "Une erreur interne a arrêté la lecture. Les détails sont dans Aide > Journal d’erreurs."
+  nl: "Een interne fout stopte het lezen. De details staan in Help > Foutenlogboek."
+
+view.failed:
+  en: "This view could not be computed"
+  fr: "Cette vue n’a pas pu être calculée"
+  nl: "Deze weergave kon niet worden berekend"

@@ -63,6 +63,14 @@ impl Stretches {
         normalization.filter(|_| entry.state == Rendering::Ready)
     }
 
+    /// Has a node computed again, though nothing changed: there may be more
+    /// memory now.
+    pub fn retry(&mut self, node: u32) {
+        if let Some(entry) = self.entries.get_mut(&node) {
+            entry.sound = None;
+        }
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
     }
@@ -215,6 +223,12 @@ mod tests {
         stretches.retain(&graph);
         stretches.update(&graph, &mut Clips::new(), &ctx);
         assert_eq!(stretches.state(0), Rendering::Ready);
+        // After a failure, only on demand.
+        stretches.entries.get_mut(&0).unwrap().state = Rendering::NoMemory;
+        stretches.update(&graph, &mut Clips::new(), &ctx);
+        assert_eq!(stretches.state(0), Rendering::NoMemory);
+        stretches.retry(0);
+        assert!(wait(&graph, &mut stretches).contains_key(&0));
         stretches.retain(&Graph::default());
         assert!(stretches.entries.is_empty());
     }
