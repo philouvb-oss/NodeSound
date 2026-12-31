@@ -8,6 +8,7 @@ mod convert;
 mod cover;
 mod crash;
 mod cutter;
+mod errors;
 mod export;
 mod files;
 mod format;

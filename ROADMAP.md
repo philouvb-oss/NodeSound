@@ -81,3 +81,13 @@
 - [x] 78. Copying a video tells what it computes first, and can be cancelled meanwhile
 - [x] 79. The window keeps answering while a slow disk or a choice of file is waited for
 - [x] 80. 16-bit exports are dithered, and the window tells that rates over 48 kHz add nothing (v1.1.2)
+- [x] 81. Absurd settings in a project file are brought back to the limits of the interface
+- [x] 82. Failures of files, views and computed nodes are told, with a button to try again
+- [x] 83. Errors in the language of the interface, and names of files that cannot be used are told
+- [x] 84. Unreadable recovery copies are told, and kept
+- [x] 85. Playback commands are never lost, and a sound card that no longer answers is told
+- [x] 86. Moving a setting during playback no longer clicks
+- [x] 87. MKV and WebM videos end with their pictures
+- [x] 88. Projects open with a double click
+- [x] 89. Less work in each frame for graphs with many views
+- [x] 90. The AppImage is attested, and playback and recording are tested in CI (v1.1.3)

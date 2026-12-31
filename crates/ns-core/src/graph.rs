@@ -4,10 +4,19 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Info;
+use crate::{Info, synth::MAX_DURATION};
 
 /// Most inputs a mixer or a concatenation can have.
 pub const MAX_INPUTS: usize = 16;
+/// Longest fade or cut, in seconds.
+pub const MAX_TIME: f64 = 36_000.0;
+/// Longest crossfade, in seconds.
+pub const MAX_CROSSFADE: f64 = 60.0;
+/// Longest silence added, in seconds.
+pub const MAX_OFFSET: f64 = 3_600.0;
+/// Most repetitions, and longest loop in seconds.
+pub const MAX_LOOPS: u32 = 1_000;
+pub const MAX_LOOP: f64 = 3_600.0;
 
 fn two() -> usize {
     2
@@ -388,6 +397,38 @@ impl NodeKind {
         }
     }
 
+    /// Brings the settings that decide how long the sound lasts back to what the
+    /// interface allows: a file may say anything, and the longest sounds would
+    /// fill the disk. The engine takes care of the others.
+    fn limit(&mut self) {
+        let within = |most: f64, times: &mut [&mut f64]| {
+            for time in times {
+                **time = time.clamp(0.0, most);
+            }
+        };
+        match self {
+            Self::Offset { before, after } => within(MAX_OFFSET, &mut [before, after]),
+            Self::Loop {
+                times,
+                seconds,
+                crossfade,
+                ..
+            } => {
+                *times = (*times).min(MAX_LOOPS);
+                within(MAX_LOOP, &mut [seconds]);
+                within(MAX_CROSSFADE, &mut [crossfade]);
+            }
+            Self::Concat { crossfade, .. } => within(MAX_CROSSFADE, &mut [crossfade]),
+            Self::Fade { fade_in, fade_out } => within(MAX_TIME, &mut [fade_in, fade_out]),
+            Self::Trim { head, tail } => within(MAX_TIME, &mut [head, tail]),
+            Self::Denoise { from, to, .. } => within(MAX_TIME, &mut [from, to]),
+            Self::Oscillator { duration, .. } | Self::Noise { duration, .. } => {
+                within(MAX_DURATION, &mut [duration]);
+            }
+            _ => {}
+        }
+    }
+
     /// Whether the node cannot work as the sound goes: what feeds it is
     /// rendered and transformed whole beforehand, and the engine reads the
     /// result as it reads a file.
@@ -626,6 +667,13 @@ impl Graph {
             .collect();
         nodes.sort_unstable();
         nodes.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Brings back absurd settings read from a file.
+    pub(crate) fn limit(&mut self) {
+        for node in &mut self.nodes {
+            node.kind.limit();
+        }
     }
 
     /// Checks that the graph can be processed.

@@ -57,6 +57,8 @@ enum Data {
     },
     TooLong,
     NoMemory,
+    /// By an internal error, or a graph that is too complex.
+    Failed,
 }
 
 enum Shown {
@@ -90,6 +92,8 @@ struct Detail {
     wanted: Option<(Span, f64)>,
     job: Option<(Span, Job<ColorImage>)>,
     shown: Option<(Span, TextureHandle)>,
+    /// It could not be computed: not to be tried again and again.
+    failed: Option<Span>,
 }
 
 /// A view that does not show the whole sound.
@@ -107,6 +111,8 @@ struct Entry {
     kind: NodeKind,
     /// The input of the newest computation. None if it was stopped.
     sound: Option<Sound>,
+    /// That input was still the right one at the last update.
+    current: bool,
     job: Option<Job<Data>>,
     shown: Option<Shown>,
 }
@@ -114,6 +120,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Views {
     entries: HashMap<u32, Entry>,
+    /// What the last update was given.
+    last: Option<Sound>,
     analyzer: analysis::Analyzer,
     /// The views that show a part of their sound.
     zooms: HashMap<u32, Zoom>,
@@ -192,8 +200,11 @@ fn compute_part(
     Some(picture(&audio, Span { start, ..span }))
 }
 
+/// Nothing only if asked to stop.
 fn compute(graph: &Graph, clips: &Clips, node: u32, kind: &NodeKind, stop: &Stop) -> Option<Data> {
-    let mut plan = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node).ok()?;
+    let Ok(mut plan) = Plan::probe(graph, clips, DEFAULT_SAMPLE_RATE, node) else {
+        return Some(Data::Failed);
+    };
     if *kind == NodeKind::Loudness {
         return measure(&mut plan, stop);
     }
@@ -228,9 +239,19 @@ impl Views {
         self.entries
             .retain(|id, _| graph.nodes.iter().any(|n| n.id == *id && is_view(&n.kind)));
         self.zooms.retain(|id, _| self.entries.contains_key(id));
+        // Finding what each view depends on takes long in large graphs: not in
+        // each frame.
+        let same = self.last.as_ref().is_some_and(|l| l.matches(graph, clips));
+        if !same {
+            self.last = Some(Sound::new(graph, clips.clone()));
+        }
         for node in graph.nodes.iter().filter(|n| is_view(&n.kind)) {
             if let Some(entry) = self.entries.get_mut(&node.id) {
                 poll(entry, node.id, ctx);
+                if same && entry.current && entry.sound.is_some() {
+                    entry.look_closer(node.id, ctx);
+                    continue;
+                }
             }
             let upstream = graph.upstream(node.id);
             let used: Clips = clips
@@ -249,6 +270,7 @@ impl Views {
             }
             if !stale || job.is_some() {
                 if let Some(entry) = self.entries.get_mut(&node.id) {
+                    entry.current = !stale;
                     entry.look_closer(node.id, ctx);
                 }
                 continue;
@@ -272,10 +294,19 @@ impl Views {
                     },
                     kind: node.kind.clone(),
                     sound: Some(sound),
+                    current: true,
                     job: Some(job),
                     shown,
                 },
             );
+        }
+    }
+
+    /// Has the view of node `id` computed again, though nothing changed.
+    fn retry(&mut self, id: u32) {
+        if let Some(entry) = self.entries.get_mut(&id) {
+            entry.sound = None;
+            entry.shown = None;
         }
     }
 
@@ -397,9 +428,32 @@ impl Views {
             message(t!("view.computing"));
             return None;
         };
+        let failure = match shown {
+            Shown::Data(Data::NoMemory) => Some(t!("error.memory")),
+            Shown::Data(Data::Failed) => Some(t!("view.failed")),
+            _ => None,
+        };
+        if let Some(failure) = failure {
+            // The text over the button, in the lowest of the views too.
+            let [mut above, mut below] = [rect; 2];
+            below.min.y = rect.center().y + 4.0;
+            below.max.y = below.min.y + 20.0;
+            above.max.y = below.min.y - 2.0;
+            self::message(&painter, above, failure, colors);
+            // Apart, not to move what follows.
+            let mut place = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(below)
+                    .layout(egui::Layout::top_down(egui::Align::Center)),
+            );
+            if place.small_button(t!("error.retry")).clicked() {
+                self.retry(id);
+                ui.ctx().request_repaint();
+            }
+            return None;
+        }
         match (shown, looked) {
             (Shown::Data(Data::TooLong), _) => message(t!("view.too_long")),
-            (Shown::Data(Data::NoMemory), _) => message(t!("error.memory")),
             (Shown::Data(Data::Waveform(peaks)), Some((_, span))) => {
                 let peaks = peaks.columns(span.start, span.length, WAVEFORM_COLUMNS);
                 let peaks = both_sides(peaks);
@@ -433,8 +487,8 @@ impl Views {
                     spectrum(&painter, rect, levels.as_deref().unwrap_or(&[]), colors);
                 }
             }
-            // Turned into a texture when received.
-            (Shown::Data(Data::Spectrogram { .. }), _) => {}
+            // Turned into a texture when received; and told above.
+            (Shown::Data(Data::Spectrogram { .. } | Data::NoMemory | Data::Failed), _) => {}
             // Without sound so far: its file may just have been loaded.
             (_, None) => message(if entry.is_some_and(|e| e.job.is_some()) {
                 t!("view.computing")
@@ -482,9 +536,14 @@ impl Entry {
                     let name = format!("spectrogram part {id}");
                     let texture = ctx.load_texture(name, image, TextureOptions::LINEAR);
                     detail.shown = Some((*span, texture));
+                    detail.failed = None;
                     detail.job = None;
                 }
-                Progress::Stopped | Progress::Failed => detail.job = None,
+                Progress::Stopped => detail.job = None,
+                Progress::Failed => {
+                    detail.failed = Some(*span);
+                    detail.job = None;
+                }
                 Progress::Working => {
                     if detail.wanted.is_none_or(|(wanted, _)| wanted != *span) {
                         job.outdated(ctx);
@@ -494,7 +553,10 @@ impl Entry {
             }
         }
         let known = detail.shown.as_ref().map(|(span, _)| *span);
-        let Some((span, since)) = detail.wanted.filter(|(span, _)| Some(*span) != known) else {
+        let Some((span, since)) = detail
+            .wanted
+            .filter(|(span, _)| ![known, detail.failed].contains(&Some(*span)))
+        else {
             return;
         };
         if self.job.is_some() || self.kind != NodeKind::Spectrogram {
@@ -565,13 +627,16 @@ fn background(ui: &mut Ui, kind: &NodeKind, colors: Colors) -> (egui::Response, 
 }
 
 fn message(painter: &egui::Painter, rect: Rect, text: std::borrow::Cow<'_, str>, colors: Colors) {
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        text,
+    let mut job = egui::text::LayoutJob::simple(
+        text.into_owned(),
         FontId::proportional(11.0),
         colors.text,
+        rect.width() - 12.0,
     );
+    job.halign = egui::Align::Center;
+    let galley = painter.layout_job(job);
+    let top = rect.center().y - galley.size().y / 2.0;
+    painter.galley(pos2(rect.center().x, top), galley, colors.text);
 }
 
 fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
@@ -596,7 +661,10 @@ fn poll(entry: &mut Entry, id: u32, ctx: &egui::Context) {
             entry.sound = None;
             entry.job = None;
         }
-        Progress::Failed => entry.job = None,
+        Progress::Failed => {
+            entry.shown = Some(Shown::Data(Data::Failed));
+            entry.job = None;
+        }
         Progress::Working => {}
     }
 }
@@ -937,6 +1005,98 @@ mod tests {
         ));
         views.update(&Graph::default(), &Clips::new(), &ctx);
         assert!(views.entries.is_empty());
+    }
+
+    #[test]
+    fn a_sound_changed_while_computing_is_not_forgotten() {
+        let ctx = egui::Context::default();
+        let mut views = Views::default();
+        let (graph, first) = graph(NodeKind::Waveform);
+        let clip = |frames| {
+            Clips::from([(
+                0,
+                Arc::new(AudioBuffer {
+                    sample_rate: DEFAULT_SAMPLE_RATE,
+                    channels: vec![vec![0.5; frames]],
+                }),
+            )])
+        };
+        let frames = |views: &Views| match &views.entries[&1].shown {
+            Some(Shown::Data(Data::Waveform(peaks))) => peaks.frames(),
+            _ => 0,
+        };
+        wait(&mut views, &graph, &first, &ctx);
+        assert_eq!(frames(&views), 9_600);
+        // The first one is still computed when the second one comes.
+        views.update(&graph, &clip(4_800_000), &ctx);
+        let last = clip(2_400);
+        views.update(&graph, &last, &ctx);
+        wait(&mut views, &graph, &last, &ctx);
+        assert_eq!(frames(&views), 2_400);
+        // Nothing is computed again when nothing changes.
+        views.update(&graph, &last, &ctx);
+        assert!(views.entries[&1].job.is_none());
+    }
+
+    /// Clicks under the message, as in the window.
+    fn click_retry(views: &mut Views, ctx: &egui::Context) {
+        let mut at = Pos2::ZERO;
+        let mut frame = |events| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let top = ui.cursor().min;
+                views.show(ui, 1, &NodeKind::Waveform, 0, Colors::DARK);
+                // The view keeps its size.
+                let height = ui.min_rect().height();
+                assert!((height - 100.0 - SCALE_HEIGHT).abs() < 1.0, "{height}");
+                at = top + vec2(WIDTH / 2.0, (100.0 + SCALE_HEIGHT) / 2.0 + 12.0);
+            });
+            output.textures_delta.clear();
+            at
+        };
+        let at = frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(at)]);
+        for pressed in [true, false] {
+            frame(vec![egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        assert!(views.entries[&1].shown.is_none(), "not clicked");
+    }
+
+    #[test]
+    fn a_failure_is_told_and_can_be_tried_again() {
+        let ctx = egui::Context::default();
+        let (mut graph, clips) = graph(NodeKind::Waveform);
+        let mut views = Views::default();
+        wait(&mut views, &graph, &clips, &ctx);
+        // The thread stopped without a result.
+        let entry = views.entries.get_mut(&1).unwrap();
+        entry.job = Some(Job::start(&ctx, |_| None));
+        wait(&mut views, &graph, &clips, &ctx);
+        let failed = |views: &Views| {
+            let shown = &views.entries[&1].shown;
+            matches!(shown, Some(Shown::Data(Data::Failed)))
+        };
+        assert!(failed(&views));
+        // Not by itself, then on demand.
+        wait(&mut views, &graph, &clips, &ctx);
+        assert!(failed(&views));
+        click_retry(&mut views, &ctx);
+        wait(&mut views, &graph, &clips, &ctx);
+        assert!(views.entries[&1].shown.is_some() && !failed(&views));
+        // Something that cannot be prepared fails too.
+        graph.connections.push(graph.connections[0]);
+        let stop = Stop::default();
+        let data = compute(&graph, &clips, 1, &NodeKind::Waveform, &stop);
+        assert!(matches!(data, Some(Data::Failed)));
     }
 
     #[test]

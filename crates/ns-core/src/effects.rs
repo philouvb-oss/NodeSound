@@ -34,17 +34,8 @@ fn from_decibels(decibels: f32) -> f32 {
     10f32.powf(decibels / 20.0)
 }
 
-/// Second order filter, after the Audio EQ Cookbook by Robert Bristow-Johnson.
-#[derive(Clone)]
-pub struct Biquad {
-    /// `b0, b1, b2, a1, a2`, with `a0` already divided out.
-    coefficients: [f32; 5],
-    /// Memory of each channel.
-    state: [[f32; 2]; 2],
-}
-
-/// Shape of one band.
-#[derive(Clone, Copy)]
+/// Kind of one band.
+#[derive(Clone, Copy, PartialEq)]
 enum Band {
     Filter(FilterMode),
     Peak(f32),
@@ -52,13 +43,31 @@ enum Band {
     HighShelf(f32),
 }
 
-impl Biquad {
+/// The settings of a filter.
+#[derive(Clone, Copy, PartialEq)]
+struct Shape {
+    band: Band,
+    hertz: f32,
+    q: f32,
+}
+
+impl Shape {
     fn new(band: Band, hertz: f32, q: f32, sample_rate: u32) -> Self {
+        Self {
+            band,
+            hertz: hertz.clamp(10.0, sample_rate as f32 * 0.45),
+            q: q.clamp(0.1, 20.0),
+        }
+    }
+
+    /// `b0, b1, b2, a1, a2`, with `a0` already divided out. After the Audio EQ
+    /// Cookbook by Robert Bristow-Johnson.
+    fn coefficients(&self, sample_rate: u32) -> [f32; 5] {
         let rate = sample_rate as f32;
-        let angle = TAU * hertz.clamp(10.0, rate * 0.45) / rate;
+        let angle = TAU * self.hertz / rate;
         let (sin, cos) = angle.sin_cos();
-        let alpha = sin / (2.0 * q.clamp(0.1, 20.0));
-        let [b0, b1, b2, a0, a1, a2] = match band {
+        let alpha = sin / (2.0 * self.q);
+        let [b0, b1, b2, a0, a1, a2] = match self.band {
             Band::Filter(mode) => {
                 let [b0, b1, b2] = match mode {
                     FilterMode::LowPass => [(1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0],
@@ -83,7 +92,7 @@ impl Biquad {
                 let a = 10f32.powf(db / 40.0);
                 let root = 2.0 * a.sqrt() * alpha;
                 // The high shelf mirrors the low one.
-                let sign = if matches!(band, Band::LowShelf(_)) {
+                let sign = if matches!(self.band, Band::LowShelf(_)) {
                     1.0
                 } else {
                     -1.0
@@ -99,16 +108,77 @@ impl Biquad {
                 ]
             }
         };
+        [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+    }
+
+    /// On the way to `other`: 0 is this one, 1 the other.
+    fn towards(&self, other: &Self, way: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * way;
+        // In octaves, as they are heard.
+        let ratio = |a: f32, b: f32| a * (b / a).powf(way);
         Self {
-            coefficients: [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0],
+            band: match (self.band, other.band) {
+                (Band::Peak(a), Band::Peak(b)) => Band::Peak(mix(a, b)),
+                (Band::LowShelf(a), Band::LowShelf(b)) => Band::LowShelf(mix(a, b)),
+                (Band::HighShelf(a), Band::HighShelf(b)) => Band::HighShelf(mix(a, b)),
+                (_, band) => band,
+            },
+            hertz: ratio(self.hertz, other.hertz),
+            q: ratio(self.q, other.q),
+        }
+    }
+}
+
+/// Second order filter.
+pub struct Biquad {
+    shape: Shape,
+    /// Those of `shape`.
+    coefficients: [f32; 5],
+    /// What it was before the last change of a setting.
+    before: Shape,
+    /// How far each channel has gone from `before` to `shape`, up to 1.
+    change: [Glide; 2],
+    sample_rate: u32,
+    /// Memory of each channel.
+    state: [[f32; 2]; 2],
+}
+
+impl Biquad {
+    fn new(band: Band, hertz: f32, q: f32, sample_rate: u32) -> Self {
+        let shape = Shape::new(band, hertz, q, sample_rate);
+        let samples = RAMP_SECONDS * sample_rate as f32;
+        Self {
+            shape,
+            coefficients: shape.coefficients(sample_rate),
+            before: shape,
+            change: [0, 1].map(|_| Glide::new(1.0, 1.0, samples)),
+            sample_rate,
             state: [[0.0; 2]; 2],
         }
     }
 
+    /// Changes at once what a control moves.
+    fn set(&mut self, band: Band, hertz: f32, q: f32) {
+        self.shape = Shape::new(band, hertz, q, self.sample_rate);
+        self.coefficients = self.shape.coefficients(self.sample_rate);
+    }
+
     fn process(&mut self, channel: usize, samples: &mut [f32]) {
-        let [b0, b1, b2, a1, a2] = self.coefficients;
+        let mut coefficients = self.coefficients;
         let [mut first, mut second] = self.state[channel];
+        let mut changing = self.change[channel].value < 1.0;
         for sample in samples {
+            if changing {
+                self.change[channel].next();
+                changing = self.change[channel].value < 1.0;
+                // Computed for every sample: larger steps are heard.
+                coefficients = if changing {
+                    self.heard(channel).coefficients(self.sample_rate)
+                } else {
+                    self.coefficients
+                };
+            }
+            let [b0, b1, b2, a1, a2] = coefficients;
             let input = *sample;
             let output = b0 * input + first;
             first = flush(b1 * input - a1 * output + second);
@@ -116,6 +186,31 @@ impl Biquad {
             *sample = output;
         }
         self.state[channel] = [first, second];
+    }
+
+    /// The settings in use, maybe on their way to the new ones.
+    fn heard(&self, channel: usize) -> Shape {
+        let done = self.change[channel].value;
+        if done >= 1.0 {
+            return self.shape;
+        }
+        // Leaves and arrives slowly.
+        let way = done * done * (3.0 - 2.0 * done);
+        self.before.towards(&self.shape, way)
+    }
+
+    /// Goes on from `old`, little by little if it had other settings.
+    fn take_memory(&mut self, old: &Self, same_settings: bool) {
+        self.state = old.state;
+        if same_settings {
+            self.before = old.before;
+            for (new, old) in self.change.iter_mut().zip(&old.change) {
+                new.take_memory(old);
+            }
+        } else {
+            self.before = old.heard(0);
+            self.change.iter_mut().for_each(|change| change.value = 0.0);
+        }
     }
 }
 
@@ -154,6 +249,58 @@ impl Glide {
     }
 }
 
+/// Goes on from the last value of a level that is computed anew with other
+/// settings: the difference fades away.
+pub(crate) struct Bridge {
+    last: Option<f32>,
+    /// The next value is the first with new settings.
+    joining: bool,
+    /// What is left of the difference.
+    left: f32,
+    step: f32,
+    /// Time taken, in samples.
+    samples: f32,
+}
+
+impl Bridge {
+    pub(crate) fn new(sample_rate: u32) -> Self {
+        Self {
+            last: None,
+            joining: false,
+            left: 0.0,
+            step: 0.0,
+            samples: RAMP_SECONDS * sample_rate as f32,
+        }
+    }
+
+    /// The level to use instead of `value`: the same if no setting moved.
+    pub(crate) fn cross(&mut self, value: f32) -> f32 {
+        if std::mem::take(&mut self.joining)
+            && let Some(last) = self.last
+        {
+            self.left = last - value;
+            self.step = self.left.abs() / self.samples;
+        }
+        let level = if self.left == 0.0 {
+            value
+        } else {
+            self.left -= self.left.clamp(-self.step, self.step);
+            value + self.left
+        };
+        self.last = Some(level);
+        level
+    }
+
+    pub(crate) fn reset(&mut self) {
+        (self.last, self.joining, self.left) = (None, false, 0.0);
+    }
+
+    pub(crate) fn take_memory(&mut self, old: &Self, same_settings: bool) {
+        (self.last, self.left, self.step) = (old.last, old.left, old.step);
+        self.joining = old.joining || !same_settings;
+    }
+}
+
 /// Lets the sound into an effect that repeats it. Closed around a cut, else
 /// the cut would be heard again in the echoes.
 struct Entry([Glide; 2]);
@@ -185,6 +332,8 @@ pub struct Compressor {
     attack: f32,
     release: f32,
     makeup: Glide,
+    /// For the threshold and the slope.
+    bridge: Bridge,
     /// Level followed, linear.
     envelope: f32,
 }
@@ -205,7 +354,8 @@ impl Compressor {
                 from_decibels(-over * self.slope)
             } else {
                 1.0
-            } * self.makeup.next();
+            };
+            let gain = self.bridge.cross(gain) * self.makeup.next();
             *a *= gain;
             *b *= gain;
         }
@@ -383,7 +533,6 @@ pub struct DeEsser {
     release: f32,
     /// Level of the highs, linear.
     envelope: f32,
-    sample_rate: u32,
 }
 
 impl DeEsser {
@@ -418,13 +567,8 @@ impl DeEsser {
             }
             let over = 20.0 * self.envelope.log10() - self.threshold;
             let band = Band::HighShelf(-over.clamp(0.0, self.reduction));
-            let shelf = Biquad::new(
-                band,
-                self.hertz * Self::SHELF,
-                FRAC_1_SQRT_2,
-                self.sample_rate,
-            );
-            self.shelf.coefficients = shelf.coefficients;
+            self.shelf
+                .set(band, self.hertz * Self::SHELF, FRAC_1_SQRT_2);
             self.shelf.process(0, left);
             self.shelf.process(1, right);
         }
@@ -437,8 +581,10 @@ impl DeEsser {
     }
 
     fn take_memory(&mut self, old: &DeEsser) {
-        self.highs.state = old.highs.state;
-        self.shelf.state = old.shelf.state;
+        let same = self.hertz == old.hertz;
+        self.highs.take_memory(&old.highs, same);
+        let same = same && self.threshold == old.threshold && self.reduction == old.reduction;
+        self.shelf.take_memory(&old.shelf, same);
         self.envelope = old.envelope;
     }
 }
@@ -446,6 +592,9 @@ impl DeEsser {
 /// Listens ahead, so that the level is already down when a peak comes.
 pub struct Limiter {
     ceiling: f32,
+    /// Nothing comes out above it. After the ceiling is lowered, it comes down
+    /// with the gain, during a lookahead.
+    highest: Glide,
     release: f64,
     /// Computes the levels between samples, if they count.
     interpolator: Option<Interpolator>,
@@ -473,8 +622,10 @@ impl Limiter {
         let window = lookahead(sample_rate) + 1;
         let held = limiter_lookahead(sample_rate) + 1;
         let release = f64::from(release.clamp(1.0, 5_000.0)) * 0.001 * f64::from(sample_rate);
+        let ceiling = from_decibels(ceiling.clamp(-60.0, 0.0));
         Self {
-            ceiling: from_decibels(ceiling.clamp(-60.0, 0.0)),
+            ceiling,
+            highest: Glide::new(ceiling, 0.0, window as f32),
             release: (-1.0 / release).exp(),
             interpolator: true_peak.then(Interpolator::new),
             recent: [Recent::default(), Recent::default()],
@@ -543,10 +694,11 @@ impl Limiter {
             *oldest = newest;
             self.time += 1;
             let gain = (self.sum / window as f64) as f32;
+            let most = self.highest.next();
             for (line, sample) in self.lines.iter_mut().zip([a, b]) {
                 line.write(*sample);
-                // Rounding, or a ceiling just lowered, could still exceed it.
-                *sample = (line.read() * gain).clamp(-self.ceiling, self.ceiling);
+                // Rounding could still exceed it.
+                *sample = (line.read() * gain).clamp(-most, most);
             }
         }
     }
@@ -558,6 +710,7 @@ impl Limiter {
         self.peaks.clear();
         self.time = 0;
         self.gain = 1.0;
+        self.highest.value = self.ceiling;
         self.gains.fill(1.0);
         self.sum = self.gains.len() as f64;
     }
@@ -570,7 +723,13 @@ impl Limiter {
             new.take_memory(old);
         }
         std::mem::swap(&mut self.recent, &mut old.recent);
-        // The ceiling may be lower now.
+        // The gain takes a lookahead to come down to a lower ceiling.
+        self.highest.value = old.highest.value.max(self.ceiling);
+        self.highest.step = if self.ceiling == old.ceiling {
+            old.highest.step
+        } else {
+            (self.highest.value - self.ceiling) / self.gains.len() as f32
+        };
         self.loud = Interpolator::TAPS;
         std::mem::swap(&mut self.peaks, &mut old.peaks);
         std::mem::swap(&mut self.gains, &mut old.gains);
@@ -664,7 +823,7 @@ impl Line {
 
 pub struct Delay {
     lines: [Line; 2],
-    feedback: f32,
+    feedback: [Glide; 2],
     mix: [Glide; 2],
     entry: Entry,
 }
@@ -674,7 +833,9 @@ impl Delay {
         let line = &mut self.lines[channel];
         for sample in samples {
             let echo = line.read();
-            line.write(*sample * self.entry.0[channel].next() + echo * self.feedback);
+            line.write(
+                *sample * self.entry.0[channel].next() + echo * self.feedback[channel].next(),
+            );
             let mix = self.mix[channel].next();
             *sample = *sample * (1.0 - mix) + echo * mix;
         }
@@ -689,7 +850,7 @@ const SPREAD: usize = 23;
 
 struct Comb {
     line: Line,
-    feedback: f32,
+    feedback: Glide,
     /// Low-pass in the loop: high frequencies die first.
     damped: f32,
 }
@@ -709,6 +870,7 @@ pub struct Reverb {
 impl Reverb {
     fn new(decay: f32, damping: f32, mix: [Glide; 2], sample_rate: u32) -> Self {
         let decay = decay.clamp(0.1, MAX_DECAY);
+        let ramp = RAMP_SECONDS * sample_rate as f32;
         let scale = |length: usize| length * sample_rate as usize / 44_100;
         let channel = |spread: usize| Channel {
             combs: COMBS
@@ -719,7 +881,7 @@ impl Reverb {
                     let turns = decay * sample_rate as f32 / length as f32;
                     Comb {
                         line: Line::new(length, length),
-                        feedback: 10f32.powf(-3.0 / turns),
+                        feedback: Glide::new(10f32.powf(-3.0 / turns), 1.0, ramp),
                         damped: 0.0,
                     }
                 })
@@ -746,7 +908,7 @@ impl Reverb {
             for comb in &mut channel.combs {
                 let out = comb.line.read();
                 comb.damped = flush(out + (comb.damped - out) * self.damping);
-                comb.line.write(input + comb.damped * comb.feedback);
+                comb.line.write(input + comb.damped * comb.feedback.next());
                 wet += out;
             }
             for line in &mut channel.all_passes {
@@ -761,13 +923,13 @@ impl Reverb {
 }
 
 /// What is needed to move the frequency of a filter.
+#[derive(PartialEq)]
 pub struct Sweep {
     mode: FilterMode,
     hertz: f32,
     q: f32,
     /// Octaves per unit of the control.
     octaves: f32,
-    sample_rate: u32,
 }
 
 impl Sweep {
@@ -809,7 +971,6 @@ impl Effect {
                     hertz: frequency,
                     q,
                     octaves: octaves.clamp(-MAX_OCTAVES, MAX_OCTAVES),
-                    sample_rate,
                 },
             ),
             NodeKind::Equalizer {
@@ -879,7 +1040,6 @@ impl Effect {
                     attack: speed(DeEsser::ATTACK),
                     release: speed(DeEsser::RELEASE),
                     envelope: 0.0,
-                    sample_rate,
                 })
             }
             NodeKind::Compressor {
@@ -900,6 +1060,7 @@ impl Effect {
                         let makeup = from_decibels(makeup.clamp(0.0, 36.0));
                         Glide::new(makeup, makeup, ramp)
                     },
+                    bridge: Bridge::new(sample_rate),
                     envelope: 0.0,
                 })
             }
@@ -922,7 +1083,7 @@ impl Effect {
                 let delay = (time.clamp(0.0, MAX_DELAY) * rate).round() as usize;
                 Self::Delay(Delay {
                     lines: [Line::new(capacity, delay), Line::new(capacity, delay)],
-                    feedback: feedback.clamp(0.0, MAX_FEEDBACK),
+                    feedback: mixed(feedback.clamp(0.0, MAX_FEEDBACK)),
                     mix: mixed(mix),
                     entry: Entry::new(sample_rate),
                 })
@@ -957,9 +1118,7 @@ impl Effect {
                     .zip(control.chunks(Sweep::STEP));
                 for ((left, right), control) in blocks {
                     let hertz = sweep.hertz * 2f32.powf(control[0] * sweep.octaves);
-                    let moved =
-                        Biquad::new(Band::Filter(sweep.mode), hertz, sweep.q, sweep.sample_rate);
-                    band.coefficients = moved.coefficients;
+                    band.set(Band::Filter(sweep.mode), hertz, sweep.q);
                     band.process(0, left);
                     band.process(1, right);
                 }
@@ -994,7 +1153,10 @@ impl Effect {
             Self::Gate(gate) => gate.reset(),
             Self::Duck(duck) => duck.reset(),
             Self::DeEsser(de_esser) => de_esser.reset(),
-            Self::Compressor(compressor) => compressor.envelope = 0.0,
+            Self::Compressor(compressor) => {
+                compressor.envelope = 0.0;
+                compressor.bridge.reset();
+            }
             Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
             Self::Reverb(reverb) => {
@@ -1052,19 +1214,27 @@ impl Effect {
         match (&mut *self, old) {
             (Self::Bands(new), Self::Bands(old)) if new.len() == old.len() => {
                 for (new, old) in new.iter_mut().zip(old) {
-                    new.state = old.state;
+                    let same = new.shape == old.shape;
+                    new.take_memory(old, same);
                 }
             }
-            (Self::Filter(new, _), Self::Filter(old, _)) => new.state = old.state,
+            (Self::Filter(new, sweep), Self::Filter(old, old_sweep)) => {
+                new.take_memory(old, sweep == old_sweep);
+            }
             (Self::Gate(new), Self::Gate(old)) => new.take_memory(old),
             (Self::Duck(new), Self::Duck(old)) => new.take_memory(old),
             (Self::DeEsser(new), Self::DeEsser(old)) => new.take_memory(old),
             (Self::Compressor(new), Self::Compressor(old)) => {
                 new.envelope = old.envelope;
                 new.makeup.take_memory(&old.makeup);
+                let same = new.threshold == old.threshold && new.slope == old.slope;
+                new.bridge.take_memory(&old.bridge, same);
             }
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
+                for (new, old) in new.feedback.iter_mut().zip(&old.feedback) {
+                    new.take_memory(old);
+                }
                 for (new, old) in new.mix.iter_mut().zip(&old.mix) {
                     new.take_memory(old);
                 }
@@ -1086,6 +1256,7 @@ impl Effect {
                     for (new, old) in new.combs.iter_mut().zip(&mut old.combs) {
                         new.line.take_memory(&mut old.line);
                         new.damped = old.damped;
+                        new.feedback.take_memory(&old.feedback);
                     }
                     for (new, old) in new.all_passes.iter_mut().zip(&mut old.all_passes) {
                         new.take_memory(old);
@@ -1236,7 +1407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ceiling_holds_at_once() {
+    fn a_new_ceiling_holds_after_a_lookahead() {
         let limiter = |ceiling| NodeKind::Limiter {
             ceiling,
             release: 100.0,
@@ -1251,7 +1422,9 @@ mod tests {
         new.take_memory(&mut old);
         let (mut left, mut right) = (input.clone(), input);
         new.process(&mut left, &mut right, None);
-        assert!(peak(&left) <= from_decibels(-12.0));
+        // It comes down from the old one without a cut.
+        assert!(peak(&left[lookahead(RATE)..]) <= from_decibels(-12.0));
+        assert!(peak(&left) < 1.0);
         // It went on from what was waiting.
         assert!(peak(&left[..lookahead(RATE)]) > 0.1);
     }

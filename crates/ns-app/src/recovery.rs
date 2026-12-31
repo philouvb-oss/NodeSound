@@ -1,7 +1,8 @@
 //! A copy of the unsaved work, kept aside and offered again after a crash.
 //!
 //! Each window with unsaved changes has its copy, and holds a lock as long as
-//! it runs: a copy whose lock is free was left by a crash.
+//! it runs: a copy whose lock is free was left by a crash. One that cannot be read
+//! is told, then renamed, and never removed.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -15,9 +16,16 @@ use eframe::egui;
 use ns_core::{Graph, ProjectError, Stamp};
 use rust_i18n::t;
 
+use crate::{
+    crash::{self, show_folder},
+    errors::Translate,
+};
+
 /// Least time between two copies.
 const INTERVAL: Duration = Duration::from_secs(5);
 const EXTENSION: &str = "nsound";
+/// Of the copies that cannot be read, once the user knows.
+const UNREADABLE: &str = "unreadable";
 
 /// A copy whose lock is held.
 struct Backup {
@@ -29,6 +37,60 @@ struct Backup {
     project: Option<PathBuf>,
     /// What that file held when the work on it began.
     stamp: Option<Stamp>,
+}
+
+/// A copy left by a crash that cannot be offered.
+struct Unusable {
+    file: PathBuf,
+    /// Held until the user knows, for other windows not to tell it too.
+    lock: File,
+    /// The newer version of NodeSound that can read it.
+    newer: Option<String>,
+    /// Its content is wrong, and will not get better.
+    broken: bool,
+}
+
+impl Unusable {
+    fn new(file: PathBuf, lock: File, error: ProjectError) -> Self {
+        let broken = match &error {
+            ProjectError::Newer(_) => false,
+            // The disk may answer next time, unless what it gave is not text.
+            ProjectError::Io(error) => error.kind() == io::ErrorKind::InvalidData,
+            ProjectError::Json(_) | ProjectError::Graph(_) | ProjectError::Version(_) => true,
+        };
+        crash::note(
+            "A copy of unsaved work could not be read",
+            &format!("{}: {error}", file.display()),
+        );
+        let newer = match error {
+            ProjectError::Newer(version) => Some(version),
+            _ => None,
+        };
+        Self {
+            file,
+            lock,
+            newer,
+            broken,
+        }
+    }
+
+    /// The user knows: a broken copy is put aside, not to be told every time.
+    fn told(self) {
+        let aside = self.file.with_extension(UNREADABLE);
+        if self.broken && !aside.exists() && fs::rename(&self.file, aside).is_ok() {
+            let _ = fs::remove_file(lock_path(&self.file));
+        }
+        drop(self.lock);
+    }
+
+    fn label(&self) -> String {
+        let name = self.file.file_name().unwrap_or_default().to_string_lossy();
+        let mut label = format!("{name} ({})", age(&self.file));
+        if let Some(version) = &self.newer {
+            label = format!("{label}\n{}", t!("error.newer", version = version));
+        }
+        label
+    }
 }
 
 fn lock_path(file: &Path) -> PathBuf {
@@ -74,25 +136,25 @@ impl Backup {
         }
     }
 
-    /// Takes a copy left by a crash, or none if a window still uses it or if it
-    /// cannot be read.
-    fn take(file: PathBuf) -> Option<Self> {
+    /// Takes a copy left by a crash, or none if a window still uses it.
+    fn take(file: PathBuf) -> Option<Result<Self, Unusable>> {
         let lock = open_lock(&file).ok()?;
         lock.try_lock().ok()?;
         // Read once locked: its window may just have removed it.
-        let Ok((graph, project, stamp)) = ns_core::load_backup(&file) else {
-            if !file.exists() {
+        match ns_core::load_backup(&file) {
+            Ok((graph, project, stamp)) => Some(Ok(Self {
+                file,
+                lock,
+                graph,
+                project,
+                stamp,
+            })),
+            Err(ProjectError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
                 let _ = fs::remove_file(lock_path(&file));
+                None
             }
-            return None;
-        };
-        Some(Self {
-            file,
-            lock,
-            graph,
-            project,
-            stamp,
-        })
+            Err(error) => Some(Err(Unusable::new(file, lock, error))),
+        }
     }
 
     fn write(
@@ -125,13 +187,15 @@ impl Backup {
                 || t!("project.untitled").into_owned(),
                 |name| name.to_string_lossy().into_owned(),
             );
-        let age = fs::metadata(&self.file)
-            .and_then(|data| data.modified())
-            .ok()
-            .and_then(|time| time.elapsed().ok())
-            .unwrap_or_default();
-        format!("{name} ({})", describe(age))
+        format!("{name} ({})", age(&self.file))
     }
+}
+
+/// How long ago a file was written.
+fn age(file: &Path) -> String {
+    let written = fs::metadata(file).and_then(|data| data.modified());
+    let age = written.ok().and_then(|time| time.elapsed().ok());
+    describe(age.unwrap_or_default())
 }
 
 fn describe(age: Duration) -> String {
@@ -157,6 +221,8 @@ pub struct Recovery {
     failed: bool,
     /// Left by crashes, with their descriptions, the newest first.
     left: Vec<(Backup, String)>,
+    /// The same for those that cannot be offered, until the user knows.
+    unusable: Vec<(Unusable, String)>,
 }
 
 impl Recovery {
@@ -174,24 +240,39 @@ impl Recovery {
             let time = fs::metadata(file).and_then(|data| data.modified());
             std::cmp::Reverse(time.unwrap_or(UNIX_EPOCH))
         });
-        let left = files
-            .into_iter()
-            .filter_map(Backup::take)
-            .map(|backup| {
-                let label = backup.label();
-                (backup, label)
-            })
-            .collect();
+        let (mut left, mut unusable) = (Vec::new(), Vec::new());
+        for found in files.into_iter().filter_map(Backup::take) {
+            match found {
+                Ok(backup) => {
+                    let label = backup.label();
+                    left.push((backup, label));
+                }
+                Err(copy) => {
+                    let label = copy.label();
+                    unusable.push((copy, label));
+                }
+            }
+        }
         Self {
             folder,
             left,
+            unusable,
             ..Self::default()
         }
     }
 
-    /// Whether the user is asked what to do with copies left by a crash.
+    /// Whether the user is asked what to do with copies left by a crash, or told
+    /// that some cannot be read.
     pub fn is_open(&self) -> bool {
-        !self.left.is_empty()
+        !self.left.is_empty() || !self.unusable.is_empty()
+    }
+
+    /// The window was read and closed.
+    fn close(&mut self) {
+        self.left.clear();
+        for (copy, _) in self.unusable.drain(..) {
+            copy.told();
+        }
     }
 
     /// Copies `graph` if it differs from what was `saved`, not too often, with
@@ -241,7 +322,7 @@ impl Recovery {
             Err(error) => {
                 ctx.request_repaint_after(INTERVAL);
                 (!std::mem::replace(&mut self.failed, true))
-                    .then(|| format!("{}\n{error}", t!("error.recovery")))
+                    .then(|| format!("{}\n{}", t!("error.recovery"), error.translated()))
             }
         }
     }
@@ -263,6 +344,16 @@ impl Recovery {
         let mut delete = None;
         let mut later = false;
         let response = egui::Modal::new(egui::Id::unique("recovery")).show(ctx, |ui| {
+            if !self.unusable.is_empty() {
+                self.show_unusable(ui);
+            }
+            if self.left.is_empty() {
+                later = ui.button("OK").clicked();
+                return;
+            }
+            if !self.unusable.is_empty() {
+                ui.separator();
+            }
             ui.label(t!("recovery.found"));
             egui::ScrollArea::vertical()
                 .max_height(300.0)
@@ -293,7 +384,7 @@ impl Recovery {
             // Still on the disk, it becomes the copy of this window. The others
             // are offered again next time.
             let (backup, _) = self.left.swap_remove(index);
-            self.left.clear();
+            self.close();
             let recovered = (backup.graph.clone(), backup.project.clone(), backup.stamp);
             self.clear();
             self.own = Some(backup);
@@ -302,9 +393,26 @@ impl Recovery {
         if let Some(index) = delete {
             self.left.remove(index).0.remove();
         } else if later || response.should_close() {
-            self.left.clear();
+            self.close();
         }
         None
+    }
+
+    fn show_unusable(&self, ui: &mut egui::Ui) {
+        ui.label(t!("recovery.unreadable"));
+        egui::ScrollArea::vertical()
+            .id_salt("unreadable copies")
+            .max_height(150.0)
+            .show(ui, |ui| {
+                for (_, label) in &self.unusable {
+                    ui.weak(label);
+                }
+            });
+        if let Some(folder) = &self.folder
+            && ui.button(t!("errors.folder")).clicked()
+        {
+            show_folder(folder.clone());
+        }
     }
 }
 
@@ -363,6 +471,46 @@ pub mod tests {
         );
         // Offered by one window at a time.
         assert!(!Recovery::new(Some(folder.clone())).is_open());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_read_is_told_once_and_kept() {
+        let folder = folder("unreadable");
+        let mut first = Recovery::new(Some(folder.clone()));
+        update(&mut first, &graph(1));
+        let copy = first.own.as_ref().unwrap().file.clone();
+        drop(first);
+        let whole = fs::read_to_string(&copy).unwrap();
+        let start = || Recovery::new(Some(folder.clone()));
+        let half = &whole.as_bytes()[..whole.len() / 2];
+        // Cut, empty, and not text.
+        for (number, content) in [half, b"", b"\xff\xfe"].into_iter().enumerate() {
+            fs::write(folder.join(format!("{number}.nsound")), content).unwrap();
+        }
+        let mut told = start();
+        assert_eq!((told.left.len(), told.unusable.len()), (1, 3));
+        assert!(!start().is_open(), "told by one window at a time");
+        told.close();
+        assert_eq!(fs::read(folder.join("0.unreadable")).unwrap(), half);
+        assert!(!folder.join("0.nsound").exists() && !folder.join("0.lock").exists());
+        assert!(copy.exists());
+        let again = start();
+        assert_eq!((again.left.len(), again.unusable.len()), (1, 0));
+        drop(again);
+
+        // Another version can read this one: it stays as it is.
+        let program = concat!("\"program\": \"", env!("CARGO_PKG_VERSION"), "\"");
+        let newer = whole.replace(program, "\"program\": \"99.0.0\"");
+        let newer = newer.replace("\"reverse\"", "\"teleport\"");
+        assert!(newer.contains("99.0.0") && newer.contains("teleport"));
+        fs::write(&copy, &newer).unwrap();
+        let mut told = start();
+        assert_eq!((told.left.len(), told.unusable.len()), (0, 1));
+        assert!(told.unusable[0].1.contains("99.0.0"));
+        told.close();
+        assert_eq!(fs::read_to_string(&copy).unwrap(), newer);
+        assert!(start().is_open());
         fs::remove_dir_all(folder).unwrap();
     }
 

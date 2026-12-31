@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::mpsc::{Receiver, Sender, TryRecvError, channel},
     thread,
 };
 
@@ -126,7 +126,16 @@ impl Entry {
 
     /// Takes what was decoded and asks for the picture at `time`.
     fn want(&mut self, time: f64, ctx: &egui::Context) {
-        while let Ok(picture) = self.pictures.try_recv() {
+        loop {
+            let picture = match self.pictures.try_recv() {
+                Ok(picture) => picture,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    // An internal error stopped the thread.
+                    self.failed = true;
+                    break;
+                }
+            };
             self.failed = picture.is_none();
             if let Some(picture) = picture {
                 let image =

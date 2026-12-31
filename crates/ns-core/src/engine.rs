@@ -10,7 +10,7 @@ use std::{
 
 use crate::{
     AudioBuffer, Graph, GraphError, LoopLength, MAX_INPUTS, NodeKind, PortKind, Stop,
-    effects::{self, Effect},
+    effects::{self, Effect, Glide},
     synth::{self, Generator},
 };
 
@@ -254,10 +254,29 @@ impl Operation {
 }
 
 /// How a control changes the levels of a gain or a pan.
-#[derive(Clone, Copy)]
 enum Modulation {
-    Volume { depth: f32 },
-    Balance { pan: f32, depth: f32 },
+    Volume { depth: Glide },
+    Balance { pan: Glide, depth: Glide },
+}
+
+impl Modulation {
+    /// Starts from where the same settings were.
+    fn take_memory(&mut self, old: &Self) {
+        match (self, old) {
+            (Self::Volume { depth }, Self::Volume { depth: old }) => depth.take_memory(old),
+            (
+                Self::Balance { pan, depth },
+                Self::Balance {
+                    pan: old_pan,
+                    depth: old_depth,
+                },
+            ) => {
+                pan.take_memory(old_pan);
+                depth.take_memory(old_depth);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// The level of each side for a pan position: the far side is lowered, the
@@ -385,6 +404,7 @@ impl Plan {
             |seconds: f64| (seconds.clamp(0.0, 1e6) * f64::from(sample_rate)).round() as u64;
 
         // The part of its clip that a video plays.
+        let glide = |value| Glide::new(value, 1.0, RAMP_SECONDS * sample_rate as f32);
         let part = |node: u32, start: f64, end: Option<f64>| {
             let frames = clips.get(&node).map_or(0, |c| c.frames() as u64);
             let from = frames_in(start).min(frames);
@@ -566,7 +586,7 @@ impl Plan {
                         current: level,
                         target: level,
                         modulation: Modulation::Volume {
-                            depth: depth.clamp(0.0, 1.0),
+                            depth: glide(depth.clamp(0.0, 1.0)),
                         },
                     }
                 }
@@ -576,8 +596,8 @@ impl Plan {
                         current: level,
                         target: level,
                         modulation: Modulation::Balance {
-                            pan,
-                            depth: depth.clamp(-1.0, 1.0),
+                            pan: glide(pan),
+                            depth: glide(depth.clamp(-1.0, 1.0)),
                         },
                     }
                 }
@@ -587,7 +607,7 @@ impl Plan {
                         current: level,
                         target: level,
                         // It has no control.
-                        modulation: Modulation::Volume { depth: 0.0 },
+                        modulation: Modulation::Volume { depth: glide(0.0) },
                     }
                 }
                 NodeKind::Oscillator { .. }
@@ -788,8 +808,20 @@ impl Plan {
                 continue;
             };
             match (&mut step.operation, &mut old.operation) {
-                (Operation::Level { current, .. }, Operation::Level { current: level, .. }) => {
+                (
+                    Operation::Level {
+                        current,
+                        modulation,
+                        ..
+                    },
+                    Operation::Level {
+                        current: level,
+                        modulation: old,
+                        ..
+                    },
+                ) => {
                     *current = *level;
+                    modulation.take_memory(old);
                 }
                 (Operation::Generator(new), Operation::Generator(old)) => new.take_memory(old),
                 (Operation::Effect { effect, .. }, Operation::Effect { effect: old, .. }) => {
@@ -950,14 +982,14 @@ impl Plan {
                         for (level, target) in current.iter_mut().zip(target.iter()) {
                             *level += (*target - *level).clamp(-ramp, ramp);
                         }
-                        let [left, right] = match (control, *modulation) {
+                        let [left, right] = match (control, &mut *modulation) {
                             (None, _) => *current,
                             (Some(control), Modulation::Volume { depth }) => {
-                                let factor = synth::volume_factor(control[index], depth);
+                                let factor = synth::volume_factor(control[index], depth.next());
                                 current.map(|level| level * factor)
                             }
                             (Some(control), Modulation::Balance { pan, depth }) => {
-                                balance(pan + control[index] * depth)
+                                balance(pan.next() + control[index] * depth.next())
                             }
                         };
                         *a *= left;

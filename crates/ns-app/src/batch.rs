@@ -17,6 +17,7 @@ use rust_i18n::t;
 
 use crate::{
     choose, crash,
+    errors::Translate,
     export::{buttons, overshoot_text, settings_grid},
     viewer::{MEDIA_EXTENSIONS, damage_text},
 };
@@ -332,13 +333,13 @@ fn summary(outcomes: Vec<Outcome>, total: usize, folder: &Path) -> Summary {
                 }
             }
             // The fault may be that of another file of the project.
-            Err(error) if Path::new(&error.path) != file => {
+            Err(error) if !error.place.is(&file) => {
                 failures.push(format!("{}: {error}", name(&file)));
-                lines.push(format!("⚠ {}: {error}", name(&file)));
+                lines.push(format!("⚠ {}: {}", name(&file), error.translated()));
             }
             Err(error) => {
                 failures.push(error.to_string());
-                lines.push(format!("⚠ {}: {}", name(&file), error.error));
+                lines.push(format!("⚠ {}: {}", name(&file), error.error.translated()));
             }
         }
     }

@@ -12,7 +12,7 @@ use ns_audio::{Clock, Player};
 use ns_core::{AudioBuffer, Chapter, Connection, DEFAULT_SAMPLE_RATE, Graph, NodeKind, Plan};
 use rust_i18n::t;
 
-use crate::format::duration;
+use crate::{errors::Translate, format::duration};
 
 pub type Clips = HashMap<u32, Arc<AudioBuffer>>;
 
@@ -123,7 +123,9 @@ impl Playback {
                         .collect();
                     self.plan = Some(plan);
                 }
-                Err(error) => failure = Some(format!("{}\n{error}", t!("error.graph"))),
+                Err(error) => {
+                    failure = Some(format!("{}\n{}", t!("error.graph"), error.translated()))
+                }
             }
             self.sound = Some(Sound::new(graph, clips));
             if failure.is_some() {
@@ -144,19 +146,16 @@ impl Playback {
     fn send(&mut self) {
         if let Some(player) = &mut self.player {
             player.collect();
-            if let Some(plan) = self.plan.take()
-                && !player.set_plan(plan)
-            {
-                // Build it again on the next frame.
-                self.sound = None;
+            if let Some(plan) = self.plan.take() {
+                player.set_plan(plan);
             }
             // A take goes on past the part to repeat.
             let looping = self.looping && self.take.is_none();
             let region = self.region().filter(|_| looping);
             if let Some(player) = &mut self.player
                 && self.sent != region
-                && player.set_region(region)
             {
+                player.set_region(region);
                 self.sent = region;
             }
         }
@@ -223,7 +222,7 @@ impl Playback {
     fn open(&mut self) -> Result<(), String> {
         if self.player.is_none() {
             let mut player = Player::new(DEFAULT_SAMPLE_RATE)
-                .map_err(|error| format!("{}\n{error}", t!("error.device")))?;
+                .map_err(|error| format!("{}\n{}", t!("error.device"), error.translated()))?;
             player.seek(self.position);
             self.player = Some(player);
             self.send();

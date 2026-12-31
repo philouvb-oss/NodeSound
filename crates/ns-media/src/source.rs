@@ -36,11 +36,28 @@ pub struct Damage {
     pub seconds: Option<f64>,
 }
 
+/// Seconds between two pictures from which one is meant to stay, as in a slide
+/// show or the record of a still screen.
+const STILL: f64 = 1.0;
+
+/// What was read of a stream, in seconds from the start of the file.
+#[derive(Clone, Copy)]
+struct Track {
+    tick: f64,
+    packets: u64,
+    /// When the first packet begins.
+    first: f64,
+    /// When the last packet begins and ends.
+    last: f64,
+    end: f64,
+    /// The longest time between two packets.
+    pause: f64,
+}
+
 pub(crate) struct Source {
     pub input: format::context::Input,
     path: PathBuf,
-    /// Seconds per tick of each stream.
-    ticks: Vec<f64>,
+    tracks: Vec<Track>,
     /// How long the file says it is, if it can be believed.
     length: Option<f64>,
     start: f64,
@@ -57,10 +74,15 @@ pub(crate) struct Source {
 impl Source {
     pub fn open(path: &Path) -> Result<Self, MediaError> {
         let input = open(path)?;
-        let ticks: Vec<f64> = input
-            .streams()
-            .map(|stream| f64::from(stream.time_base()))
-            .collect();
+        let track = |stream: format::stream::Stream| Track {
+            tick: f64::from(stream.time_base()),
+            packets: 0,
+            first: f64::INFINITY,
+            last: 0.0,
+            end: 0.0,
+            pause: 0.0,
+        };
+        let tracks = input.streams().map(track).collect();
         let seconds = |ticks: i64| ticks as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE);
         // That of the first stream to start.
         let start = input
@@ -74,7 +96,7 @@ impl Source {
             .map(seconds)
             .filter(|_| exact(&input, path));
         Ok(Self {
-            ticks,
+            tracks,
             path: path.to_owned(),
             length,
             start,
@@ -121,9 +143,20 @@ impl Source {
             return Ok(None);
         }
         if let Some(time) = packet.pts().or(packet.dts()) {
-            let tick = self.ticks.get(packet.stream()).copied().unwrap_or(0.0);
-            let end = time.saturating_add(packet.duration().max(0)) as f64 * tick - self.start;
-            self.end = self.end.max(end);
+            // Streams found on the way are not followed.
+            if let Some(track) = self.tracks.get_mut(packet.stream()) {
+                let seconds = |ticks: i64| ticks as f64 * track.tick - self.start;
+                let begins = seconds(time);
+                let end = seconds(time.saturating_add(packet.duration().max(0)));
+                if track.packets > 0 {
+                    track.pause = track.pause.max(begins - track.last);
+                }
+                track.first = track.first.min(begins);
+                track.last = track.last.max(begins);
+                track.end = track.end.max(end);
+                track.packets += 1;
+                self.end = self.end.max(end);
+            }
         }
         if let Ok(position) = u64::try_from(packet.position()) {
             self.position = position;
@@ -143,6 +176,22 @@ impl Source {
     /// no times.
     pub fn read_until(&self) -> Option<f64> {
         (self.end > 0.0).then_some(self.start + self.end)
+    }
+
+    /// When the pictures of the stream `index` end, once everything was read, as
+    /// timed in the file. None if the last one may be meant to stay.
+    pub fn pictures_until(&self, index: usize) -> Option<f64> {
+        let track = self.tracks.get(index)?;
+        let moving = track.packets > 1 && track.pause <= STILL;
+        // Some files do not tell how long the last one lasts: as long as the
+        // others.
+        let usual = (track.last - track.first) / (track.packets.max(2) - 1) as f64;
+        let end = if track.end > track.last {
+            track.end
+        } else {
+            track.last + usual
+        };
+        moving.then_some(self.start + end)
     }
 
     /// How much is missing at the end, once everything was read.

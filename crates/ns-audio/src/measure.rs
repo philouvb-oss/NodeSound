@@ -115,9 +115,7 @@ pub fn measure(microphone: &Microphone, sample_rate: u32) -> Result<Option<f64>,
     let recorder = Recorder::new(microphone, 1, sample_rate)?;
     let mut player = Player::new(sample_rate)?;
     let start = Instant::now();
-    if !player.set_plan(plan) {
-        return Ok(None);
-    }
+    player.set_plan(plan);
     // The delays told are wrong when a stream has just started.
     thread::sleep(Duration::from_millis(500));
     recorder.listen(Over {
@@ -161,6 +159,20 @@ mod tests {
         }
         let found = delay(&heard, 0.03, RATE).unwrap();
         assert!((found - 0.077).abs() < 0.000_1, "{found}");
+    }
+
+    /// Plays beeps, which the preferred microphone must hear. CI has a virtual one:
+    /// see `ci.yml`.
+    #[test]
+    #[ignore = "needs an audio output and a microphone that hears it"]
+    fn hears_what_it_plays() {
+        let microphones = crate::microphones().unwrap();
+        let preferred = microphones.iter().find(|m| m.preferred);
+        let preferred = preferred.expect("a microphone");
+        let found = measure(preferred, RATE).unwrap();
+        println!("{}: {found:?}", preferred.id);
+        let late = found.expect("the beeps");
+        assert!(late.abs() < 0.2, "{late}");
     }
 
     #[test]

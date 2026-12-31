@@ -767,6 +767,42 @@ fn a_video_without_a_length_lasts_as_long_as_what_is_in_it() {
     }
 }
 
+#[test]
+fn a_longer_sound_does_not_lengthen_a_video() {
+    let directory = Directory::new("longer-sound");
+    let long = "sine=frequency=440:sample_rate=48000:duration=5";
+    let of = |name: &str, before: &[&str], pictures: &str, codec: &str| {
+        let sources = ["-f", "lavfi", "-i", pictures, "-f", "lavfi", "-i", long];
+        let output = ["-fps_mode", "passthrough", "-c:v", codec, "-c:a", "libopus"];
+        let path = directory.generate(name, &[before, &sources, &output].concat());
+        let clip = load_video(&path, RATE).unwrap();
+        let duration = clip.video.unwrap().duration;
+        let frames = (duration * f64::from(RATE)).round() as usize;
+        assert_eq!(clip.audio.frames(), frames, "{name}");
+        assert_eq!(clip.damage, None, "{name}");
+        duration
+    };
+    let late = ["-itsoffset", "1"];
+    for (name, before, codec) in [
+        ("a.mp4", &[][..], "libx264"),
+        ("a.mkv", &[], "libx264"),
+        ("a.webm", &[], "libvpx-vp9"),
+        ("late.mkv", &late, "libx264"),
+    ] {
+        let duration = of(name, before, COLOURS, codec);
+        assert!((duration - 3.0).abs() < 0.02, "{name}: {duration}");
+    }
+    // The last picture is meant to stay: a single one, then slides.
+    let slides = "color=red:s=64x32:r=1:d=5,select='eq(n,0)+eq(n,2)'";
+    for (name, pictures) in [
+        ("still.mkv", "color=red:s=64x32:r=10:d=0.1"),
+        ("slides.mkv", slides),
+    ] {
+        let duration = of(name, &[], pictures, "libx264");
+        assert!((duration - 5.0).abs() < 0.05, "{name}: {duration}");
+    }
+}
+
 /// White, black, grey and orange.
 const BANDS: &str = "color=white:s=64x64:r=10:d=1[a];color=black:s=64x64:r=10:d=1[b];\
                      color=0x808080:s=64x64:r=10:d=1[c];color=0xE06020:s=64x64:r=10:d=1[d];\

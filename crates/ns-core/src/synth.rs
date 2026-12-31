@@ -3,7 +3,10 @@
 
 use std::f32::consts::TAU;
 
-use crate::{NodeKind, NoiseColor, Waveshape, effects::Glide};
+use crate::{
+    NodeKind, NoiseColor, Waveshape,
+    effects::{Bridge, Glide},
+};
 
 /// Longest sound a generator can produce, in seconds.
 pub const MAX_DURATION: f64 = 3_600.0;
@@ -90,7 +93,7 @@ enum Signal {
         /// Octaves per unit of the pitch control.
         octaves: f32,
         /// How much the volume follows its control.
-        depth: f32,
+        depth: Glide,
         /// Position in the cycle, unknown after a jump.
         phase: Option<f64>,
     },
@@ -101,9 +104,11 @@ enum Signal {
     Lfo {
         wave: Waveshape,
         hertz: f32,
+        bridge: Bridge,
     },
     /// Times are in samples.
     Envelope {
+        bridge: Bridge,
         attack: f64,
         decay: f64,
         sustain: f32,
@@ -135,10 +140,8 @@ impl Generator {
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = f64::from(sample_rate);
         let samples = |seconds: f32| f64::from(seconds.clamp(0.0, 3_600.0)) * rate;
-        let amplitude = |decibels: f32| {
-            let level = 10f32.powf(decibels.clamp(-90.0, 12.0) / 20.0);
-            Glide::new(level, 1.0, RAMP_SECONDS * sample_rate as f32)
-        };
+        let glide = |value| Glide::new(value, 1.0, RAMP_SECONDS * sample_rate as f32);
+        let amplitude = |decibels: f32| glide(10f32.powf(decibels.clamp(-90.0, 12.0) / 20.0));
         let signal = match *kind {
             NodeKind::Oscillator {
                 wave,
@@ -152,7 +155,7 @@ impl Generator {
                 hertz: frequency.clamp(0.1, 20_000.0),
                 level: amplitude(level),
                 octaves: pitch.clamp(-MAX_OCTAVES, MAX_OCTAVES),
-                depth: depth.clamp(0.0, 1.0),
+                depth: glide(depth.clamp(0.0, 1.0)),
                 phase: None,
             },
             NodeKind::Noise { color, level, .. } => Signal::Noise {
@@ -162,6 +165,7 @@ impl Generator {
             NodeKind::Lfo { wave, rate } => Signal::Lfo {
                 wave,
                 hertz: rate.clamp(0.01, 100.0),
+                bridge: Bridge::new(sample_rate),
             },
             NodeKind::Envelope {
                 attack,
@@ -170,6 +174,7 @@ impl Generator {
                 hold,
                 release,
             } => Signal::Envelope {
+                bridge: Bridge::new(sample_rate),
                 attack: samples(attack),
                 decay: samples(decay),
                 sustain: sustain.clamp(0.0, 1.0),
@@ -217,7 +222,7 @@ impl Generator {
                     let step = (f64::from(*hertz * bend) / rate).min(0.5);
                     let value = oscillate(*wave, *position as f32, step as f32);
                     *position = (*position + step).fract();
-                    let factor = volume.map_or(1.0, |c| volume_factor(c[index], *depth));
+                    let factor = volume.map_or(1.0, |c| volume_factor(c[index], depth.next()));
                     value * level.next() * factor
                 }
                 Signal::Noise { color, level } => sounding(time).map_or(0.0, |time| {
@@ -227,11 +232,16 @@ impl Generator {
                             NoiseColor::Pink => pink(time),
                         }
                 }),
-                Signal::Lfo { wave, hertz } => {
+                Signal::Lfo {
+                    wave,
+                    hertz,
+                    bridge,
+                } => {
                     let turns = time as f64 * f64::from(*hertz) / rate;
-                    shape(*wave, turns.rem_euclid(1.0) as f32)
+                    bridge.cross(shape(*wave, turns.rem_euclid(1.0) as f32))
                 }
                 Signal::Envelope {
+                    bridge,
                     attack,
                     decay,
                     sustain,
@@ -239,7 +249,7 @@ impl Generator {
                     release,
                 } => {
                     let mut at = time as f64;
-                    if at < 0.0 {
+                    let level = if at < 0.0 {
                         0.0
                     } else if at < *attack {
                         (at / *attack) as f32
@@ -260,16 +270,19 @@ impl Generator {
                                 }
                             }
                         }
-                    }
+                    };
+                    bridge.cross(level)
                 }
             };
         }
     }
 
-    /// Forgets the position in the cycle, after a jump in time.
+    /// Forgets what came before, after a jump in time.
     pub fn reset(&mut self) {
-        if let Signal::Oscillator { phase, .. } = &mut self.signal {
-            *phase = None;
+        match &mut self.signal {
+            Signal::Oscillator { phase, .. } => *phase = None,
+            Signal::Lfo { bridge, .. } | Signal::Envelope { bridge, .. } => bridge.reset(),
+            Signal::Noise { .. } => {}
         }
     }
 
@@ -292,18 +305,55 @@ impl Generator {
     pub fn take_memory(&mut self, old: &Generator) {
         match (&mut self.signal, &old.signal) {
             (
-                Signal::Oscillator { phase, level, .. },
+                Signal::Oscillator {
+                    phase,
+                    level,
+                    depth,
+                    ..
+                },
                 Signal::Oscillator {
                     phase: previous,
-                    level: old,
+                    level: old_level,
+                    depth: old_depth,
                     ..
                 },
             ) => {
                 *phase = *previous;
-                level.take_memory(old);
+                level.take_memory(old_level);
+                depth.take_memory(old_depth);
             }
             (Signal::Noise { level, .. }, Signal::Noise { level: old, .. }) => {
                 level.take_memory(old);
+            }
+            (
+                Signal::Lfo { hertz, bridge, .. },
+                Signal::Lfo {
+                    hertz: old_hertz,
+                    bridge: old,
+                    ..
+                },
+            ) => bridge.take_memory(old, hertz == old_hertz),
+            (
+                Signal::Envelope {
+                    bridge,
+                    attack,
+                    decay,
+                    sustain,
+                    hold,
+                    release,
+                },
+                Signal::Envelope {
+                    bridge: old,
+                    attack: old_attack,
+                    decay: old_decay,
+                    sustain: old_sustain,
+                    hold: old_hold,
+                    release: old_release,
+                },
+            ) => {
+                let times = [*attack, *decay, *hold, *release];
+                let old_times = [*old_attack, *old_decay, *old_hold, *old_release];
+                bridge.take_memory(old, times == old_times && sustain == old_sustain);
             }
             _ => {}
         }

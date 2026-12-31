@@ -19,11 +19,36 @@ chmod +x NodeSound-*.AppImage
 
 It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
 
+An AppImage installs nothing: for NodeSound to be in the menus, and to open a
+project with a double click, use a tool such as
+[Gear Lever](https://github.com/mijorus/gearlever), or these commands. They work
+from version 1.1.3 on. Run them again if the AppImage is moved or updated:
+
+```sh
+app=$(realpath NodeSound-*.AppImage)
+mkdir -p ~/.local/share
+(cd "$(mktemp -d)" && "$app" --appimage-extract 'usr/share/*' > /dev/null &&
+  cp -r squashfs-root/usr/share/{applications,icons,mime} ~/.local/share/)
+sed -i "s|^Exec=nodesound|Exec=\"$app\"|" ~/.local/share/applications/nodesound.desktop
+update-mime-database ~/.local/share/mime
+update-desktop-database ~/.local/share/applications
+```
+
 From version 1.0.0 on, to update it, open the AppImage with
 [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate/releases):
 it downloads only what changed. The new version is put beside the old one, which
 is kept. NodeSound itself never connects to the Internet, so it does not tell when
 there is a new version.
+
+From version 1.1.3 on, the AppImage comes with an
+[attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+that it was built by this repository. To verify it, with
+[GitHub CLI](https://cli.github.com) 2.67 or later (older ones may not tell that
+an attestation is missing), signed in to any GitHub account if it asks for it:
+
+```sh
+gh attestation verify NodeSound-*.AppImage --repo philouvb-oss/NodeSound
+```
 
 ## Build
 
@@ -73,10 +98,13 @@ folder, to archive it or hand it over.
 
 Unsaved changes are copied aside every few seconds, in
 `~/.local/share/nodesound/recovery`, and offered again after a crash.
+A copy that cannot be read is told once and kept there, with the extension
+`.unreadable`.
 
 If NodeSound stops because of an error, the next start shows a report to copy.
 *Help > Error log…* lists the last ten. They stay in
-`~/.local/share/nodesound/errors`: nothing is sent.
+`~/.local/share/nodesound/errors`: nothing is sent. Your name is hidden in them, but
+not those of your files: read a report again before making it public.
 
 *Help > My first episode* shows with pictures how to go from a voice to a file
 ready to publish. F1 or the *Help* menu opens the help. The `?` button of a
@@ -215,7 +243,7 @@ nodesound render project.nsound -o clip.mp4 --quality medium
 
 ```sh
 cargo test --workspace
-cargo test -p ns-audio -- --ignored  # needs a sound card
+cargo test --release -p ns-audio -- --ignored --test-threads=1  # needs a sound card, and a microphone that hears its beeps
 ```
 
 ## Contributing

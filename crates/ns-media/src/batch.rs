@@ -10,7 +10,7 @@ use std::{
 
 use ns_core::{AudioBuffer, Graph, Info, NodeKind, Plan, numbered};
 
-use crate::{Cover, Damaged, MediaError, Report, Settings, SourceError, export, load_heard};
+use crate::{Cover, Damaged, MediaError, Place, Report, Settings, SourceError, export, load_heard};
 
 /// Files to pass through a project.
 pub struct Batch {
@@ -80,7 +80,7 @@ pub fn run_batch(
         let mut damaged = kept_damaged.clone();
         let result = (|| {
             let failed = |error: MediaError| SourceError {
-                path: file.display().to_string(),
+                place: Place::File(file.display().to_string()),
                 error,
             };
             // Before the long work.

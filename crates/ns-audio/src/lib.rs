@@ -1,50 +1,37 @@
 //! Real-time audio output, and recording.
 //!
-//! The audio callback owns a [`Transport`] and is driven through lock-free
-//! queues. Replaced plans are sent back so they are never freed in it.
+//! The audio callback owns a [`Transport`](ns_core::Transport) and is driven
+//! through lock-free queues. Replaced plans are sent back so they are never freed
+//! in it.
 
 mod clock;
+mod link;
 mod measure;
 mod record;
 mod wav;
 
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+use std::{
+    sync::{Arc, atomic::Ordering},
+    thread,
+    time::Instant,
 };
 
 use cpal::{
     BufferSize, StreamConfig,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use ns_core::{Plan, Transport};
-use rtrb::{Consumer, Producer, RingBuffer};
+use link::{Command, Link};
+use ns_core::Plan;
 
 pub use clock::Clock;
+/// What the sound system refuses.
+pub use cpal::ErrorKind as DeviceError;
 pub use measure::measure;
 pub use record::{Microphone, Over, Recorder, Take, microphones};
 
-const COMMANDS: usize = 64;
 const CHANNELS: u16 = 2;
 /// Frames asked for at a time, about 20 ms: low enough to follow the settings.
 const BUFFER: u32 = 1024;
-
-enum Command {
-    Plan(Box<Plan>),
-    Play,
-    Pause,
-    Stop,
-    Seek(u64),
-    Region(Option<(u64, u64)>),
-}
-
-/// What the callback reports to the interface.
-#[derive(Default)]
-struct Status {
-    position: AtomicU64,
-    playing: AtomicBool,
-    failed: AtomicBool,
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
@@ -56,12 +43,21 @@ pub enum AudioError {
 
 /// The open output device.
 pub struct Player {
-    commands: Producer<Command>,
-    retired: Consumer<Box<Plan>>,
-    status: Arc<Status>,
+    link: Link,
     clock: Arc<Clock>,
     /// Playback stops when this is dropped.
-    _stream: cpal::Stream,
+    stream: Option<cpal::Stream>,
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        // Closing a stream waits for its thread, which may be stuck: the interface
+        // is not to wait for it too.
+        if self.failed() {
+            let stream = self.stream.take();
+            thread::spawn(move || drop(stream));
+        }
+    }
 }
 
 impl Player {
@@ -77,34 +73,16 @@ impl Player {
             sample_rate,
             buffer_size: BufferSize::Fixed(BUFFER),
         };
-        let (commands, mut receiver) = RingBuffer::new(COMMANDS);
-        // Twice as large, so it cannot fill up between two `collect` calls.
-        let (mut retire, retired) = RingBuffer::new(2 * COMMANDS);
-        let status = Arc::new(Status::default());
-        let (shared, errors) = (status.clone(), status.clone());
-        let mut transport = Transport::new(sample_rate);
+        let (link, mut driver) = link::link(sample_rate);
+        let errors = link.status.clone();
         let clock = Arc::new(Clock::default());
         let told = clock.clone();
 
         let stream = device.build_output_stream(
             config,
             move |output: &mut [f32], info| {
-                while let Ok(command) = receiver.pop() {
-                    match command {
-                        Command::Plan(plan) => {
-                            if let Some(old) = transport.set_plan(plan) {
-                                // Cannot be full, see above.
-                                let _ = retire.push(old);
-                            }
-                        }
-                        Command::Play => transport.play(),
-                        Command::Pause => transport.pause(),
-                        Command::Stop => transport.stop(),
-                        Command::Seek(position) => transport.seek(position),
-                        Command::Region(region) => transport.set_region(region),
-                    }
-                }
-                transport.process(output, CHANNELS.into());
+                driver.process(output, CHANNELS.into());
+                let transport = &driver.transport;
                 if transport.playing() {
                     let time = info.timestamp();
                     let delay = time.playback.duration_since(time.callback);
@@ -114,14 +92,6 @@ impl Player {
                 } else {
                     told.clear();
                 }
-                if let Some(old) = transport.take_retired() {
-                    // A plan sent for each one handed back: cannot be full.
-                    let _ = retire.push(old);
-                }
-                shared
-                    .position
-                    .store(transport.position(), Ordering::Relaxed);
-                shared.playing.store(transport.playing(), Ordering::Relaxed);
             },
             move |error| {
                 // The other kinds leave the stream running.
@@ -136,51 +106,46 @@ impl Player {
         )?;
         stream.play()?;
         Ok(Self {
-            commands,
-            retired,
-            status,
+            link,
             clock,
-            _stream: stream,
+            stream: Some(stream),
         })
     }
 
-    /// Frees the plans the callback no longer uses. Call it regularly.
+    /// Frees the plans the callback no longer uses, sends what it had no room for
+    /// and checks that it still runs. Call it regularly.
     pub fn collect(&mut self) {
-        while self.retired.pop().is_ok() {}
+        self.link.collect(Instant::now());
     }
 
-    /// Returns false if the callback is too far behind to accept the plan.
-    #[must_use]
-    pub fn set_plan(&mut self, plan: Plan) -> bool {
-        self.collect();
-        self.commands.push(Command::Plan(Box::new(plan))).is_ok()
+    pub fn set_plan(&mut self, plan: Plan) {
+        self.link.send(Command::Plan(Box::new(plan)));
     }
 
     pub fn play(&mut self) {
         // Shown at once, until the callback reports.
-        self.status.playing.store(true, Ordering::Relaxed);
-        let _ = self.commands.push(Command::Play);
+        self.link.status.playing.store(true, Ordering::Relaxed);
+        self.link.send(Command::Play);
     }
 
     pub fn pause(&mut self) {
-        let _ = self.commands.push(Command::Pause);
+        self.link.send(Command::Pause);
     }
 
     /// Pauses and returns to the start.
     pub fn stop(&mut self) {
-        let _ = self.commands.push(Command::Stop);
+        self.link.send(Command::Stop);
     }
 
     pub fn seek(&mut self, position: u64) {
-        self.status.position.store(position, Ordering::Relaxed);
-        let _ = self.commands.push(Command::Seek(position));
+        let known = &self.link.status.position;
+        known.store(position, Ordering::Relaxed);
+        self.link.send(Command::Seek(position));
     }
 
-    /// Repeats a part of the sound, or no longer does. Returns false if the
-    /// callback is too far behind to know.
-    #[must_use]
-    pub fn set_region(&mut self, region: Option<(u64, u64)>) -> bool {
-        self.commands.push(Command::Region(region)).is_ok()
+    /// Repeats a part of the sound, or no longer does.
+    pub fn set_region(&mut self, region: Option<(u64, u64)>) {
+        self.link.send(Command::Region(region));
     }
 
     /// When the start of the sound was heard, while it plays.
@@ -189,16 +154,16 @@ impl Player {
     }
 
     pub fn position(&self) -> u64 {
-        self.status.position.load(Ordering::Relaxed)
+        self.link.status.position.load(Ordering::Relaxed)
     }
 
     pub fn playing(&self) -> bool {
-        self.status.playing.load(Ordering::Relaxed)
+        self.link.status.playing.load(Ordering::Relaxed)
     }
 
-    /// The device is gone: drop this player and open a new one.
+    /// The device is gone, or no longer answers: drop this player and open a new one.
     pub fn failed(&self) -> bool {
-        self.status.failed.load(Ordering::Relaxed)
+        self.link.status.failed.load(Ordering::Relaxed)
     }
 }
 
@@ -214,7 +179,7 @@ mod tests {
 
     use super::*;
 
-    /// Needs a sound card: `cargo test -p ns-audio -- --ignored`.
+    /// Needs a sound card: `cargo test -p ns-audio silence -- --ignored`.
     #[test]
     #[ignore = "needs an audio device"]
     fn plays_silence_to_the_end() {
@@ -242,7 +207,7 @@ mod tests {
         });
         let clips = HashMap::from([(0, silence)]);
         let mut player = Player::new(RATE).unwrap();
-        assert!(player.set_plan(Plan::new(&graph, &clips, RATE).unwrap()));
+        player.set_plan(Plan::new(&graph, &clips, RATE).unwrap());
         player.play();
         // Run with `--nocapture` to see which sound system is used.
         println!("host: {}", cpal::default_host().id());

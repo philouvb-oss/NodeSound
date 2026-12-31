@@ -15,6 +15,7 @@ use ns_core::{
     NoiseColor, PortKind, Waveshape, analysis, creates_cycle,
     denoise::Print,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
+    graph::{MAX_CROSSFADE, MAX_LOOP, MAX_LOOPS, MAX_OFFSET, MAX_TIME},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
 use ns_media::{Clip, Damage, MediaError, VideoInfo};
@@ -24,6 +25,8 @@ use crate::{
     choose,
     clipboard::Edit,
     convert::EditorNode,
+    errors::Translate,
+    files,
     format::duration,
     help,
     library::{Library, State},
@@ -35,15 +38,6 @@ use crate::{
     views::{Views, is_view, show_disabled},
 };
 
-/// Longest fade or cut, in seconds.
-const MAX_TIME: f64 = 36_000.0;
-/// Longest crossfade, in seconds.
-const MAX_CROSSFADE: f64 = 60.0;
-/// Longest silence added.
-const MAX_OFFSET: f64 = 3_600.0;
-/// Most repetitions, and longest loop in seconds.
-const MAX_LOOPS: u32 = 1_000;
-const MAX_LOOP: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
 /// Around the selected nodes, in points.
 const SELECTION_WIDTH: f32 = 3.0;
@@ -314,8 +308,10 @@ fn choose_file(
                     .pick_file()
             });
         }
-        if let Some(chosen) = choose::answer_one(ui.ctx(), key) {
-            *path = chosen.to_string_lossy().into_owned();
+        if let Some(chosen) = choose::answer_one(ui.ctx(), key)
+            && let Some(chosen) = files::text(ui.ctx(), &chosen)
+        {
+            *path = chosen;
             return true;
         }
         false
@@ -330,16 +326,22 @@ fn loading(ui: &mut Ui) {
     });
 }
 
-fn unreadable(ui: &mut Ui, error: &MediaError) {
+/// Tells why a file cannot be used. Returns whether to read it again.
+fn unreadable(ui: &mut Ui, error: &MediaError) -> bool {
     let text = match error {
         _ if error.is_missing() => t!("file.missing"),
         MediaError::Memory => t!("error.memory"),
         MediaError::TooLong => t!("file.too_long"),
+        MediaError::Internal => t!("error.internal"),
         _ if error.is_interrupted() => t!("file.interrupted"),
         _ => t!("file.unreadable"),
     };
     ui.colored_label(ui.visuals().error_fg_color, text)
-        .on_hover_text(error.to_string());
+        .on_hover_text(error.translated());
+    // The others would fail again; a missing file is looked for by itself.
+    let may_work =
+        matches!(error, MediaError::Memory | MediaError::Internal) || error.is_interrupted();
+    may_work && ui.button(t!("error.retry")).clicked()
 }
 
 /// Warns if some of a file could not be read.
@@ -367,29 +369,32 @@ fn dim(ui: &mut Ui, disabled: bool) {
 }
 
 /// The new duration of a node rendered ahead, once known.
-fn rendered_length(ui: &mut Ui, stretches: &Stretches, id: u32) {
+fn rendered_length(ui: &mut Ui, stretches: &mut Stretches, id: u32) {
     if let Some(seconds) = stretches.seconds(id) {
         ui.weak(t!("stretch.duration", n = duration(seconds)));
     }
-    rendering_state(ui, stretches.state(id));
+    rendering_state(ui, stretches, id);
 }
 
-/// Whether the result of a node rendered ahead is still on its way.
-fn rendering_state(ui: &mut Ui, state: Rendering) {
-    match state {
-        Rendering::Ready => {}
+/// Whether the result of a node rendered ahead is still on its way, or a way to
+/// try again.
+fn rendering_state(ui: &mut Ui, stretches: &mut Stretches, id: u32) {
+    let failure = match stretches.state(id) {
+        Rendering::Ready => return,
         Rendering::Pending => {
             ui.horizontal(|ui| {
                 ui.spinner();
                 ui.label(t!("view.computing"));
             });
+            return;
         }
-        Rendering::Failed => {
-            ui.colored_label(ui.visuals().error_fg_color, t!("stretch.failed"));
-        }
-        Rendering::NoMemory => {
-            ui.colored_label(ui.visuals().error_fg_color, t!("error.memory"));
-        }
+        Rendering::Failed => t!("stretch.failed"),
+        Rendering::NoMemory => t!("error.memory"),
+    };
+    ui.colored_label(ui.visuals().error_fg_color, failure);
+    if ui.button(t!("error.retry")).clicked() {
+        stretches.retry(id);
+        ui.ctx().request_repaint();
     }
 }
 
@@ -410,7 +415,12 @@ fn file_body(ui: &mut Ui, id: u32, path: &mut String, library: &mut Library) {
                 ui.weak(describe(clip));
                 damaged(ui, clip);
             }
-            State::Failed(error) => unreadable(ui, error),
+            State::Failed(error) => {
+                if unreadable(ui, error) {
+                    library.forget(path);
+                    ui.ctx().request_repaint();
+                }
+            }
         }
     });
 }
@@ -445,7 +455,12 @@ fn video_body(
                     return videos.show(ui, id, path, info, (start, end), clock);
                 }
             }
-            State::Failed(error) => unreadable(ui, error),
+            State::Failed(error) => {
+                if unreadable(ui, error) {
+                    library.forget(path);
+                    ui.ctx().request_repaint();
+                }
+            }
         }
         None
     })
@@ -755,7 +770,7 @@ pub struct Viewer<'a> {
     pub views: &'a mut Views,
     pub videos: &'a mut Videos,
     pub playback: &'a Playback,
-    pub stretches: &'a Stretches,
+    pub stretches: &'a mut Stretches,
     pub colors: Colors,
     /// Position chosen by clicking in a view.
     pub seek: Option<u64>,
@@ -1227,7 +1242,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                         }
                     }
                     if !disabled {
-                        rendering_state(ui, self.stretches.state(id));
+                        rendering_state(ui, self.stretches, id);
                     }
                 });
             }
@@ -1298,7 +1313,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                                 .on_hover_text(hint);
                         }
                     }
-                    rendering_state(ui, self.stretches.state(id));
+                    rendering_state(ui, self.stretches, id);
                 });
             }
             NodeKind::Limiter {
@@ -1400,7 +1415,7 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                     });
                     ui.checkbox(formants, t!("pitch.formants"));
                     if !disabled {
-                        rendering_state(ui, self.stretches.state(id));
+                        rendering_state(ui, self.stretches, id);
                     }
                 });
             }
@@ -1453,12 +1468,12 @@ impl SnarlViewer<EditorNode> for Viewer<'_> {
                         };
                         ui.weak(t!("stretch.duration", n = duration(whole)));
                     }
-                    rendering_state(ui, self.stretches.state(id));
+                    rendering_state(ui, self.stretches, id);
                 });
             }
             NodeKind::Reverse => {
                 if !disabled {
-                    rendering_state(ui, self.stretches.state(id));
+                    rendering_state(ui, self.stretches, id);
                 }
             }
             NodeKind::Tempo { tempo } => {

@@ -258,7 +258,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        AudioBuffer, NodeKind,
+        AudioBuffer, FilterMode, NodeKind, Waveshape,
         engine::tests::{RATE, constant, file, graph},
     };
 
@@ -326,6 +326,21 @@ mod tests {
         nodes.extend(kinds.iter().cloned());
         nodes.push(NodeKind::Output);
         let wires: Vec<_> = (1..nodes.len() as u32).map(|to| (to - 1, to, 0)).collect();
+        hum(&nodes, &wires)
+    }
+
+    /// The same sound through a node with a control.
+    fn driven(kind: NodeKind, control: NodeKind) -> Box<Plan> {
+        // An oscillator takes no sound, but a pitch.
+        let first = matches!(kind, NodeKind::Oscillator { .. });
+        let mut wires = vec![(1, 2, 0), (3, 1, 1)];
+        if !first {
+            wires.push((0, 1, 0));
+        }
+        hum(&[file(), kind, NodeKind::Output, control], &wires)
+    }
+
+    fn hum(nodes: &[NodeKind], wires: &[(u32, u32, usize)]) -> Box<Plan> {
         // It starts from nothing: a real edge would be in the echoes.
         let hum = |time: usize| {
             let start = (time as f32 / 4800.0).min(1.0);
@@ -343,7 +358,7 @@ mod tests {
             cell.get_or_init(|| Arc::new(sound())).clone()
         });
         let clips = HashMap::from([(0, clip)]);
-        Box::new(Plan::new(&graph(&nodes, &wires), &clips, RATE).unwrap())
+        Box::new(Plan::new(&graph(nodes, wires), &clips, RATE).unwrap())
     }
 
     /// Plays `blocks` callbacks, and adds them to `heard`.
@@ -474,6 +489,233 @@ mod tests {
             listen(&mut transport, &mut heard, 10);
             assert_eq!(transport.level, 1.0);
             assert!(jump(&heard) < SMOOTH);
+        }
+    }
+
+    fn filter(frequency: f32, octaves: f32) -> NodeKind {
+        NodeKind::Filter {
+            mode: FilterMode::LowPass,
+            frequency,
+            q: 0.7,
+            octaves,
+        }
+    }
+
+    fn equalizer(low: f32, mid: f32) -> NodeKind {
+        NodeKind::Equalizer {
+            low,
+            mid,
+            mid_frequency: 100.0,
+            high: 0.0,
+        }
+    }
+
+    /// Moves a setting from end to end, again and again while playing. Ends
+    /// with `plan(false)`.
+    fn moved(name: &str, plan: &dyn Fn(bool) -> Box<Plan>) -> (Transport, Vec<f32>) {
+        let mut transport = Transport::new(RATE);
+        transport.set_plan(plan(false));
+        transport.play();
+        let mut heard = Vec::new();
+        // Changes at different places in the period, some before the end of the
+        // one before.
+        for turn in 0..40 {
+            listen(&mut transport, &mut heard, 1 + turn % 2);
+            assert!(transport.set_plan(plan(turn % 2 == 0)).is_some());
+            assert_eq!(transport.level, 1.0, "{name}: without a silence");
+        }
+        let worst = jump(&heard);
+        assert!(worst < SMOOTH, "{name}: {worst}");
+        (transport, heard)
+    }
+
+    #[test]
+    fn moving_an_effect_or_a_control_does_not_click() {
+        let compressor = |threshold, ratio| {
+            chain(&[NodeKind::Compressor {
+                threshold,
+                ratio,
+                attack: 10.0,
+                release: 100.0,
+                makeup: 0.0,
+            }])
+        };
+        let limiter = |ceiling| {
+            chain(&[NodeKind::Limiter {
+                ceiling,
+                release: 100.0,
+                true_peak: true,
+            }])
+        };
+        let delay = |feedback| {
+            chain(&[NodeKind::Delay {
+                time: 0.0301,
+                feedback,
+                mix: 0.5,
+            }])
+        };
+        let reverb = |decay, damping| {
+            chain(&[NodeKind::Reverb {
+                decay,
+                damping,
+                mix: 1.0,
+            }])
+        };
+        let volume = |control| {
+            let gain = NodeKind::Gain {
+                db: 0.0,
+                depth: 1.0,
+            };
+            driven(gain, control)
+        };
+        let lfo = |rate| {
+            volume(NodeKind::Lfo {
+                wave: Waveshape::Sine,
+                rate,
+            })
+        };
+        let envelope = |sustain| {
+            volume(NodeKind::Envelope {
+                attack: 0.0,
+                decay: 0.0,
+                sustain,
+                hold: 100.0,
+                release: 0.0,
+            })
+        };
+        let or = |on: bool, a: f32, b: f32| if on { a } else { b };
+        moved("threshold", &|on| compressor(or(on, -40.0, -10.0), 4.0));
+        moved("ratio", &|on| compressor(-30.0, or(on, 1.0, 20.0)));
+        moved("ceiling", &|on| limiter(or(on, -20.0, -3.0)));
+        moved("feedback", &|on| delay(or(on, 0.7, 0.0)));
+        moved("decay", &|on| reverb(or(on, 0.1, 10.0), 0.5));
+        moved("damping", &|on| reverb(5.0, or(on, 1.0, 0.0)));
+        moved("rate of an LFO", &|on| lfo(or(on, 3.0, 4.7)));
+        moved("sustain", &|on| envelope(or(on, 1.0, 0.0)));
+    }
+
+    #[test]
+    fn moving_a_setting_does_not_click() {
+        // Always at the same place.
+        let steady = NodeKind::Envelope {
+            attack: 0.0,
+            decay: 0.0,
+            sustain: 0.25,
+            hold: 100.0,
+            release: 0.0,
+        };
+        let controlled = |kind| driven(kind, steady.clone());
+        let gain = |depth| controlled(NodeKind::Gain { db: 0.0, depth });
+        let pan = |pan, depth| controlled(NodeKind::Pan { pan, depth });
+        let oscillator = |depth| {
+            controlled(NodeKind::Oscillator {
+                wave: Waveshape::Sine,
+                frequency: 50.0,
+                level: -6.0,
+                duration: 10.0,
+                pitch: 0.0,
+                depth,
+            })
+        };
+        let alone = |kind| chain(&[kind]);
+        type Make<'a> = &'a dyn Fn(bool) -> Box<Plan>;
+        let settings: [(&str, Make); 8] = [
+            ("depth of a volume", &|on| gain(f32::from(on))),
+            ("pan", &|on| pan(f32::from(on), 0.0)),
+            ("depth of a pan", &|on| pan(0.0, f32::from(on))),
+            ("depth of an oscillator", &|on| oscillator(f32::from(on))),
+            ("frequency", &|on| {
+                alone(filter(if on { 60.0 } else { 9_000.0 }, 0.0))
+            }),
+            ("octaves", &|on| {
+                controlled(filter(200.0, if on { -8.0 } else { 8.0 }))
+            }),
+            ("low", &|on| {
+                alone(equalizer(if on { -12.0 } else { 0.0 }, 0.0))
+            }),
+            ("mid", &|on| {
+                alone(equalizer(0.0, if on { -12.0 } else { 0.0 }))
+            }),
+        ];
+        for (name, plan) in settings {
+            let (mut transport, mut heard) = moved(name, plan);
+            // It ends as if the setting had always been there.
+            listen(&mut transport, &mut heard, 40);
+            let mut always = Transport::new(RATE);
+            always.set_plan(plan(false));
+            always.play();
+            let mut expected = Vec::new();
+            listen(&mut always, &mut expected, heard.len() / 1024);
+            let end = heard.len() - 4_096;
+            let pairs = heard[end..].iter().zip(&expected[end..]);
+            let apart = pairs.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            assert!(apart < 1e-4, "{name}: {apart}");
+        }
+    }
+
+    #[test]
+    fn what_does_not_move_sounds_exactly_the_same() {
+        let sweep = NodeKind::Lfo {
+            wave: Waveshape::Sine,
+            rate: 3.0,
+        };
+        let controlled = [
+            filter(400.0, 3.0),
+            NodeKind::Pan {
+                pan: 0.2,
+                depth: 0.7,
+            },
+            NodeKind::Gain {
+                db: -3.0,
+                depth: 0.6,
+            },
+        ];
+        let alone = [
+            NodeKind::Compressor {
+                threshold: -30.0,
+                ratio: 4.0,
+                attack: 10.0,
+                release: 100.0,
+                makeup: 6.0,
+            },
+            NodeKind::Limiter {
+                ceiling: -12.0,
+                release: 100.0,
+                true_peak: true,
+            },
+            delay(0.03, 0.5),
+            NodeKind::Reverb {
+                decay: 2.0,
+                damping: 0.5,
+                mix: 0.5,
+            },
+        ];
+        let controlled = controlled.map(|kind| (kind, true));
+        for (kind, control) in controlled
+            .into_iter()
+            .chain(alone.map(|kind| (kind, false)))
+        {
+            let plan = || {
+                if control {
+                    driven(kind.clone(), sweep.clone())
+                } else {
+                    chain(std::slice::from_ref(&kind))
+                }
+            };
+            let sound = |replaced: bool| {
+                let mut transport = Transport::new(RATE);
+                transport.set_plan(plan());
+                transport.play();
+                let mut heard = Vec::new();
+                for _ in 0..30 {
+                    listen(&mut transport, &mut heard, 1);
+                    if replaced {
+                        transport.set_plan(plan());
+                    }
+                }
+                heard
+            };
+            assert!(sound(true) == sound(false), "{kind:?}");
         }
     }
 
