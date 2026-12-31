@@ -21,6 +21,8 @@ use ns_core::{Plan, Transport};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 pub use clock::Clock;
+/// What the sound system refuses.
+pub use cpal::ErrorKind as DeviceError;
 pub use measure::measure;
 pub use record::{Microphone, Over, Recorder, Take, microphones};
 

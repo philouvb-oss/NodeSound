@@ -1,8 +1,12 @@
 //! Adding files to the graph: chosen, pasted or dropped.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    os::unix::ffi::OsStringExt,
+    path::{Path, PathBuf},
+};
 
-use eframe::egui::{Pos2, vec2};
+use eframe::egui::{self, Id, Pos2, vec2};
 use egui_snarl::{InPinId, OutPinId, Snarl};
 use ns_core::NodeKind;
 use rust_i18n::t;
@@ -50,6 +54,27 @@ fn has_extension(path: &Path, extensions: &[&str]) -> bool {
             let mut known = extensions.iter();
             known.any(|known| known.eq_ignore_ascii_case(extension))
         })
+}
+
+fn refused_key() -> Id {
+    Id::unique("refused name")
+}
+
+/// The path of a file as the projects hold it, which is text. If its name is not,
+/// the user is told: see [`take_refused`].
+pub fn text(ctx: &egui::Context, path: &Path) -> Option<String> {
+    let text = path.to_str().map(str::to_owned);
+    if text.is_none() {
+        let message = format!("{}\n{}", t!("error.name"), path.display());
+        ctx.data_mut(|data| data.insert_temp(refused_key(), message));
+        ctx.request_repaint();
+    }
+    text
+}
+
+/// What to tell about the last file that [`text`] refused, once.
+pub fn take_refused(ctx: &egui::Context) -> Option<String> {
+    ctx.data_mut(|data| data.remove_temp(refused_key()))
 }
 
 /// The node that reads this file. None if it is neither sound nor video.
@@ -139,7 +164,8 @@ fn decode(address: &str) -> Option<PathBuf> {
             rest = after;
         }
     }
-    String::from_utf8(bytes).ok().map(PathBuf::from)
+    // Not always text, which is told once the file is added.
+    Some(OsString::from_vec(bytes).into())
 }
 
 /// The files copied in a file manager.
@@ -194,6 +220,8 @@ mod tests {
             named(text),
             [Path::new("/tmp/voix début.wav"), Path::new("/tmp/b.mp4")]
         );
+        // Its name is not text: that is told when it is added.
+        assert_eq!(named("file:///tmp/%E9.wav").len(), 1);
         for other in ["", "hello", "file:///tmp/a%2", "/no/such/file.wav", "a.wav"] {
             assert!(named(other).is_empty(), "{other}");
         }

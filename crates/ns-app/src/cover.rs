@@ -14,7 +14,7 @@ use ns_core::Info;
 use ns_media::{Square, cover_from_video};
 use rust_i18n::t;
 
-use crate::{choose, crash};
+use crate::{choose, crash, errors::Translate};
 
 /// How close to a corner the pointer takes hold of it, in points.
 const REACH: f32 = 12.0;
@@ -227,7 +227,7 @@ impl Take {
                 },
                 Err(error) => {
                     crash::note("A cover could not be taken", &error);
-                    Taken::Failed(error.to_string())
+                    Taken::Failed(error.translated())
                 }
             };
             // The project may be closed already.
@@ -242,7 +242,7 @@ impl Take {
         let mut use_image = |path: &Path| {
             let path = path.to_str();
             info.cover = path
-                .ok_or_else(|| failed(ns_media::MediaError::Path.to_string()))?
+                .ok_or_else(|| failed(ns_media::MediaError::Path.translated()))?
                 .to_owned();
             Ok(())
         };
@@ -261,7 +261,7 @@ impl Take {
             self.homeless = None;
             return match written {
                 Some((path, Ok(()))) => use_image(path),
-                Some((_, Err(error))) => Err(failed(error.to_string())),
+                Some((_, Err(error))) => Err(failed(error.translated())),
                 None => Ok(()),
             };
         }
@@ -271,7 +271,7 @@ impl Take {
         let taken = match receive.try_recv() {
             Ok(taken) => taken,
             Err(TryRecvError::Empty) => return Ok(()),
-            Err(TryRecvError::Disconnected) => Taken::Failed(String::new()),
+            Err(TryRecvError::Disconnected) => Taken::Failed(t!("error.internal").into_owned()),
         };
         let name = name(video, &t!("cover.file"), 1);
         self.job = None;

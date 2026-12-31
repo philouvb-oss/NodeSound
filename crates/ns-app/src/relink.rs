@@ -31,6 +31,8 @@ enum Match {
     One(String),
     /// Files of this name that nothing tells apart.
     Several,
+    /// Only in a folder whose name is not text, as the projects hold.
+    Unusable,
 }
 
 /// Shared with the searching thread.
@@ -53,8 +55,8 @@ impl Drop for Search {
 
 struct Missing {
     path: String,
-    /// The last search found several files of this name.
-    several: bool,
+    /// Why the last search did not settle it, if it found files of this name.
+    note: Option<&'static str>,
 }
 
 /// The files are being looked for where they were.
@@ -94,10 +96,7 @@ fn missing(paths: Vec<String>) -> Vec<Missing> {
     paths
         .into_iter()
         .filter(|path| !Path::new(path).exists())
-        .map(|path| Missing {
-            path,
-            several: false,
-        })
+        .map(|path| Missing { path, note: None })
         .collect()
 }
 
@@ -137,7 +136,14 @@ fn search(folder: &Path, wanted: &[String], progress: &Progress) -> HashMap<Stri
                 continue;
             };
             let path = entry.path();
-            let Some(text) = path.to_str().filter(|_| path.is_file()) else {
+            if !path.is_file() {
+                continue;
+            }
+            let Some(text) = path.to_str() else {
+                // Any other one is better, as it has the same name.
+                for old in old {
+                    best.entry(old).or_insert((0, Match::Unusable));
+                }
                 continue;
             };
             for old in old {
@@ -238,7 +244,11 @@ impl Relink {
                 moves.insert(missing.path.clone(), path.clone());
                 return false;
             }
-            missing.several = found.is_some();
+            missing.note = match found {
+                Some(Match::Several) => Some("relink.several"),
+                Some(Match::Unusable) => Some("relink.unusable"),
+                Some(Match::One(_)) | None => None,
+            };
             true
         });
         self.open = !self.missing.is_empty();
@@ -289,8 +299,8 @@ impl Relink {
                         ui.horizontal(|ui| {
                             ui.strong(name.to_string_lossy())
                                 .on_hover_text(&missing.path);
-                            if missing.several {
-                                ui.weak(t!("relink.several"));
+                            if let Some(note) = missing.note {
+                                ui.weak(t!(note));
                             }
                         });
                     }
@@ -363,6 +373,21 @@ mod tests {
         let folder = folder("links", &["x/a.wav"]);
         std::os::unix::fs::symlink(&folder, folder.join("x/round")).unwrap();
         assert!(matches!(find(&folder, "/a.wav"), Some(Match::One(_))));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_whose_name_is_not_text_is_told() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+        let folder = folder("unusable", &["other/b.wav"]);
+        let odd = folder.join(OsStr::from_bytes(b"\xe9t\xe9"));
+        fs::create_dir(&odd).unwrap();
+        for name in ["a.wav", "b.wav"] {
+            fs::write(odd.join(name), "").unwrap();
+        }
+        assert_eq!(find(&folder, "/old/a.wav"), Some(Match::Unusable));
+        assert!(matches!(find(&folder, "/old/b.wav"), Some(Match::One(_))));
         fs::remove_dir_all(folder).unwrap();
     }
 

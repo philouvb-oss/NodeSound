@@ -15,6 +15,8 @@ use eframe::egui;
 use ns_core::{Graph, ProjectError, Stamp};
 use rust_i18n::t;
 
+use crate::errors::Translate;
+
 /// Least time between two copies.
 const INTERVAL: Duration = Duration::from_secs(5);
 const EXTENSION: &str = "nsound";
@@ -241,7 +243,7 @@ impl Recovery {
             Err(error) => {
                 ctx.request_repaint_after(INTERVAL);
                 (!std::mem::replace(&mut self.failed, true))
-                    .then(|| format!("{}\n{error}", t!("error.recovery")))
+                    .then(|| format!("{}\n{}", t!("error.recovery"), error.translated()))
             }
         }
     }

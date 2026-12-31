@@ -244,7 +244,7 @@ pub fn batch(arguments: &Batch) -> Result<(), Box<dyn std::error::Error>> {
             }
             Err(error) => {
                 failed += 1;
-                if Path::new(&error.path) == outcome.file {
+                if error.place.is(&outcome.file) {
                     eprintln!("error: {error}");
                 } else {
                     eprintln!("error: {file}: {error}");

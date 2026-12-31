@@ -18,8 +18,10 @@ use std::{
 };
 
 pub use batch::{Batch, Outcome, replaceable, run_batch};
-pub use cover::{Cover, Square, cover_from_video, cover_preview};
+pub use cover::{Cover, CoverFault, Square, cover_from_video, cover_preview};
 pub use export::{Format, Report, Settings, export};
+/// What FFmpeg itself refuses.
+pub use ffmpeg_next::Error as FfmpegError;
 pub use memory::whole;
 pub use source::Damage;
 pub use stretch::{Rendered, prepare, render_ahead};
@@ -96,7 +98,7 @@ pub enum MediaError {
     #[error("nothing to export: connect an audio file to an output node")]
     Silent,
     #[error("the cover image {path} cannot be used: {error}")]
-    Cover { path: String, error: String },
+    Cover { path: String, error: CoverFault },
     #[error("the file could not be read to its end: {0}")]
     Interrupted(std::io::Error),
     #[error("cancelled")]
@@ -107,15 +109,6 @@ pub enum MediaError {
 }
 
 impl MediaError {
-    /// Whether there was no room left to write the file.
-    pub fn disk_full(&self) -> bool {
-        match self {
-            Self::Ffmpeg(ffmpeg::Error::Other { errno }) => *errno == ffmpeg::error::ENOSPC,
-            Self::Io(error) => error.kind() == std::io::ErrorKind::StorageFull,
-            _ => false,
-        }
-    }
-
     /// Whether the file is not there, rather than unreadable.
     pub fn is_missing(&self) -> bool {
         match self {
@@ -131,11 +124,37 @@ impl MediaError {
     }
 }
 
-/// A file of the project that could not be loaded.
+/// Where a project fails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// The path of a file.
+    File(String),
+    /// A node computed ahead.
+    Node(u32),
+}
+
+impl Place {
+    pub fn is(&self, file: &Path) -> bool {
+        // Not all paths are text: they are compared as they were written.
+        matches!(self, Self::File(path) if *path == file.display().to_string())
+    }
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Self::File(path) => f.write_str(path),
+            Self::Node(id) => write!(f, "node {id}"),
+        }
+    }
+}
+
+/// A file of the project that could not be loaded, or a node that could not be
+/// computed.
 #[derive(Debug, thiserror::Error)]
-#[error("{path}: {error}")]
+#[error("{place}: {error}")]
 pub struct SourceError {
-    pub path: String,
+    pub place: Place,
     pub error: MediaError,
 }
 
@@ -217,7 +236,7 @@ fn load_heard(
                     load(file, sample_rate)
                 };
                 let clip = clip.map_err(|error| SourceError {
-                    path: path.clone(),
+                    place: Place::File(path.clone()),
                     error,
                 })?;
                 if let Some(damage) = clip.damage
@@ -236,7 +255,7 @@ fn load_heard(
         if heard.contains(&node) && !clips.contains_key(&node) {
             let rendered = render_ahead(graph, node, &clips, sample_rate, &Stop::default())
                 .map_err(|error| SourceError {
-                    path: format!("node {node}"),
+                    place: Place::Node(node),
                     error,
                 })?;
             clips.insert(node, Arc::new(rendered.audio));

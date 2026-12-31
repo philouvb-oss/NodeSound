@@ -17,7 +17,9 @@ use ns_media::{
 use rust_i18n::t;
 
 use crate::{
-    choose, crash, files,
+    choose, crash,
+    errors::Translate,
+    files,
     format::duration,
     job::{self, Progress, waiting},
     viewer::damage_text,
@@ -116,19 +118,7 @@ impl Job {
                 Some(message)
             }
             Ok(Err(MediaError::Cancelled)) => None,
-            Ok(Err(MediaError::Cover { path, error })) => {
-                let reason = t!("export.cover", path = path);
-                Some(format!("{}\n{reason}\n{error}", t!("export.failed")))
-            }
-            Ok(Err(MediaError::Huge)) => {
-                Some(format!("{}\n{}", t!("export.failed"), t!("export.huge")))
-            }
-            Ok(Err(error)) if error.disk_full() => Some(format!(
-                "{}\n{}",
-                t!("export.failed"),
-                t!("error.disk_full")
-            )),
-            Ok(Err(error)) => Some(format!("{}\n{error}", t!("export.failed"))),
+            Ok(Err(error)) => Some(format!("{}\n{}", t!("export.failed"), error.translated())),
             Err(_) => Some(format!("{}\n{}", t!("export.failed"), t!("errors.see"))),
         }
     }

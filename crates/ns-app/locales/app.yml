@@ -1941,11 +1941,191 @@ error.retry:
   nl: "Opnieuw proberen"
 
 error.internal:
-  en: "An internal error stopped the reading. The details are in Help > Error log."
-  fr: "Une erreur interne a arrêté la lecture. Les détails sont dans Aide > Journal d’erreurs."
-  nl: "Een interne fout stopte het lezen. De details staan in Help > Foutenlogboek."
+  en: "An internal error stopped this work. The details are in Help > Error log."
+  fr: "Une erreur interne a arrêté ce travail. Les détails sont dans Aide > Journal d’erreurs."
+  nl: "Een interne fout heeft dit werk gestopt. De details staan in Help > Foutenlogboek."
 
 view.failed:
   en: "This view could not be computed"
   fr: "Cette vue n’a pas pu être calculée"
   nl: "Deze weergave kon niet worden berekend"
+
+relink.unusable:
+  en: "found in a folder whose name has unreadable characters: rename that folder"
+  fr: "trouvé dans un dossier dont le nom a des caractères illisibles : renommez ce dossier"
+  nl: "gevonden in een map met onleesbare tekens in de naam: hernoem die map"
+
+error.name:
+  en: "The name of a file, or of one of its folders, has characters that cannot be read (it is not UTF-8). Rename it, then choose the file again."
+  fr: "Le nom d’un fichier, ou d’un de ses dossiers, a des caractères illisibles (il n’est pas en UTF-8). Renommez-le, puis choisissez à nouveau le fichier."
+  nl: "De naam van een bestand, of van een van zijn mappen, bevat onleesbare tekens (het is geen UTF-8). Hernoem het en kies het bestand opnieuw."
+
+error.not_found:
+  en: "The file or folder cannot be found."
+  fr: "Le fichier ou le dossier est introuvable."
+  nl: "Het bestand of de map is niet te vinden."
+
+error.denied:
+  en: "Access is denied: check the permissions of the file and of its folder."
+  fr: "L’accès est refusé : vérifiez les droits du fichier et de son dossier."
+  nl: "Toegang geweigerd: controleer de rechten van het bestand en zijn map."
+
+error.exists:
+  en: "A file or folder of this name is already there."
+  fr: "Un fichier ou un dossier de ce nom existe déjà."
+  nl: "Er bestaat al een bestand of map met deze naam."
+
+error.read_only:
+  en: "This disk can only be read: choose another place."
+  fr: "Ce disque est en lecture seule : choisissez un autre emplacement."
+  nl: "Deze schijf is alleen-lezen: kies een andere plaats."
+
+error.too_large:
+  en: "The file is too large for this disk."
+  fr: "Le fichier est trop gros pour ce disque."
+  nl: "Het bestand is te groot voor deze schijf."
+
+error.bad_name:
+  en: "This disk does not accept this name: it may be too long."
+  fr: "Ce disque n’accepte pas ce nom : il est peut-être trop long."
+  nl: "Deze schijf aanvaardt deze naam niet: hij is misschien te lang."
+
+error.system:
+  en: "The system answered: %{error}"
+  fr: "Le système a répondu : %{error}"
+  nl: "Het systeem antwoordde: %{error}"
+
+error.ffmpeg:
+  en: "FFmpeg, which reads and writes the files, answered: %{error}"
+  fr: "FFmpeg, qui lit et écrit les fichiers, a répondu : %{error}"
+  nl: "FFmpeg, dat de bestanden leest en schrijft, antwoordde: %{error}"
+
+error.not_media:
+  en: "The file is damaged, or is neither sound nor video."
+  fr: "Le fichier est abîmé, ou n’est ni du son ni de la vidéo."
+  nl: "Het bestand is beschadigd, of is geen geluid of video."
+
+error.unknown_codec:
+  en: "The format of this file is not known."
+  fr: "Le format de ce fichier n’est pas reconnu."
+  nl: "Het formaat van dit bestand is niet bekend."
+
+error.no_audio:
+  en: "There is no sound in this file."
+  fr: "Il n’y a pas de son dans ce fichier."
+  nl: "Er zit geen geluid in dit bestand."
+
+error.no_video:
+  en: "There are no pictures in this file."
+  fr: "Il n’y a pas d’images dans ce fichier."
+  nl: "Er zitten geen beelden in dit bestand."
+
+error.nothing_read:
+  en: "Nothing could be read in this file."
+  fr: "Rien n’a pu être lu dans ce fichier."
+  nl: "Er kon niets uit dit bestand worden gelezen."
+
+error.same_file:
+  en: "This file is used by the project: writing there would lose it. Choose another name."
+  fr: "Ce fichier est utilisé par le projet : y écrire le ferait perdre. Choisissez un autre nom."
+  nl: "Dit bestand wordt door het project gebruikt: erin schrijven zou het verloren doen gaan. Kies een andere naam."
+
+error.no_timestamps:
+  en: "The pictures of this video cannot be copied, as they do not tell their times. Untick the copy of the pictures."
+  fr: "Les images de cette vidéo ne peuvent pas être copiées, car elles n’indiquent pas leur moment. Décochez la copie des images."
+  nl: "De beelden van deze video kunnen niet worden gekopieerd, omdat hun tijdstip ontbreekt. Vink het kopiëren van de beelden uit."
+
+error.unknown_format:
+  en: "%{format} is not a format that NodeSound can write."
+  fr: "%{format} n’est pas un format que NodeSound sait écrire."
+  nl: "%{format} is geen formaat dat NodeSound kan schrijven."
+
+error.settings:
+  en: "These settings are not available for this format."
+  fr: "Ces réglages ne sont pas disponibles pour ce format."
+  nl: "Deze instellingen zijn niet beschikbaar voor dit formaat."
+
+error.cancelled:
+  en: "Cancelled."
+  fr: "Annulé."
+  nl: "Geannuleerd."
+
+error.cover_heavy:
+  en: "It is larger than 10 MB."
+  fr: "Elle dépasse 10 Mo."
+  nl: "Ze is groter dan 10 MB."
+
+error.cover_kind:
+  en: "It is neither a JPEG nor a PNG image."
+  fr: "Ce n’est ni une image JPEG ni une image PNG."
+  nl: "Het is geen JPEG- of PNG-afbeelding."
+
+error.cover_other:
+  en: "The image could not be read or written: %{error}"
+  fr: "L’image n’a pas pu être lue ou écrite : %{error}"
+  nl: "De afbeelding kon niet worden gelezen of geschreven: %{error}"
+
+error.computed_node:
+  en: "A computed node"
+  fr: "Un nœud calculé"
+  nl: "Een berekend knooppunt"
+
+error.not_project:
+  en: "This is not a NodeSound project, or it is damaged: %{error}"
+  fr: "Ce n’est pas un projet NodeSound, ou il est abîmé : %{error}"
+  nl: "Dit is geen NodeSound-project, of het is beschadigd: %{error}"
+
+error.version:
+  en: "This version of the project format is not known: %{version}"
+  fr: "Cette version du format de projet n’est pas connue : %{version}"
+  nl: "Deze versie van het projectformaat is niet bekend: %{version}"
+
+error.bad_graph:
+  en: "Its nodes and wires do not fit together: %{error}"
+  fr: "Ses nœuds et ses fils ne vont pas ensemble : %{error}"
+  nl: "De knooppunten en draden passen niet bij elkaar: %{error}"
+
+error.cycle:
+  en: "The wires go round in a circle."
+  fr: "Les fils tournent en rond."
+  nl: "De draden lopen in een kring."
+
+error.port_kind:
+  en: "A wire joins a picture port and a sound port."
+  fr: "Un fil relie un port d’images et un port de son."
+  nl: "Een draad verbindt een beeldpoort met een geluidspoort."
+
+error.too_complex:
+  en: "The graph is too complex: use fewer nodes or wires."
+  fr: "Le graphe est trop complexe : utilisez moins de nœuds ou de fils."
+  nl: "De graaf is te complex: gebruik minder knooppunten of draden."
+
+error.no_device:
+  en: "No audio output was found."
+  fr: "Aucune sortie audio n’a été trouvée."
+  nl: "Er is geen audio-uitgang gevonden."
+
+error.device_busy:
+  en: "The device is used by another program."
+  fr: "L’appareil est utilisé par un autre programme."
+  nl: "Het apparaat wordt door een ander programma gebruikt."
+
+error.device_gone:
+  en: "The device is not available: it may have been unplugged."
+  fr: "L’appareil n’est pas disponible : il a peut-être été débranché."
+  nl: "Het apparaat is niet beschikbaar: het is misschien losgekoppeld."
+
+error.device_host:
+  en: "The sound system of the computer does not answer."
+  fr: "Le système audio de l’ordinateur ne répond pas."
+  nl: "Het geluidssysteem van de computer antwoordt niet."
+
+error.device_denied:
+  en: "The system does not allow using this device."
+  fr: "Le système n’autorise pas l’utilisation de cet appareil."
+  nl: "Het systeem staat het gebruik van dit apparaat niet toe."
+
+error.device_config:
+  en: "The device does not accept 48 kHz or this number of channels."
+  fr: "L’appareil n’accepte pas 48 kHz ou ce nombre de canaux."
+  nl: "Het apparaat aanvaardt geen 48 kHz of dit aantal kanalen."

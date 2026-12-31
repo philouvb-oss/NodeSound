@@ -159,7 +159,7 @@ fn every_file_goes_through_the_project() {
     let files: Vec<_> = outcomes.iter().map(|outcome| &outcome.file).collect();
     assert_eq!(files, sources.iter().collect::<Vec<_>>());
     let error = outcomes[1].result.as_ref().unwrap_err();
-    assert_eq!(Path::new(&error.path), sources[1]);
+    assert!(error.place.is(&sources[1]));
     assert_eq!(
         directory.out(),
         ["one 2.wav", "one.wav", "two 2.wav", "two.wav"]
@@ -217,7 +217,7 @@ fn a_missing_file_of_the_project_is_named() {
     };
     let outcomes = run_batch(&batch, RATE, &mut |_, _| true);
     let error = outcomes[0].result.as_ref().unwrap_err();
-    assert_eq!(error.path, "/nowhere/music.wav");
+    assert!(error.place.is(Path::new("/nowhere/music.wav")));
     assert!(matches!(&error.error, MediaError::Ffmpeg(_)) && error.error.is_missing());
     assert!(directory.out().is_empty());
 }
