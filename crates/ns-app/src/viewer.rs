@@ -15,6 +15,7 @@ use ns_core::{
     NoiseColor, PortKind, Waveshape, analysis, creates_cycle,
     denoise::Print,
     effects::{MAX_DECAY, MAX_DELAY, MAX_FEEDBACK},
+    graph::{MAX_CROSSFADE, MAX_LOOP, MAX_LOOPS, MAX_OFFSET, MAX_TIME},
     synth::{MAX_DURATION, MAX_OCTAVES},
 };
 use ns_media::{Clip, Damage, MediaError, VideoInfo};
@@ -35,15 +36,6 @@ use crate::{
     views::{Views, is_view, show_disabled},
 };
 
-/// Longest fade or cut, in seconds.
-const MAX_TIME: f64 = 36_000.0;
-/// Longest crossfade, in seconds.
-const MAX_CROSSFADE: f64 = 60.0;
-/// Longest silence added.
-const MAX_OFFSET: f64 = 3_600.0;
-/// Most repetitions, and longest loop in seconds.
-const MAX_LOOPS: u32 = 1_000;
-const MAX_LOOP: f64 = 3_600.0;
 const DISABLED_OPACITY: f32 = 0.4;
 /// Around the selected nodes, in points.
 const SELECTION_WIDTH: f32 = 3.0;

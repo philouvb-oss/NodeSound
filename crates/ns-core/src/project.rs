@@ -7,7 +7,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 use crate::{Graph, GraphError, replace};
@@ -278,6 +278,40 @@ pub fn load_backup(path: &Path) -> Result<(Graph, Option<PathBuf>, Option<Stamp>
     Ok((file.graph, file.project.map(PathBuf::from), file.stamp))
 }
 
+/// No setting nor position is as far from zero.
+const FARTHEST: f64 = 1e6;
+
+/// Brings back the numbers that are too large for a setting, which would become
+/// infinite: these cannot be written. Returns whether there were some.
+fn bring_back(value: &mut Value) -> bool {
+    match value {
+        // A stamp is large, but whole.
+        Value::Number(number) if number.is_f64() => {
+            let far = number.as_f64().filter(|n| n.abs() > FARTHEST);
+            if let Some(far) = far {
+                *value = Value::from(FARTHEST.copysign(far));
+            }
+            far.is_some()
+        }
+        Value::Array(values) => values.iter_mut().fold(false, |all, v| bring_back(v) | all),
+        Value::Object(values) => values
+            .values_mut()
+            .fold(false, |all, v| bring_back(v) | all),
+        _ => false,
+    }
+}
+
+/// Reads JSON without its absurd numbers.
+fn parse<T: DeserializeOwned>(json: &str) -> serde_json::Result<T> {
+    let mut value = serde_json::from_str(json)?;
+    if bring_back(&mut value) {
+        serde_json::from_value(value)
+    } else {
+        // Its errors tell the line.
+        serde_json::from_str(json)
+    }
+}
+
 /// Nodes on their way to another window, as text.
 #[derive(Serialize, Deserialize)]
 struct Copied {
@@ -298,7 +332,8 @@ pub fn to_text(graph: &Graph) -> Result<String, ProjectError> {
 /// Reads copied nodes. None if `text` is something else, or if the nodes cannot
 /// be used.
 pub fn from_text(text: &str) -> Option<Graph> {
-    let copied: Copied = serde_json::from_str(text).ok()?;
+    let mut copied: Copied = parse(text).ok()?;
+    copied.graph.limit();
     (copied.nodesound_nodes == VERSION && copied.graph.validate().is_ok()).then_some(copied.graph)
 }
 
@@ -312,25 +347,31 @@ fn read(path: &Path) -> Result<(ProjectFile, Option<String>), ProjectError> {
         if version != VERSION {
             return Err(ProjectError::Version(version));
         }
-        let file: ProjectFile = serde_json::from_str(&json)?;
+        let file: ProjectFile = parse(&json)?;
         file.graph.validate()?;
         Ok(file)
     };
     let Some(newer) = newer else {
-        return Ok((understand()?, None));
+        let mut file = understand()?;
+        file.graph.limit();
+        return Ok((file, None));
     };
     // Whatever is wrong, it is right for that version.
-    let Ok(file) = understand() else {
+    let Ok(mut file) = understand() else {
         return Err(ProjectError::Newer(newer));
     };
     let lost = lacks(&serde_json::to_value(&file)?, &serde_json::from_str(&json)?);
+    file.graph.limit();
     Ok((file, lost.then_some(newer)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Node, NodeKind};
+    use crate::{
+        Node, NodeKind,
+        graph::{MAX_CROSSFADE, MAX_LOOP, MAX_LOOPS, MAX_OFFSET},
+    };
 
     fn temporary(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("nodesound-{}-{name}", std::process::id()))
@@ -354,6 +395,46 @@ mod tests {
         let path = temporary("round-trip.nsound");
         save(&path, &graph).unwrap();
         assert_eq!(load(&path).unwrap(), graph);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn extreme_settings_are_brought_back() {
+        let nodes = r#"
+            {"id": 0, "kind": {"type": "offset", "before": 1e30, "after": -5}, "pos": [1e39, 0]},
+            {"id": 1, "kind": {"type": "loop", "length": "times", "times": 4000000000,
+                "seconds": 1e300, "crossfade": 1e9}, "pos": [0, 0]},
+            {"id": 2, "kind": {"type": "gain", "db": 1e39}, "pos": [0, 0]},
+            {"id": 3, "kind": {"type": "offset", "before": 3600, "after": 0.25}, "pos": [0, 0]}"#;
+        let graph = format!(r#"{{"nodes": [{nodes}], "connections": []}}"#);
+        let path = temporary("extreme.nsound");
+        fs::write(&path, format!(r#"{{"version": 1, "graph": {graph}}}"#)).unwrap();
+        let opened = load(&path).unwrap();
+        let offset = |before, after| NodeKind::Offset { before, after };
+        assert_eq!(opened.nodes[0].kind, offset(MAX_OFFSET, 0.0));
+        assert!(opened.nodes[0].pos[0].is_finite());
+        let NodeKind::Loop {
+            times,
+            seconds,
+            crossfade,
+            ..
+        } = opened.nodes[1].kind
+        else {
+            panic!("another kind");
+        };
+        assert_eq!(
+            (times, seconds, crossfade),
+            (MAX_LOOPS, MAX_LOOP, MAX_CROSSFADE)
+        );
+        // What the interface allows is kept.
+        assert_eq!(opened.nodes[3].kind, offset(3_600.0, 0.25));
+        // The same for a copy of the work and for pasted nodes.
+        assert_eq!(load_backup(&path).unwrap().0, opened);
+        let text = format!(r#"{{"nodesound_nodes": 1, "graph": {graph}}}"#);
+        assert_eq!(from_text(&text).unwrap(), opened);
+        // An infinite number would be written as nothing, and not be read again.
+        save(&path, &opened).unwrap();
+        assert_eq!(load(&path).unwrap(), opened);
         fs::remove_file(path).unwrap();
     }
 
