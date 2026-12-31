@@ -16,9 +16,10 @@ use std::{
 
 use eframe::egui;
 use ns_core::{Graph, Stamp, numbered};
+use ns_media::MediaError;
 use rust_i18n::t;
 
-use crate::relink::Moves;
+use crate::{errors::Translate, relink::Moves};
 
 /// Where the files go, next to the project.
 const MEDIA: &str = "media";
@@ -42,8 +43,8 @@ enum Failure {
 }
 
 impl Failure {
-    fn new(path: &Path, error: &dyn std::fmt::Display) -> Self {
-        Self::Error(format!("{}\n{error}", path.display()))
+    fn new(path: &Path, error: &dyn Translate) -> Self {
+        Self::Error(format!("{}\n{}", path.display(), error.translated()))
     }
 }
 
@@ -142,7 +143,7 @@ fn fill(
         let to = media.join(name);
         let text = to
             .to_str()
-            .ok_or_else(|| Failure::new(&to, &"the path is not valid UTF-8"))?;
+            .ok_or_else(|| Failure::new(&to, &MediaError::Path))?;
         moves.insert(path.clone(), text.to_owned());
         if copies.iter().all(|(_, known)| *known != to) {
             let data = fs::metadata(path).map_err(|error| Failure::new(path.as_ref(), &error))?;
@@ -191,7 +192,12 @@ fn collect(
             Ok(()) => Some(Ok(folder)),
         }
     })
-    .unwrap_or_else(|| Err(Failure::new(parent, &io::ErrorKind::AlreadyExists)))?;
+    .unwrap_or_else(|| {
+        Err(Failure::new(
+            parent,
+            &io::Error::from(io::ErrorKind::AlreadyExists),
+        ))
+    })?;
     let mut made = Made {
         folders: vec![folder.clone()],
         ..Made::default()
@@ -254,7 +260,9 @@ impl Collect {
         if let Some(job) = &self.job {
             let result = match job.result.try_recv() {
                 Ok(result) => result,
-                Err(TryRecvError::Disconnected) => Err(Failure::Error(String::new())),
+                Err(TryRecvError::Disconnected) => {
+                    Err(Failure::Error(t!("error.internal").into_owned()))
+                }
                 Err(TryRecvError::Empty) => {
                     let cancelled = job.progress.cancelled.load(Ordering::Relaxed);
                     let response = egui::Modal::new(egui::Id::unique("collect")).show(ctx, |ui| {

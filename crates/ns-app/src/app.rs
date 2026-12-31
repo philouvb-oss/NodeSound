@@ -26,6 +26,7 @@ use crate::{
     convert::{EditorNode, from_graph, restore, to_graph},
     crash::{self, ErrorLog},
     cutter::Cutter,
+    errors::Translate,
     export::Export,
     files,
     help::{self, Help},
@@ -563,12 +564,7 @@ impl App {
     }
 
     fn report(&mut self, key: &str, path: &Path, error: &ns_core::ProjectError) {
-        let error = match error {
-            ns_core::ProjectError::Newer(version) => {
-                t!("error.newer", version = version).into_owned()
-            }
-            error => error.to_string(),
-        };
+        let error = error.translated();
         self.error = Some(format!("{}\n{}\n{error}", t!(key), path.display()));
     }
 
@@ -1055,14 +1051,23 @@ impl App {
             return;
         }
         let refused = files::add(&mut self.snarl, paths, position.round());
-        if !refused.is_empty() {
-            let mut lines = vec![t!("error.add_files").into_owned()];
+        let (others, unnamed): (Vec<_>, Vec<_>) =
+            refused.iter().partition(|path| path.to_str().is_some());
+        let mut messages = Vec::new();
+        for (key, refused) in [("error.add_files", others), ("error.name", unnamed)] {
+            if refused.is_empty() {
+                continue;
+            }
+            let mut lines = vec![t!(key).into_owned()];
             let shown = refused.iter().take(MAX_NAMES);
             lines.extend(shown.map(|path| path.display().to_string()));
             if refused.len() > MAX_NAMES {
                 lines.push("…".to_owned());
             }
-            self.error = Some(lines.join("\n"));
+            messages.push(lines.join("\n"));
+        }
+        if !messages.is_empty() {
+            self.error = Some(messages.join("\n\n"));
         }
         ctx.request_repaint();
     }
@@ -1075,7 +1080,10 @@ impl App {
             self.add_files(ctx, chosen, to_graph * area.center());
         }
         if let Some((path, at)) = self.new_take.take() {
-            files::add_take(&mut self.snarl, &path, at, to_graph * area.center());
+            // The name of its folder may not be text.
+            if files::text(ctx, &path).is_some() {
+                files::add_take(&mut self.snarl, &path, at, to_graph * area.center());
+            }
             ctx.request_repaint();
         }
         let dropped = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
@@ -1223,7 +1231,8 @@ impl App {
             match to_text(&clipboard::extract(&self.snarl, nodes)) {
                 Ok(text) => ctx.copy_text(text),
                 Err(error) => {
-                    self.error = Some(error.to_string());
+                    crash::note("Nodes could not be copied", &error);
+                    self.error = Some(t!("error.internal").into_owned());
                     return;
                 }
             }
@@ -1381,7 +1390,7 @@ impl App {
             Ok(plan) => plan,
             Err(error) => {
                 self.export
-                    .refuse(format!("{}\n{error}", t!("error.graph")));
+                    .refuse(format!("{}\n{}", t!("error.graph"), error.translated()));
                 return;
             }
         };
@@ -1428,7 +1437,7 @@ impl App {
             }
             Err(error) => {
                 self.export
-                    .refuse(format!("{}\n{error}", t!("error.graph")));
+                    .refuse(format!("{}\n{}", t!("error.graph"), error.translated()));
             }
         }
     }
@@ -1853,6 +1862,9 @@ impl App {
         self.cut_video(&ctx);
         self.show_quick_add(&ctx);
         self.record(&ctx);
+        if let Some(refused) = files::take_refused(&ctx) {
+            self.error = Some(refused);
+        }
         let graph = self.graph();
         if let Some(error) = self.recovery.update(
             &graph,
@@ -2884,6 +2896,46 @@ mod tests {
         });
         let files = files.collect();
         (folder, files)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_that_is_not_text_is_told() {
+        use std::os::unix::ffi::OsStringExt;
+        let (folder, paths) = media("not-text", &["a.wav", "notes.txt"]);
+        let odd = folder.join(std::ffi::OsString::from_vec(b"voix d\xe9but.wav".to_vec()));
+        std::fs::write(&odd, "").unwrap();
+        let mut app = App::default();
+        let ctx = pointing_at(&mut app, pos2(300.0, 200.0));
+        // Added, with others.
+        app.new_files = [paths.clone(), vec![odd.clone()]].concat();
+        window(&mut app, &ctx, vec![]);
+        assert_eq!(kinds(&app).len(), 1);
+        let told = app.error.take().expect("a message");
+        let (others, unnamed) = told.split_once("\n\n").expect("two reasons");
+        assert!(others.contains("notes.txt") && others.contains(&*t!("error.add_files")));
+        assert!(unnamed.contains("but.wav") && unnamed.contains(&*t!("error.name")));
+
+        // Recorded there.
+        app.new_take = Some((odd.clone(), 0.0));
+        window(&mut app, &ctx, vec![]);
+        assert!(app.error.take().unwrap().contains("but.wav"));
+        assert_eq!(kinds(&app).len(), 1);
+
+        // Chosen in a node, which keeps its file.
+        let (node, _) = app.snarl.node_ids().next().unwrap();
+        let key = Id::unique(("choose file", node.0 as u32));
+        choose::ask_one(&ctx, key, move || Some(odd));
+        let start = std::time::Instant::now();
+        while app.error.is_none() {
+            assert!(start.elapsed().as_secs() < 60, "never told");
+            window(&mut app, &ctx, vec![]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.take().unwrap().contains(&*t!("error.name")));
+        let path = paths[0].to_str().unwrap();
+        assert!(matches!(kinds(&app)[0], NodeKind::File { path: kept } if kept == path));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

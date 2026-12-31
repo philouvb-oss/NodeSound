@@ -3,7 +3,7 @@
 
 use std::{
     fs::{File, OpenOptions},
-    io::{BufReader, Seek},
+    io::{self, BufReader, Seek},
     path::Path,
 };
 
@@ -47,25 +47,60 @@ pub struct Cover {
     image: Image,
 }
 
-fn failure(path: &str, error: impl std::fmt::Display) -> MediaError {
+/// Why an image cannot be used as a cover.
+#[derive(Debug, thiserror::Error)]
+pub enum CoverFault {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("it is larger than 10 MB")]
+    TooHeavy,
+    #[error("it is neither a JPEG nor a PNG image")]
+    WrongKind,
+    /// It cannot be shown.
+    #[error(transparent)]
+    Media(Box<MediaError>),
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<MediaError> for CoverFault {
+    fn from(error: MediaError) -> Self {
+        Self::Media(Box::new(error))
+    }
+}
+
+/// The fault of a tag that could not be written, which may be that of the disk.
+fn tag_fault(error: Box<dyn std::error::Error>) -> CoverFault {
+    let mut cause: Option<&dyn std::error::Error> = Some(&*error);
+    while let Some(found) = cause {
+        let system = found.downcast_ref::<io::Error>();
+        if let Some(code) = system.and_then(io::Error::raw_os_error) {
+            return io::Error::from_raw_os_error(code).into();
+        }
+        cause = found.source();
+    }
+    CoverFault::Other(error.to_string())
+}
+
+fn failure(path: &str, error: impl Into<CoverFault>) -> MediaError {
     MediaError::Cover {
         path: path.to_owned(),
-        error: error.to_string(),
+        error: error.into(),
     }
 }
 
 impl Cover {
     /// Reads a JPEG or PNG image.
     pub fn read(path: &str) -> Result<Self, MediaError> {
-        let failed = |error: &dyn std::fmt::Display| failure(path, error);
-        let mut file = File::open(path).map_err(|error| failed(&error))?;
-        let size = file.metadata().map_err(|error| failed(&error))?.len();
+        let mut file = File::open(path).map_err(|error| failure(path, error))?;
+        let size = file.metadata().map_err(|error| failure(path, error))?.len();
         if size > HEAVIEST {
-            return Err(failed(&"it is larger than 10 MB"));
+            return Err(failure(path, CoverFault::TooHeavy));
         }
-        let mut image = Image::from_reader(&mut file).map_err(|error| failed(&error))?;
+        let mut image = Image::from_reader(&mut file)
+            .map_err(|error| failure(path, tag_fault(error.into())))?;
         if !matches!(image.mime_type(), Some(MimeType::Jpeg | MimeType::Png)) {
-            return Err(failed(&"it is neither a JPEG nor a PNG image"));
+            return Err(failure(path, CoverFault::WrongKind));
         }
         image.set_pic_type(PictureType::CoverFront);
         Ok(Self {
@@ -85,7 +120,7 @@ impl Cover {
     /// are.
     pub(crate) fn write(self, format: Format, file: &Path) -> Result<(), MediaError> {
         let Self { path, image } = self;
-        add(image, format, file).map_err(|error| failure(&path, error))
+        add(image, format, file).map_err(|error| failure(&path, tag_fault(error)))
     }
 }
 

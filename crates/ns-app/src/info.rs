@@ -5,10 +5,13 @@ use std::path::Path;
 
 use eframe::egui::{self, Id, TextureHandle, Ui};
 use ns_core::{Chapter, Info};
+use ns_media::MediaError;
 use rust_i18n::t;
 
 use crate::{
     choose,
+    errors::Translate,
+    files,
     format::clock,
     job::{Job, Progress},
     playback::Playback,
@@ -45,7 +48,11 @@ impl Shown {
                     let texture = painter.load_texture("cover", image, options);
                     (texture, width, height)
                 })
-                .map_err(|error| error.to_string());
+                .map_err(|error| match error {
+                    // The window tells the rest.
+                    MediaError::Cover { error, .. } => error.translated(),
+                    error => error.translated(),
+                });
             Some(image)
         });
         Self {
@@ -61,7 +68,9 @@ impl Shown {
             self.image = match self.job.poll() {
                 Progress::Working => None,
                 Progress::Done(image) => Some(image),
-                Progress::Stopped | Progress::Failed => Some(Err(String::new())),
+                Progress::Stopped | Progress::Failed => {
+                    Some(Err(t!("error.internal").into_owned()))
+                }
             };
         }
         self.image.as_ref()
@@ -189,9 +198,9 @@ fn cover(ui: &mut Ui, path: &mut String, shown: &mut Option<Shown>) {
             });
         }
         if let Some(chosen) = choose::answer_one(ui.ctx(), key)
-            && let Some(chosen) = chosen.to_str()
+            && let Some(chosen) = files::text(ui.ctx(), &chosen)
         {
-            chosen.clone_into(path);
+            *path = chosen;
             *shown = None;
         }
         if !path.is_empty() && ui.button(t!("info.cover_remove")).clicked() {

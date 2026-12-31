@@ -19,6 +19,7 @@ use ns_core::{DEFAULT_SAMPLE_RATE, analysis::decibels, numbered};
 use rust_i18n::t;
 
 use crate::{
+    errors::Translate,
     format::duration,
     job::{grace, waiting},
     playback::Playback,
@@ -96,7 +97,7 @@ impl Window {
                 if choices.stereo { 2 } else { 1 },
                 DEFAULT_SAMPLE_RATE,
             )
-            .map_err(|error| format!("{}\n{error}", t!("record.no_access"))),
+            .map_err(|error| format!("{}\n{}", t!("record.no_access"), error.translated())),
             None => Err(t!("record.none").into_owned()),
         };
     }
@@ -142,7 +143,7 @@ impl Window {
                 choices.corrections.insert(id, delay);
                 t!("record.measured", delay = delay).into_owned()
             }
-            Ok(Err(error)) => format!("{}\n{error}", t!("record.no_access")),
+            Ok(Err(error)) => format!("{}\n{}", t!("record.no_access"), error.translated()),
             _ => t!("record.not_heard").into_owned(),
         });
         self.connect(choices);
@@ -178,7 +179,7 @@ fn pick<'a>(microphones: &'a [Microphone], chosen: Option<&str>) -> Option<&'a M
 fn taken(path: PathBuf, take: Take, failed: bool) -> Taken {
     let mut lines = Vec::new();
     if let Some(error) = take.error {
-        lines.push(format!("{}\n{error}", t!("record.write")));
+        lines.push(format!("{}\n{}", t!("record.write"), error.translated()));
     } else if failed {
         lines.push(t!("record.unplugged").into_owned());
     } else if take.full {
@@ -237,7 +238,10 @@ fn music_in(settings: &str, home: &Path) -> Option<PathBuf> {
 
 /// A new file in `folder`, which is created if needed.
 fn new_file(folder: &Path) -> Result<(PathBuf, File), String> {
-    let failed = |error| format!("{}\n{}\n{error}", t!("record.write"), folder.display());
+    let failed = |error: std::io::Error| {
+        let (what, folder) = (t!("record.write"), folder.display());
+        format!("{what}\n{folder}\n{}", error.translated())
+    };
     fs::create_dir_all(folder).map_err(failed)?;
     let mut last = None;
     // No colons: some disks refuse them.
@@ -292,7 +296,7 @@ impl Record {
     pub fn open(&mut self) {
         let (microphones, error) = match microphones() {
             Ok(microphones) => (microphones, None),
-            Err(error) => (Vec::new(), Some(error.to_string())),
+            Err(error) => (Vec::new(), Some(error.translated())),
         };
         let mut window = Window {
             microphones,

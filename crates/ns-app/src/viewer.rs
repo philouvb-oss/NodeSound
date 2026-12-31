@@ -25,6 +25,8 @@ use crate::{
     choose,
     clipboard::Edit,
     convert::EditorNode,
+    errors::Translate,
+    files,
     format::duration,
     help,
     library::{Library, State},
@@ -306,8 +308,10 @@ fn choose_file(
                     .pick_file()
             });
         }
-        if let Some(chosen) = choose::answer_one(ui.ctx(), key) {
-            *path = chosen.to_string_lossy().into_owned();
+        if let Some(chosen) = choose::answer_one(ui.ctx(), key)
+            && let Some(chosen) = files::text(ui.ctx(), &chosen)
+        {
+            *path = chosen;
             return true;
         }
         false
@@ -333,7 +337,7 @@ fn unreadable(ui: &mut Ui, error: &MediaError) -> bool {
         _ => t!("file.unreadable"),
     };
     ui.colored_label(ui.visuals().error_fg_color, text)
-        .on_hover_text(error.to_string());
+        .on_hover_text(error.translated());
     // The others would fail again; a missing file is looked for by itself.
     let may_work =
         matches!(error, MediaError::Memory | MediaError::Internal) || error.is_interrupted();
