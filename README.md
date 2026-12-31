@@ -25,6 +25,16 @@ it downloads only what changed. The new version is put beside the old one, which
 is kept. NodeSound itself never connects to the Internet, so it does not tell when
 there is a new version.
 
+From version 1.1.3 on, the AppImage comes with an
+[attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)
+that it was built by this repository. To verify it, with
+[GitHub CLI](https://cli.github.com) 2.67 or later (older ones may not tell that
+an attestation is missing), signed in to any GitHub account if it asks for it:
+
+```sh
+gh attestation verify NodeSound-*.AppImage --repo philouvb-oss/NodeSound
+```
+
 ## Build
 
 The FFmpeg (6.1 or later) and ALSA development libraries are needed, and a C++
