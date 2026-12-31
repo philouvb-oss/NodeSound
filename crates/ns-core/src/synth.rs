@@ -90,7 +90,7 @@ enum Signal {
         /// Octaves per unit of the pitch control.
         octaves: f32,
         /// How much the volume follows its control.
-        depth: f32,
+        depth: Glide,
         /// Position in the cycle, unknown after a jump.
         phase: Option<f64>,
     },
@@ -135,10 +135,8 @@ impl Generator {
     pub fn new(kind: &NodeKind, sample_rate: u32) -> Option<Self> {
         let rate = f64::from(sample_rate);
         let samples = |seconds: f32| f64::from(seconds.clamp(0.0, 3_600.0)) * rate;
-        let amplitude = |decibels: f32| {
-            let level = 10f32.powf(decibels.clamp(-90.0, 12.0) / 20.0);
-            Glide::new(level, 1.0, RAMP_SECONDS * sample_rate as f32)
-        };
+        let glide = |value| Glide::new(value, 1.0, RAMP_SECONDS * sample_rate as f32);
+        let amplitude = |decibels: f32| glide(10f32.powf(decibels.clamp(-90.0, 12.0) / 20.0));
         let signal = match *kind {
             NodeKind::Oscillator {
                 wave,
@@ -152,7 +150,7 @@ impl Generator {
                 hertz: frequency.clamp(0.1, 20_000.0),
                 level: amplitude(level),
                 octaves: pitch.clamp(-MAX_OCTAVES, MAX_OCTAVES),
-                depth: depth.clamp(0.0, 1.0),
+                depth: glide(depth.clamp(0.0, 1.0)),
                 phase: None,
             },
             NodeKind::Noise { color, level, .. } => Signal::Noise {
@@ -217,7 +215,7 @@ impl Generator {
                     let step = (f64::from(*hertz * bend) / rate).min(0.5);
                     let value = oscillate(*wave, *position as f32, step as f32);
                     *position = (*position + step).fract();
-                    let factor = volume.map_or(1.0, |c| volume_factor(c[index], *depth));
+                    let factor = volume.map_or(1.0, |c| volume_factor(c[index], depth.next()));
                     value * level.next() * factor
                 }
                 Signal::Noise { color, level } => sounding(time).map_or(0.0, |time| {
@@ -292,15 +290,22 @@ impl Generator {
     pub fn take_memory(&mut self, old: &Generator) {
         match (&mut self.signal, &old.signal) {
             (
-                Signal::Oscillator { phase, level, .. },
+                Signal::Oscillator {
+                    phase,
+                    level,
+                    depth,
+                    ..
+                },
                 Signal::Oscillator {
                     phase: previous,
-                    level: old,
+                    level: old_level,
+                    depth: old_depth,
                     ..
                 },
             ) => {
                 *phase = *previous;
-                level.take_memory(old);
+                level.take_memory(old_level);
+                depth.take_memory(old_depth);
             }
             (Signal::Noise { level, .. }, Signal::Noise { level: old, .. }) => {
                 level.take_memory(old);
