@@ -161,6 +161,23 @@ mod tests {
         assert!((found - 0.077).abs() < 0.000_1, "{found}");
     }
 
+    /// Plays beeps, which the preferred microphone must hear. CI has a virtual one:
+    /// see `ci.yml`.
+    #[test]
+    #[ignore = "needs an audio output and a microphone that hears it"]
+    fn hears_what_it_plays() {
+        let microphones = crate::microphones().unwrap();
+        let preferred = microphones.iter().find(|m| m.preferred);
+        let preferred = preferred.expect("a microphone");
+        // As the program asks: a busy computer may miss some beeps.
+        let heard = (1..=3).any(|_| {
+            let found = measure(preferred, RATE).unwrap();
+            println!("{}: {found:?}", preferred.id);
+            found.is_some()
+        });
+        assert!(heard);
+    }
+
     #[test]
     fn finds_nothing_in_noise_or_silence() {
         assert_eq!(delay(&noise(3 * RATE as usize), 0.03, RATE), None);

@@ -228,7 +228,7 @@ nodesound render project.nsound -o clip.mp4 --quality medium
 
 ```sh
 cargo test --workspace
-cargo test -p ns-audio -- --ignored  # needs a sound card
+cargo test -p ns-audio -- --ignored --test-threads=1  # needs a sound card, and a microphone that hears its beeps
 ```
 
 ## Contributing
