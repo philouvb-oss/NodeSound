@@ -510,6 +510,90 @@ mod tests {
         }
     }
 
+    /// Moves a setting from end to end, again and again while playing. Ends
+    /// with `plan(false)`.
+    fn moved(name: &str, plan: &dyn Fn(bool) -> Box<Plan>) -> (Transport, Vec<f32>) {
+        let mut transport = Transport::new(RATE);
+        transport.set_plan(plan(false));
+        transport.play();
+        let mut heard = Vec::new();
+        // Changes at different places in the period, some before the end of the
+        // one before.
+        for turn in 0..40 {
+            listen(&mut transport, &mut heard, 1 + turn % 2);
+            assert!(transport.set_plan(plan(turn % 2 == 0)).is_some());
+            assert_eq!(transport.level, 1.0, "{name}: without a silence");
+        }
+        let worst = jump(&heard);
+        assert!(worst < SMOOTH, "{name}: {worst}");
+        (transport, heard)
+    }
+
+    #[test]
+    fn moving_an_effect_or_a_control_does_not_click() {
+        let compressor = |threshold, ratio| {
+            chain(&[NodeKind::Compressor {
+                threshold,
+                ratio,
+                attack: 10.0,
+                release: 100.0,
+                makeup: 0.0,
+            }])
+        };
+        let limiter = |ceiling| {
+            chain(&[NodeKind::Limiter {
+                ceiling,
+                release: 100.0,
+                true_peak: true,
+            }])
+        };
+        let delay = |feedback| {
+            chain(&[NodeKind::Delay {
+                time: 0.0301,
+                feedback,
+                mix: 0.5,
+            }])
+        };
+        let reverb = |decay, damping| {
+            chain(&[NodeKind::Reverb {
+                decay,
+                damping,
+                mix: 1.0,
+            }])
+        };
+        let volume = |control| {
+            let gain = NodeKind::Gain {
+                db: 0.0,
+                depth: 1.0,
+            };
+            driven(gain, control)
+        };
+        let lfo = |rate| {
+            volume(NodeKind::Lfo {
+                wave: Waveshape::Sine,
+                rate,
+            })
+        };
+        let envelope = |sustain| {
+            volume(NodeKind::Envelope {
+                attack: 0.0,
+                decay: 0.0,
+                sustain,
+                hold: 100.0,
+                release: 0.0,
+            })
+        };
+        let or = |on: bool, a: f32, b: f32| if on { a } else { b };
+        moved("threshold", &|on| compressor(or(on, -40.0, -10.0), 4.0));
+        moved("ratio", &|on| compressor(-30.0, or(on, 1.0, 20.0)));
+        moved("ceiling", &|on| limiter(or(on, -20.0, -3.0)));
+        moved("feedback", &|on| delay(or(on, 0.7, 0.0)));
+        moved("decay", &|on| reverb(or(on, 0.1, 10.0), 0.5));
+        moved("damping", &|on| reverb(5.0, or(on, 1.0, 0.0)));
+        moved("rate of an LFO", &|on| lfo(or(on, 3.0, 4.7)));
+        moved("sustain", &|on| envelope(or(on, 1.0, 0.0)));
+    }
+
     #[test]
     fn moving_a_setting_does_not_click() {
         // Always at the same place.
@@ -554,19 +638,7 @@ mod tests {
             }),
         ];
         for (name, plan) in settings {
-            let mut transport = Transport::new(RATE);
-            transport.set_plan(plan(false));
-            transport.play();
-            let mut heard = Vec::new();
-            // Changes at different places in the period, some before the end
-            // of the one before.
-            for turn in 0..40 {
-                listen(&mut transport, &mut heard, 1 + turn % 2);
-                assert!(transport.set_plan(plan(turn % 2 == 0)).is_some());
-                assert_eq!(transport.level, 1.0, "{name}: without a silence");
-            }
-            let worst = jump(&heard);
-            assert!(worst < SMOOTH, "{name}: {worst}");
+            let (mut transport, mut heard) = moved(name, plan);
             // It ends as if the setting had always been there.
             listen(&mut transport, &mut heard, 40);
             let mut always = Transport::new(RATE);
@@ -587,7 +659,7 @@ mod tests {
             wave: Waveshape::Sine,
             rate: 3.0,
         };
-        for kind in [
+        let controlled = [
             filter(400.0, 3.0),
             NodeKind::Pan {
                 pan: 0.2,
@@ -597,16 +669,48 @@ mod tests {
                 db: -3.0,
                 depth: 0.6,
             },
-        ] {
+        ];
+        let alone = [
+            NodeKind::Compressor {
+                threshold: -30.0,
+                ratio: 4.0,
+                attack: 10.0,
+                release: 100.0,
+                makeup: 6.0,
+            },
+            NodeKind::Limiter {
+                ceiling: -12.0,
+                release: 100.0,
+                true_peak: true,
+            },
+            delay(0.03, 0.5),
+            NodeKind::Reverb {
+                decay: 2.0,
+                damping: 0.5,
+                mix: 0.5,
+            },
+        ];
+        let controlled = controlled.map(|kind| (kind, true));
+        for (kind, control) in controlled
+            .into_iter()
+            .chain(alone.map(|kind| (kind, false)))
+        {
+            let plan = || {
+                if control {
+                    driven(kind.clone(), sweep.clone())
+                } else {
+                    chain(std::slice::from_ref(&kind))
+                }
+            };
             let sound = |replaced: bool| {
                 let mut transport = Transport::new(RATE);
-                transport.set_plan(driven(kind.clone(), sweep.clone()));
+                transport.set_plan(plan());
                 transport.play();
                 let mut heard = Vec::new();
                 for _ in 0..30 {
                     listen(&mut transport, &mut heard, 1);
                     if replaced {
-                        transport.set_plan(driven(kind.clone(), sweep.clone()));
+                        transport.set_plan(plan());
                     }
                 }
                 heard
