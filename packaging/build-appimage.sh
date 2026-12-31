@@ -42,6 +42,7 @@ extra=$(ldconfig -p | awk '/libxkbcommon-x11\.so\.0 .*x86-64/ { print $NF; exit 
 
 install -Dm644 LICENSE "$appdir/usr/share/doc/nodesound/LICENSE"
 install -Dm644 "$metainfo" "$appdir/usr/share/metainfo/$(basename "$metainfo")"
+install -Dm644 packaging/nodesound-mime.xml "$appdir/usr/share/mime/packages/nodesound.xml"
 # Runs without FUSE, as in CI containers. Not stripped: the reports of the error
 # log need the names of the functions. Ubuntu strips its own libraries.
 APPIMAGE_EXTRACT_AND_RUN=1 NO_STRIP=1 \

@@ -19,6 +19,21 @@ chmod +x NodeSound-*.AppImage
 
 It needs x86_64 Linux with glibc 2.39 or later (Ubuntu 24.04, Debian 13, Fedora 40…).
 
+An AppImage installs nothing: for NodeSound to be in the menus, and to open a
+project with a double click, use a tool such as
+[Gear Lever](https://github.com/mijorus/gearlever), or these commands. They work
+from version 1.1.3 on. Run them again if the AppImage is moved or updated:
+
+```sh
+app=$(realpath NodeSound-*.AppImage)
+mkdir -p ~/.local/share
+(cd "$(mktemp -d)" && "$app" --appimage-extract 'usr/share/*' > /dev/null &&
+  cp -r squashfs-root/usr/share/{applications,icons,mime} ~/.local/share/)
+sed -i "s|^Exec=nodesound|Exec=\"$app\"|" ~/.local/share/applications/nodesound.desktop
+update-mime-database ~/.local/share/mime
+update-desktop-database ~/.local/share/applications
+```
+
 From version 1.0.0 on, to update it, open the AppImage with
 [AppImageUpdate](https://github.com/AppImageCommunity/AppImageUpdate/releases):
 it downloads only what changed. The new version is put beside the old one, which

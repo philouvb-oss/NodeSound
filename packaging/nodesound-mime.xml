@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tells the desktop what the projects are, so that NodeSound opens them. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-nodesound">
+    <comment>NodeSound project</comment>
+    <comment xml:lang="fr">Projet NodeSound</comment>
+    <comment xml:lang="nl">NodeSound-project</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="nodesound"/>
+    <glob pattern="*.nsound"/>
+  </mime-type>
+</mime-info>

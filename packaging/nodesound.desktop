@@ -10,6 +10,7 @@ Comment[nl]=Audio-editor met knooppunten
 Exec=nodesound %f
 Icon=nodesound
 Terminal=false
+MimeType=application/x-nodesound;
 Categories=AudioVideo;Audio;AudioVideoEditing;
 Keywords=sound;node;effect;mixer;
 StartupWMClass=nodesound
