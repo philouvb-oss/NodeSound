@@ -249,6 +249,58 @@ impl Glide {
     }
 }
 
+/// Goes on from the last value of a level that is computed anew with other
+/// settings: the difference fades away.
+pub(crate) struct Bridge {
+    last: Option<f32>,
+    /// The next value is the first with new settings.
+    joining: bool,
+    /// What is left of the difference.
+    left: f32,
+    step: f32,
+    /// Time taken, in samples.
+    samples: f32,
+}
+
+impl Bridge {
+    pub(crate) fn new(sample_rate: u32) -> Self {
+        Self {
+            last: None,
+            joining: false,
+            left: 0.0,
+            step: 0.0,
+            samples: RAMP_SECONDS * sample_rate as f32,
+        }
+    }
+
+    /// The level to use instead of `value`: the same if no setting moved.
+    pub(crate) fn cross(&mut self, value: f32) -> f32 {
+        if std::mem::take(&mut self.joining)
+            && let Some(last) = self.last
+        {
+            self.left = last - value;
+            self.step = self.left.abs() / self.samples;
+        }
+        let level = if self.left == 0.0 {
+            value
+        } else {
+            self.left -= self.left.clamp(-self.step, self.step);
+            value + self.left
+        };
+        self.last = Some(level);
+        level
+    }
+
+    pub(crate) fn reset(&mut self) {
+        (self.last, self.joining, self.left) = (None, false, 0.0);
+    }
+
+    pub(crate) fn take_memory(&mut self, old: &Self, same_settings: bool) {
+        (self.last, self.left, self.step) = (old.last, old.left, old.step);
+        self.joining = old.joining || !same_settings;
+    }
+}
+
 /// Lets the sound into an effect that repeats it. Closed around a cut, else
 /// the cut would be heard again in the echoes.
 struct Entry([Glide; 2]);
@@ -280,6 +332,8 @@ pub struct Compressor {
     attack: f32,
     release: f32,
     makeup: Glide,
+    /// For the threshold and the slope.
+    bridge: Bridge,
     /// Level followed, linear.
     envelope: f32,
 }
@@ -300,7 +354,8 @@ impl Compressor {
                 from_decibels(-over * self.slope)
             } else {
                 1.0
-            } * self.makeup.next();
+            };
+            let gain = self.bridge.cross(gain) * self.makeup.next();
             *a *= gain;
             *b *= gain;
         }
@@ -537,6 +592,9 @@ impl DeEsser {
 /// Listens ahead, so that the level is already down when a peak comes.
 pub struct Limiter {
     ceiling: f32,
+    /// Nothing comes out above it. After the ceiling is lowered, it comes down
+    /// with the gain, during a lookahead.
+    highest: Glide,
     release: f64,
     /// Computes the levels between samples, if they count.
     interpolator: Option<Interpolator>,
@@ -564,8 +622,10 @@ impl Limiter {
         let window = lookahead(sample_rate) + 1;
         let held = limiter_lookahead(sample_rate) + 1;
         let release = f64::from(release.clamp(1.0, 5_000.0)) * 0.001 * f64::from(sample_rate);
+        let ceiling = from_decibels(ceiling.clamp(-60.0, 0.0));
         Self {
-            ceiling: from_decibels(ceiling.clamp(-60.0, 0.0)),
+            ceiling,
+            highest: Glide::new(ceiling, 0.0, window as f32),
             release: (-1.0 / release).exp(),
             interpolator: true_peak.then(Interpolator::new),
             recent: [Recent::default(), Recent::default()],
@@ -634,10 +694,11 @@ impl Limiter {
             *oldest = newest;
             self.time += 1;
             let gain = (self.sum / window as f64) as f32;
+            let most = self.highest.next();
             for (line, sample) in self.lines.iter_mut().zip([a, b]) {
                 line.write(*sample);
-                // Rounding, or a ceiling just lowered, could still exceed it.
-                *sample = (line.read() * gain).clamp(-self.ceiling, self.ceiling);
+                // Rounding could still exceed it.
+                *sample = (line.read() * gain).clamp(-most, most);
             }
         }
     }
@@ -649,6 +710,7 @@ impl Limiter {
         self.peaks.clear();
         self.time = 0;
         self.gain = 1.0;
+        self.highest.value = self.ceiling;
         self.gains.fill(1.0);
         self.sum = self.gains.len() as f64;
     }
@@ -661,7 +723,13 @@ impl Limiter {
             new.take_memory(old);
         }
         std::mem::swap(&mut self.recent, &mut old.recent);
-        // The ceiling may be lower now.
+        // The gain takes a lookahead to come down to a lower ceiling.
+        self.highest.value = old.highest.value.max(self.ceiling);
+        self.highest.step = if self.ceiling == old.ceiling {
+            old.highest.step
+        } else {
+            (self.highest.value - self.ceiling) / self.gains.len() as f32
+        };
         self.loud = Interpolator::TAPS;
         std::mem::swap(&mut self.peaks, &mut old.peaks);
         std::mem::swap(&mut self.gains, &mut old.gains);
@@ -755,7 +823,7 @@ impl Line {
 
 pub struct Delay {
     lines: [Line; 2],
-    feedback: f32,
+    feedback: [Glide; 2],
     mix: [Glide; 2],
     entry: Entry,
 }
@@ -765,7 +833,9 @@ impl Delay {
         let line = &mut self.lines[channel];
         for sample in samples {
             let echo = line.read();
-            line.write(*sample * self.entry.0[channel].next() + echo * self.feedback);
+            line.write(
+                *sample * self.entry.0[channel].next() + echo * self.feedback[channel].next(),
+            );
             let mix = self.mix[channel].next();
             *sample = *sample * (1.0 - mix) + echo * mix;
         }
@@ -780,7 +850,7 @@ const SPREAD: usize = 23;
 
 struct Comb {
     line: Line,
-    feedback: f32,
+    feedback: Glide,
     /// Low-pass in the loop: high frequencies die first.
     damped: f32,
 }
@@ -800,6 +870,7 @@ pub struct Reverb {
 impl Reverb {
     fn new(decay: f32, damping: f32, mix: [Glide; 2], sample_rate: u32) -> Self {
         let decay = decay.clamp(0.1, MAX_DECAY);
+        let ramp = RAMP_SECONDS * sample_rate as f32;
         let scale = |length: usize| length * sample_rate as usize / 44_100;
         let channel = |spread: usize| Channel {
             combs: COMBS
@@ -810,7 +881,7 @@ impl Reverb {
                     let turns = decay * sample_rate as f32 / length as f32;
                     Comb {
                         line: Line::new(length, length),
-                        feedback: 10f32.powf(-3.0 / turns),
+                        feedback: Glide::new(10f32.powf(-3.0 / turns), 1.0, ramp),
                         damped: 0.0,
                     }
                 })
@@ -837,7 +908,7 @@ impl Reverb {
             for comb in &mut channel.combs {
                 let out = comb.line.read();
                 comb.damped = flush(out + (comb.damped - out) * self.damping);
-                comb.line.write(input + comb.damped * comb.feedback);
+                comb.line.write(input + comb.damped * comb.feedback.next());
                 wet += out;
             }
             for line in &mut channel.all_passes {
@@ -989,6 +1060,7 @@ impl Effect {
                         let makeup = from_decibels(makeup.clamp(0.0, 36.0));
                         Glide::new(makeup, makeup, ramp)
                     },
+                    bridge: Bridge::new(sample_rate),
                     envelope: 0.0,
                 })
             }
@@ -1011,7 +1083,7 @@ impl Effect {
                 let delay = (time.clamp(0.0, MAX_DELAY) * rate).round() as usize;
                 Self::Delay(Delay {
                     lines: [Line::new(capacity, delay), Line::new(capacity, delay)],
-                    feedback: feedback.clamp(0.0, MAX_FEEDBACK),
+                    feedback: mixed(feedback.clamp(0.0, MAX_FEEDBACK)),
                     mix: mixed(mix),
                     entry: Entry::new(sample_rate),
                 })
@@ -1081,7 +1153,10 @@ impl Effect {
             Self::Gate(gate) => gate.reset(),
             Self::Duck(duck) => duck.reset(),
             Self::DeEsser(de_esser) => de_esser.reset(),
-            Self::Compressor(compressor) => compressor.envelope = 0.0,
+            Self::Compressor(compressor) => {
+                compressor.envelope = 0.0;
+                compressor.bridge.reset();
+            }
             Self::Limiter(limiter) => limiter.reset(),
             Self::Delay(delay) => delay.lines.iter_mut().for_each(Line::reset),
             Self::Reverb(reverb) => {
@@ -1152,9 +1227,14 @@ impl Effect {
             (Self::Compressor(new), Self::Compressor(old)) => {
                 new.envelope = old.envelope;
                 new.makeup.take_memory(&old.makeup);
+                let same = new.threshold == old.threshold && new.slope == old.slope;
+                new.bridge.take_memory(&old.bridge, same);
             }
             (Self::Limiter(new), Self::Limiter(old)) => new.take_memory(old),
             (Self::Delay(new), Self::Delay(old)) => {
+                for (new, old) in new.feedback.iter_mut().zip(&old.feedback) {
+                    new.take_memory(old);
+                }
                 for (new, old) in new.mix.iter_mut().zip(&old.mix) {
                     new.take_memory(old);
                 }
@@ -1176,6 +1256,7 @@ impl Effect {
                     for (new, old) in new.combs.iter_mut().zip(&mut old.combs) {
                         new.line.take_memory(&mut old.line);
                         new.damped = old.damped;
+                        new.feedback.take_memory(&old.feedback);
                     }
                     for (new, old) in new.all_passes.iter_mut().zip(&mut old.all_passes) {
                         new.take_memory(old);
@@ -1326,7 +1407,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ceiling_holds_at_once() {
+    fn a_new_ceiling_holds_after_a_lookahead() {
         let limiter = |ceiling| NodeKind::Limiter {
             ceiling,
             release: 100.0,
@@ -1341,7 +1422,9 @@ mod tests {
         new.take_memory(&mut old);
         let (mut left, mut right) = (input.clone(), input);
         new.process(&mut left, &mut right, None);
-        assert!(peak(&left) <= from_decibels(-12.0));
+        // It comes down from the old one without a cut.
+        assert!(peak(&left[lookahead(RATE)..]) <= from_decibels(-12.0));
+        assert!(peak(&left) < 1.0);
         // It went on from what was waiting.
         assert!(peak(&left[..lookahead(RATE)]) > 0.1);
     }

@@ -3,7 +3,10 @@
 
 use std::f32::consts::TAU;
 
-use crate::{NodeKind, NoiseColor, Waveshape, effects::Glide};
+use crate::{
+    NodeKind, NoiseColor, Waveshape,
+    effects::{Bridge, Glide},
+};
 
 /// Longest sound a generator can produce, in seconds.
 pub const MAX_DURATION: f64 = 3_600.0;
@@ -101,9 +104,11 @@ enum Signal {
     Lfo {
         wave: Waveshape,
         hertz: f32,
+        bridge: Bridge,
     },
     /// Times are in samples.
     Envelope {
+        bridge: Bridge,
         attack: f64,
         decay: f64,
         sustain: f32,
@@ -160,6 +165,7 @@ impl Generator {
             NodeKind::Lfo { wave, rate } => Signal::Lfo {
                 wave,
                 hertz: rate.clamp(0.01, 100.0),
+                bridge: Bridge::new(sample_rate),
             },
             NodeKind::Envelope {
                 attack,
@@ -168,6 +174,7 @@ impl Generator {
                 hold,
                 release,
             } => Signal::Envelope {
+                bridge: Bridge::new(sample_rate),
                 attack: samples(attack),
                 decay: samples(decay),
                 sustain: sustain.clamp(0.0, 1.0),
@@ -225,11 +232,16 @@ impl Generator {
                             NoiseColor::Pink => pink(time),
                         }
                 }),
-                Signal::Lfo { wave, hertz } => {
+                Signal::Lfo {
+                    wave,
+                    hertz,
+                    bridge,
+                } => {
                     let turns = time as f64 * f64::from(*hertz) / rate;
-                    shape(*wave, turns.rem_euclid(1.0) as f32)
+                    bridge.cross(shape(*wave, turns.rem_euclid(1.0) as f32))
                 }
                 Signal::Envelope {
+                    bridge,
                     attack,
                     decay,
                     sustain,
@@ -237,7 +249,7 @@ impl Generator {
                     release,
                 } => {
                     let mut at = time as f64;
-                    if at < 0.0 {
+                    let level = if at < 0.0 {
                         0.0
                     } else if at < *attack {
                         (at / *attack) as f32
@@ -258,16 +270,19 @@ impl Generator {
                                 }
                             }
                         }
-                    }
+                    };
+                    bridge.cross(level)
                 }
             };
         }
     }
 
-    /// Forgets the position in the cycle, after a jump in time.
+    /// Forgets what came before, after a jump in time.
     pub fn reset(&mut self) {
-        if let Signal::Oscillator { phase, .. } = &mut self.signal {
-            *phase = None;
+        match &mut self.signal {
+            Signal::Oscillator { phase, .. } => *phase = None,
+            Signal::Lfo { bridge, .. } | Signal::Envelope { bridge, .. } => bridge.reset(),
+            Signal::Noise { .. } => {}
         }
     }
 
@@ -309,6 +324,36 @@ impl Generator {
             }
             (Signal::Noise { level, .. }, Signal::Noise { level: old, .. }) => {
                 level.take_memory(old);
+            }
+            (
+                Signal::Lfo { hertz, bridge, .. },
+                Signal::Lfo {
+                    hertz: old_hertz,
+                    bridge: old,
+                    ..
+                },
+            ) => bridge.take_memory(old, hertz == old_hertz),
+            (
+                Signal::Envelope {
+                    bridge,
+                    attack,
+                    decay,
+                    sustain,
+                    hold,
+                    release,
+                },
+                Signal::Envelope {
+                    bridge: old,
+                    attack: old_attack,
+                    decay: old_decay,
+                    sustain: old_sustain,
+                    hold: old_hold,
+                    release: old_release,
+                },
+            ) => {
+                let times = [*attack, *decay, *hold, *release];
+                let old_times = [*old_attack, *old_decay, *old_hold, *old_release];
+                bridge.take_memory(old, times == old_times && sustain == old_sustain);
             }
             _ => {}
         }
