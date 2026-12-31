@@ -3527,6 +3527,27 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_copy_is_told_at_the_start() {
+        let copies = crate::recovery::tests::folder("app-unreadable");
+        std::fs::create_dir_all(&copies).unwrap();
+        std::fs::write(copies.join("1.nsound"), "{").unwrap();
+        let start = || App {
+            recovery: Recovery::new(Some(copies.clone())),
+            ..App::default()
+        };
+        let mut app = start();
+        let ctx = egui::Context::default();
+        window(&mut app, &ctx, vec![]);
+        assert!(find(&mut app, &ctx, &t!("recovery.unreadable")).is_some());
+        assert!(find(&mut app, &ctx, &t!("errors.folder")).is_some());
+        assert!(find(&mut app, &ctx, &t!("recovery.found")).is_none());
+        click_on(&mut app, &ctx, "OK");
+        assert!(!app.modal_open() && copies.join("1.unreadable").exists());
+        assert!(!start().modal_open());
+        std::fs::remove_dir_all(copies).unwrap();
+    }
+
+    #[test]
     fn work_left_by_a_crash_is_recovered() {
         let folder = projects("crash", &["a.nsound"]);
         let a = folder.join("a.nsound");

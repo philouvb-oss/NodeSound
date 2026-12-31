@@ -1635,6 +1635,11 @@ errors.private:
   fr: "Ces rapports restent sur cet ordinateur : rien n’est envoyé. Pour faire corriger un problème, copiez le rapport et collez-le ici, avec ce que vous faisiez :"
   nl: "Deze rapporten blijven op deze computer: er wordt niets verstuurd. Kopieer het rapport en plak het hier om een probleem te laten verhelpen, met wat u aan het doen was:"
 
+errors.names:
+  en: "The names of your files and folders are still in the report, and everyone can read what you paste there. Read it again first."
+  fr: "Les noms de vos fichiers et dossiers restent dans le rapport, et tout le monde peut lire ce que vous collez là-bas. Relisez-le avant."
+  nl: "De namen van uw bestanden en mappen staan nog in het rapport, en iedereen kan lezen wat u daar plakt. Lees het eerst na."
+
 errors.copy:
   en: "Copy the report"
   fr: "Copier le rapport"
@@ -1659,6 +1664,11 @@ recovery.found:
   en: "NodeSound did not close properly. This work was not saved:"
   fr: "NodeSound ne s’est pas fermé normalement. Ce travail n’était pas enregistré :"
   nl: "NodeSound is niet goed afgesloten. Dit werk was niet opgeslagen:"
+
+recovery.unreadable:
+  en: "These copies of unsaved work cannot be read. They are kept in their folder:"
+  fr: "Ces copies de travail non enregistré sont illisibles. Elles sont gardées dans leur dossier :"
+  nl: "Deze kopieën van niet-opgeslagen werk zijn onleesbaar. Ze blijven bewaard in hun map:"
 
 recovery.recover:
   en: "Recover"
