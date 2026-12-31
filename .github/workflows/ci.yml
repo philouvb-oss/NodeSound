@@ -11,27 +11,46 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Changed by hand: a new version may refuse code that the last one took.
+  RUST: 1.101.0
 
 jobs:
   checks:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config ffmpeg libasound2-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
-      - uses: Swatinem/rust-cache@v2
+        run: rustup toolchain install "$RUST" --profile minimal --component rustfmt,clippy && rustup default "$RUST"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: cargo build --workspace --release --locked
 
+  # The oldest Rust that Cargo.toml promises.
+  minimum:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang libclang-dev pkg-config libasound2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev libswscale-dev
+      - name: Install Rust
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$version" --profile minimal && rustup default "$version"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo check --workspace --locked
+
   deny:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5

@@ -1,0 +1,11 @@
+# The actions are pinned by commit: this proposes their new versions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: develop
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
