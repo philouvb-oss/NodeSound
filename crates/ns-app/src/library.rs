@@ -80,6 +80,22 @@ struct Job {
 }
 
 impl Job {
+    /// Does the `work`. An error inside it goes to the error log: the next files
+    /// are not to suffer from it, and nobody is to wait for this one.
+    fn attempt(self, work: impl FnOnce(Self)) {
+        let (sender, ctx) = (self.sender.clone(), self.ctx.clone());
+        let failed = Loaded {
+            key: self.key.clone(),
+            generation: self.generation,
+            look: Look::at(&self.key.0),
+            result: Err(MediaError::Internal),
+        };
+        if panic::catch_unwind(AssertUnwindSafe(|| work(self))).is_err() {
+            let _ = sender.send(failed);
+            ctx.request_repaint();
+        }
+    }
+
     fn run(self) {
         let (path, video) = &self.key;
         let load = || {
@@ -166,9 +182,7 @@ impl Queue {
                 };
                 job
             };
-            // The next files are not to suffer from an error inside this one,
-            // which goes to the error log.
-            let _ = panic::catch_unwind(AssertUnwindSafe(|| job.run()));
+            job.attempt(Job::run);
         }
     }
 }
@@ -472,6 +486,34 @@ pub mod tests {
         library.poll();
         assert_eq!(library.entries.len(), 1);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_internal_error_is_a_failure() {
+        let mut library = Library::default();
+        let ctx = egui::Context::default();
+        let key = ("/nonexistent/sound.wav".to_owned(), false);
+        let entry = Entry {
+            generation: 7,
+            state: State::Loading,
+            look: None,
+            stop: Stop::default(),
+        };
+        library.entries.insert(key.clone(), entry);
+        let job = Job {
+            key: key.clone(),
+            generation: 7,
+            stop: Stop::default(),
+            sender: library.sender.clone(),
+            ctx: ctx.clone(),
+        };
+        job.attempt(|_| panic!("on purpose"));
+        library.poll();
+        let state = library.get(&key.0, false, &ctx);
+        assert!(matches!(state, State::Failed(MediaError::Internal)));
+        // It can be tried again.
+        library.forget(&key.0);
+        assert!(matches!(library.get(&key.0, false, &ctx), State::Loading));
     }
 
     #[test]
