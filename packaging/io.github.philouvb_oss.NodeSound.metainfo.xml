@@ -31,6 +31,7 @@
   <launchable type="desktop-id">nodesound.desktop</launchable>
   <provides>
     <binary>nodesound</binary>
+    <mediatype>application/x-nodesound</mediatype>
   </provides>
   <url type="homepage">https://github.com/philouvb-oss/NodeSound</url>
   <url type="bugtracker">https://github.com/philouvb-oss/NodeSound/issues</url>

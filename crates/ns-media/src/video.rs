@@ -176,7 +176,8 @@ impl Reader {
         let start = start_of(&stream);
         let duration = match stream.duration() {
             ticks if ticks > 0 => ticks as f64 * time_base,
-            // Some containers only know the length of the whole file.
+            // Some containers only know the length of the whole file, where the
+            // sound may be longer: see `load`.
             _ => input.duration().max(0) as f64 / MICROSECONDS,
         };
         let frame_rate = stream.avg_frame_rate();
@@ -401,7 +402,9 @@ fn believed(says: f64, read: Option<f64>) -> f64 {
 pub(crate) fn load(path: &Path, sample_rate: u32, stop: &Stop) -> Result<Clip, MediaError> {
     let mut info = Reader::open(path)?.info;
     let mut file = Source::open(path)?.until(stop);
-    let video_start = start_of(&video_stream(&file.input)?);
+    let pictures = video_stream(&file.input)?;
+    let (index, video_start) = (pictures.index(), start_of(&pictures));
+    let known = pictures.duration() > 0;
     let audio_start = file
         .input
         .streams()
@@ -423,8 +426,17 @@ pub(crate) fn load(path: &Path, sample_rate: u32, stop: &Stop) -> Result<Clip, M
         ),
         Err(error) => return Err(error),
     };
-    let read = file.read_until().map(|end| end - video_start);
+    let since_start = |end: f64| end - video_start;
+    let read = file.read_until().map(since_start);
     info.duration = believed(info.duration, read);
+    // What the file says is that of its longest stream. If some is missing, it
+    // is all there is to know.
+    if !known
+        && damage.is_none()
+        && let Some(end) = file.pictures_until(index).map(since_start)
+    {
+        info.duration = info.duration.min(end);
+    }
     let frames = (info.duration * f64::from(sample_rate)).round() as usize;
     if frames == 0 {
         return Err(MediaError::Empty);
