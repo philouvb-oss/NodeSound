@@ -115,9 +115,7 @@ pub fn measure(microphone: &Microphone, sample_rate: u32) -> Result<Option<f64>,
     let recorder = Recorder::new(microphone, 1, sample_rate)?;
     let mut player = Player::new(sample_rate)?;
     let start = Instant::now();
-    if !player.set_plan(plan) {
-        return Ok(None);
-    }
+    player.set_plan(plan);
     // The delays told are wrong when a stream has just started.
     thread::sleep(Duration::from_millis(500));
     recorder.listen(Over {

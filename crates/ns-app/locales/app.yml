@@ -491,9 +491,9 @@ error.device:
   nl: "Kan de audio-uitgang niet openen"
 
 error.device_lost:
-  en: "The audio output was disconnected"
-  fr: "La sortie audio a été déconnectée"
-  nl: "De verbinding met de audio-uitgang is verbroken"
+  en: "The audio output was disconnected, or no longer answers"
+  fr: "La sortie audio a été déconnectée, ou ne répond plus"
+  nl: "De verbinding met de audio-uitgang is verbroken, of hij antwoordt niet meer"
 
 menu.info:
   en: "Information and chapters…"
