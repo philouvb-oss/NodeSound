@@ -49,7 +49,9 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo test -p ns-audio --locked --no-run
+      # Optimised, as what is published: else some machines are too slow, and the
+      # sound has gaps.
+      - run: cargo test --release -p ns-audio --locked --no-run
       - name: Play and record
         run: |
           export XDG_RUNTIME_DIR=$(mktemp -d)
@@ -63,9 +65,8 @@ jobs:
           pactl set-default-sink virtual
           pactl set-default-source microphone
           pactl info
-          # The first sound of a new server is late: silence goes first.
-          timeout 60 cargo test -p ns-audio --locked silence -- --ignored --nocapture
-          timeout 120 cargo test -p ns-audio --locked hears -- --ignored --nocapture
+          timeout 60 cargo test --release -p ns-audio --locked silence -- --ignored --nocapture
+          timeout 60 cargo test --release -p ns-audio --locked hears -- --ignored --nocapture
           END
           dbus-run-session -- bash -e "$RUNNER_TEMP/play.sh"
 
