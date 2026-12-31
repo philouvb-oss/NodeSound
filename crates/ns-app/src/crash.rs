@@ -266,6 +266,10 @@ impl ErrorLog {
         };
         ui.label(t!("errors.private"));
         ui.hyperlink(ISSUES);
+        ui.colored_label(
+            ui.visuals().warn_fg_color,
+            format!("⚠ {}", t!("errors.names")),
+        );
         ui.horizontal(|ui| {
             let copy = if self.copied {
                 t!("errors.copied")
@@ -313,7 +317,7 @@ fn label(report: &str) -> String {
 }
 
 /// Shows a folder in the file manager.
-fn show_folder(folder: PathBuf) {
+pub fn show_folder(folder: PathBuf) {
     // Waited for, but not by the interface.
     thread::spawn(move || {
         let _ = Command::new("xdg-open").arg(folder).status();

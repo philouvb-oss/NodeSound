@@ -83,10 +83,13 @@ folder, to archive it or hand it over.
 
 Unsaved changes are copied aside every few seconds, in
 `~/.local/share/nodesound/recovery`, and offered again after a crash.
+A copy that cannot be read is told once and kept there, with the extension
+`.unreadable`.
 
 If NodeSound stops because of an error, the next start shows a report to copy.
 *Help > Error log…* lists the last ten. They stay in
-`~/.local/share/nodesound/errors`: nothing is sent.
+`~/.local/share/nodesound/errors`: nothing is sent. Your name is hidden in them, but
+not those of your files: read a report again before making it public.
 
 *Help > My first episode* shows with pictures how to go from a voice to a file
 ready to publish. F1 or the *Help* menu opens the help. The `?` button of a
