@@ -146,19 +146,16 @@ impl Playback {
     fn send(&mut self) {
         if let Some(player) = &mut self.player {
             player.collect();
-            if let Some(plan) = self.plan.take()
-                && !player.set_plan(plan)
-            {
-                // Build it again on the next frame.
-                self.sound = None;
+            if let Some(plan) = self.plan.take() {
+                player.set_plan(plan);
             }
             // A take goes on past the part to repeat.
             let looping = self.looping && self.take.is_none();
             let region = self.region().filter(|_| looping);
             if let Some(player) = &mut self.player
                 && self.sent != region
-                && player.set_region(region)
             {
+                player.set_region(region);
                 self.sent = region;
             }
         }
